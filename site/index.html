@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#07060d">
   <title>CouncilFlow — nobody grades their own work</title>
   <meta name="description" content="CouncilFlow is an installable workflow skill for existing AI coding agents. It splits a coding task across Planner, Manager, Worker, Tester and Reviewer responsibilities, with independent evidence at every handoff.">
-  <link rel="stylesheet" href="styles.css?v=13">
+  <link rel="stylesheet" href="styles.css?v=16">
 </head>
 <body>
   <a class="skip" href="#loop">Skip to the workflow</a>
@@ -33,12 +33,14 @@
   <main id="top">
     <!-- HERO -->
     <section class="hero" aria-labelledby="hero-title">
+      <div class="spot" aria-hidden="true"></div>
       <div class="hero-copy">
         <h1 id="hero-title" class="display">
           <span class="ln"><span>Nobody</span></span>
           <span class="ln"><span>grades <em class="vary">their</em></span></span>
           <span class="ln"><span><em class="vary">own</em> work.</span></span>
         </h1>
+        <span class="hero-rule" aria-hidden="true"></span>
         <p class="hero-lede">
           CouncilFlow is a workflow skill for the AI coding agent you already use.
           It splits a coding task into planning, building, testing and review, and hands each
@@ -166,8 +168,41 @@
     <!-- STATUS LEDGER -->
     <section class="status" id="status" aria-labelledby="status-title">
       <h2 id="status-title" class="h2">What exists, and how far it is proven.</h2>
-      <p class="status-lede">Taken from the repository's own README and reports. Gaps stay visible.</p>
+      <p class="status-lede">Taken from the repository's own README and reports. Gaps stay visible. Each row opens the files that back it.</p>
+      <ul class="legend" aria-label="How to read the rows">
+        <li class="k-ok">Solid rule: offline-tested or a local tool</li>
+        <li class="k-partial">Dashed rule: specified or partly checked</li>
+        <li class="k-open">Hatched: not proven</li>
+      </ul>
       <ul class="ledger" id="ledger"></ul>
+      <div class="refusals" id="refusals">
+        <h3 class="limits-h">What the skill refuses.</h3>
+        <div class="refusal-wrap">
+          <p class="note">Quoted from <a href="../.agents/skills/council-flow/SKILL.md">SKILL.md</a> as written. These are instructions to the agent. This page does not show them being enforced.</p>
+          <table class="refusal-table">
+            <thead><tr><th scope="col">Who</th><th scope="col">The skill says</th><th scope="col">Where in SKILL.md</th></tr></thead>
+            <tbody>
+              <tr style="--c: var(--worker)"><th scope="row">Worker</th><td>“Worker cannot approve itself.”</td><td>Step 4, Worker</td></tr>
+              <tr style="--c: var(--tester)"><th scope="row">Tester</th><td>“Do not repair product or approve the oracle.”</td><td>Step 5, Tester</td></tr>
+              <tr style="--c: var(--reviewer)"><th scope="row">Reviewer</th><td>“Mismatches preserve both results and fail review; no command is NOT_COMPARABLE and cannot pass E8.”</td><td>Step 6, Reviewer</td></tr>
+              <tr style="--c: var(--manager)"><th scope="row">Manager</th><td>“Failed mandatory checks cannot be accepted.”</td><td>Step 7, Rework</td></tr>
+              <tr style="--c: var(--manager)"><th scope="row">Manager</th><td>“never dispatch non-ready responses (ask the Owner via approval.request)”</td><td>Step 3, Manager</td></tr>
+              <tr style="--c: var(--faint)"><th scope="row">Routing hint</th><td>“It cannot dispatch roles, authorize tools, select an unobserved provider or model, expand scope, or alter packets.”</td><td>Optional routing hint</td></tr>
+              <tr style="--c: var(--owner)"><th scope="row">Owner decisions</th><td>“record approval.decision only from actual Owner input/provenance, never AI invention.”</td><td>Evidence and limits</td></tr>
+              <tr style="--c: var(--faint)"><th scope="row">The whole run</th><td>“Never simulate agents or upgrade static checks into live proof.”</td><td>Evidence and limits</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="limits">
+        <h3 class="limits-h">What this page does not prove</h3>
+        <ul class="plain">
+          <li>Passing the offline test suite does not establish native skill invocation or real role independence. <a href="../README.md#testing">README, Testing</a></li>
+          <li>Running a demo does not prove the skill was activated natively. Host evidence is reported separately. <a href="../README.md">README</a></li>
+          <li>Run 01 is historical and partial: E1, E2 and E4 remain unverified. <a href="../README.md">README</a></li>
+          <li>Claude Code support is a possible extension, not a verified feature, and no benchmark, cost or token-saving claim is made here.</li>
+        </ul>
+      </div>
     </section>
 
     <!-- INSTALL / CLOSE -->
@@ -203,6 +238,6 @@
   <script src="vendor/gsap.min.js"></script>
   <script src="vendor/ScrollTrigger.min.js"></script>
   <script src="vendor/lenis.min.js"></script>
-  <script src="app.js?v=10"></script>
+  <script src="app.js?v=12"></script>
 </body>
 </html>

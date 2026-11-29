@@ -312,22 +312,42 @@
   });
 
   /* ---------------- ledger ---------------- */
+  /* r = receipts: repo paths that back the row (links resolve from site/). A row without receipts is not allowed to be "ok". */
+  var SK = ".agents/skills/council-flow/";
   var LEDGER = [
-    { n: "Codex-native skill with role agents", w: "<code>.agents/skills/council-flow/</code> and <code>.codex/agents/*.toml</code>", s: "Supported · run 01 partial", k: "partial", c: "var(--worker)" },
-    { n: "Strict JSON packet contract", w: "<code>scripts/contracts.py</code>, <code>message-contract.json</code>", s: "Offline-tested", k: "ok", c: "var(--tester)" },
-    { n: "Frozen criteria bound to original bytes", w: "<code>references/source-fidelity.md</code>", s: "Offline-tested", k: "ok", c: "var(--tester)" },
-    { n: "Independent deterministic rerun by the Reviewer", w: "Required by the skill; recorded in Tester and Reviewer reports", s: "Specified in skill", k: "partial", c: "var(--worker)" },
-    { n: "Read-only run board", w: "<code>.agents/skills/council-flow/dashboard/</code>. Reads files you choose; does not authenticate them", s: "Local tool", k: "ok", c: "var(--tester)" },
-    { n: "Codebase Memory context", w: "Optional; uses the existing MCP when available", s: "Static checks only", k: "partial", c: "var(--worker)" },
-    { n: "Opt-in routing hint", w: "<code>scripts/route.py</code>. Off unless configured; the Manager may override", s: "Opt-in", k: "ok", c: "var(--tester)" },
-    { n: "Agent Efficiency helpers", w: "<code>scripts/efficiency/</code>", s: "Live billing unverified", k: "partial", c: "var(--worker)" },
-    { n: "Claude Code plugin", w: "<code>plugins/councilflow/</code>. Historical prototype, one recorded smoke run", s: "Possible extension", k: "open", c: "var(--faint)" }
+    { n: "Codex-native skill with role agents", w: "<code>.agents/skills/council-flow/</code> and <code>.codex/agents/*.toml</code>", s: "Supported · run 01 partial", k: "partial", c: "var(--worker)",
+      r: [[SK + "SKILL.md", "the skill itself"], [".codex/agents/council-worker.toml", "one of four native role definitions"]] },
+    { n: "Strict JSON packet contract", w: "<code>scripts/contracts.py</code>, <code>references/message-contract.json</code>", s: "Offline-tested", k: "ok", c: "var(--tester)",
+      r: [[SK + "scripts/contracts.py", "validator"], [SK + "references/message-contract.json", "the contract"], ["tests/test_contracts.py", "its tests"]] },
+    { n: "Frozen criteria bound to original bytes", w: "<code>references/source-fidelity.md</code>", s: "Offline-tested", k: "ok", c: "var(--tester)",
+      r: [[SK + "references/source-fidelity.md", "the rule"], ["tests/test_original_source.py", "its tests"]] },
+    { n: "Independent deterministic rerun by the Reviewer", w: "Required by the skill; recorded in Tester and Reviewer reports", s: "Specified in skill", k: "partial", c: "var(--worker)",
+      r: [[SK + "SKILL.md", "where it is required"], ["tests/test_tester_reviewer_upgrade.py", "static checks only; no real role independence"]] },
+    { n: "Read-only run board", w: "<code>.agents/skills/council-flow/dashboard/</code>. Reads files you choose; does not authenticate them", s: "Local tool", k: "ok", c: "var(--tester)",
+      r: [[SK + "dashboard/index.html", "the board"]] },
+    { n: "Codebase Memory context", w: "Optional; uses the existing MCP when available", s: "Static checks only", k: "partial", c: "var(--worker)",
+      r: [["tests/test_codebase_memory_integration.py", "static checks"]] },
+    { n: "Opt-in routing hint", w: "<code>scripts/route.py</code>. Off unless configured; the Manager may override", s: "Opt-in", k: "ok", c: "var(--tester)",
+      r: [[SK + "scripts/route.py", "the script"]] },
+    { n: "Agent Efficiency helpers", w: "<code>scripts/efficiency/</code>", s: "Live billing unverified", k: "partial", c: "var(--worker)",
+      r: [[SK + "scripts/efficiency/", "helpers"], ["tests/test_efficiency_pipeline.py", "offline pipeline test"]] },
+    { n: "Claude Code plugin", w: "<code>plugins/councilflow/</code>. Historical prototype, one recorded smoke run", s: "Possible extension", k: "open", c: "var(--faint)",
+      r: [["plugins/councilflow/", "prototype only"], ["tests/test_claude_plugin.py", "static checks"]] }
   ];
   var ledger = $("#ledger");
-  LEDGER.forEach(function (x) {
-    var li = document.createElement("li"); li.style.setProperty("--c", x.c);
-    li.innerHTML = '<span class="l-name">' + x.n + '</span><span class="l-where">' + x.w + '</span><span class="l-stat ' + (x.k === "open" ? "open" : "") + '">' + x.s + "</span>";
+  LEDGER.forEach(function (x, i) {
+    var li = document.createElement("li"); li.style.setProperty("--c", x.c); li.className = "k-" + x.k;
+    var id = "lr-" + i;
+    li.innerHTML = '<span class="l-name">' + x.n + '</span><span class="l-where">' + x.w + '</span>' +
+      '<div class="l-stat ' + (x.k === "open" ? "open" : "") + '"><span>' + x.s + '</span><button type="button" class="l-rcpt" aria-expanded="false" aria-controls="' + id + '">Receipts (' + x.r.length + ')</button></div>' +
+      '<div class="l-drawer" id="' + id + '"><div><ul>' + x.r.map(function (r) { return '<li><a href="../' + r[0] + '"><code>' + r[0] + '</code></a><span>' + r[1] + '</span></li>'; }).join("") + '</ul></div></div>';
     ledger.appendChild(li);
+  });
+  ledger.addEventListener("click", function (e) {
+    var b = e.target.closest(".l-rcpt"); if (!b) return;
+    var open = b.getAttribute("aria-expanded") !== "true";
+    b.setAttribute("aria-expanded", open); b.closest("li").classList.toggle("open", open);
+    if (hasGsap) setTimeout(function () { ScrollTrigger.refresh(); }, 650);
   });
 
   /* ---------------- copy ---------------- */
@@ -367,10 +387,15 @@
   /* hero entrance */
   var intro = gsap.timeline({ defaults: { ease: "expo.out" } });
   if (!reduced) {
-    intro.from(".display .ln > span", { yPercent: 108, duration: 1.4, stagger: 0.12 })
+    /* the one orchestrated moment: headline lifts in, a gold rule draws, then the graph draws itself edge by edge */
+    var edges = $$(".hero-graph .edge:not(.ret)");
+    edges.forEach(function (p) { var L = p.getTotalLength(); p.style.strokeDasharray = L; p.style.strokeDashoffset = L; });
+    intro.from(".display .ln > span", { yPercent: 112, rotate: 3, transformOrigin: "0% 100%", duration: 1.5, stagger: 0.14 })
+      .from(".hero-rule", { scaleX: 0, duration: 1.3, ease: "power3.inOut" }, "-=1.0")
       .from(".hero-lede, .hero-actions, .fine", { opacity: 0, y: 24, duration: 1, stagger: 0.1 }, "-=0.9")
       .from(".hero-graph .node", { opacity: 0, scale: 0.6, transformOrigin: "50% 50%", duration: 1, stagger: 0.08 }, "-=1.1")
-      .from(".hero-graph .edge", { opacity: 0, duration: 1.2 }, "<")
+      .to(edges, { strokeDashoffset: 0, duration: 1.6, stagger: 0.08, ease: "power2.inOut", onComplete: function () { edges.forEach(function (p) { p.style.strokeDasharray = ""; p.style.strokeDashoffset = ""; }); } }, "<")
+      .from(".hero-graph .edge.ret", { opacity: 0, duration: 1.2 }, "<")
       .from(".bar", { opacity: 0, y: -16, duration: 0.9 }, "-=1.2");
   }
   startHeroLoop();
@@ -401,11 +426,22 @@
     });
   }
 
+  /* gold light that follows the pointer across the hero */
+  if (finePointer && !reduced) {
+    var spotEl = $(".spot"), sp = { x: 72, y: 34 };
+    $(".hero").addEventListener("pointermove", function (e) {
+      var r = this.getBoundingClientRect();
+      gsap.to(sp, { x: (e.clientX - r.left) / r.width * 100, y: (e.clientY - r.top) / r.height * 100, duration: 1.2, ease: "power3.out", overwrite: true, onUpdate: function () { spotEl.style.setProperty("--sx", sp.x); spotEl.style.setProperty("--sy", sp.y); } });
+    });
+  }
+
   /* page thread + hero parallax + closing type drift */
   gsap.to(".thread i", { scaleY: 1, ease: "none", scrollTrigger: { start: 0, end: "max", scrub: 0.3 } });
   if (!reduced) {
     gsap.to(".hero-graph", { yPercent: -10, ease: "none", scrollTrigger: { trigger: ".hero", start: "top top", end: "bottom top", scrub: true } });
     gsap.fromTo(".close-type", { xPercent: 6 }, { xPercent: -5, ease: "none", scrollTrigger: { trigger: ".close", start: "top bottom", end: "top 20%", scrub: true } });
+    /* outlined wordmark fills with gold as it scrolls into place */
+    gsap.fromTo(".close-type", { "--fill": "0%" }, { "--fill": "100%", ease: "none", scrollTrigger: { trigger: ".close", start: "top 75%", end: "top 15%", scrub: true } });
   }
 
   /* pinned loop: scroll scrubs the packet, text follows the nearest step */
@@ -426,14 +462,14 @@
   if (!reduced) {
     $$(".h2").forEach(function (h) {
       if (h.closest(".loop-head")) return;
-      gsap.from(h, { clipPath: "inset(0 0 100% 0)", y: 36, duration: 1.3, ease: "expo.out", scrollTrigger: { trigger: h, start: "top 85%", once: true } });
+      gsap.from(h, { clipPath: "inset(0 0 100% 0)", y: 36, filter: "blur(10px)", duration: 1.3, ease: "expo.out", clearProps: "filter,clipPath", scrollTrigger: { trigger: h, start: "top 85%", once: true } });
     });
     [".roles-intro p", ".rework-copy > p, .rework-controls", ".status-lede", ".install-steps", ".cmd", ".close-links a"].forEach(function (sel) {
       $$(sel).forEach(function (n, i) { gsap.from(n, { opacity: 0, y: 26, duration: 1, ease: "expo.out", delay: i * 0.05, scrollTrigger: { trigger: n, start: "top 90%", once: true } }); });
     });
     ScrollTrigger.batch(".role-index li", { start: "top 92%", once: true, onEnter: function (b) { gsap.from(b, { opacity: 0, x: 48, duration: 1, ease: "expo.out", stagger: 0.09 }); } });
     ScrollTrigger.batch(".plain li", { start: "top 90%", once: true, onEnter: function (b) { gsap.from(b, { opacity: 0, y: 30, duration: 1, ease: "expo.out", stagger: 0.12 }); } });
-    ScrollTrigger.batch(".ledger li", { start: "top 94%", once: true, onEnter: function (b) { gsap.from(b, { opacity: 0, x: -30, duration: 0.9, ease: "expo.out", stagger: 0.06 }); } });
+    ScrollTrigger.batch(".ledger > li", { start: "top 94%", once: true, onEnter: function (b) { gsap.from(b, { opacity: 0, x: -30, duration: 0.9, ease: "expo.out", stagger: 0.06 }); } });
     var tilt = innerWidth > 960;
     gsap.fromTo(".specimen", { opacity: 0, rotate: tilt ? 5 : 0, y: 60 }, { opacity: 1, rotate: tilt ? 1.2 : 0, y: 0, duration: 1.4, ease: "expo.out", scrollTrigger: { trigger: ".specimen", start: "top 88%", once: true } });
     gsap.from(".rework-stage", { opacity: 0, y: 50, duration: 1.2, ease: "expo.out", scrollTrigger: { trigger: ".rework-stage", start: "top 88%", once: true } });
@@ -446,6 +482,16 @@
       m.addEventListener("pointermove", function (e) { var r = m.getBoundingClientRect(); xt((e.clientX - r.left - r.width / 2) * 0.28); yt((e.clientY - r.top - r.height / 2) * 0.35); });
       m.addEventListener("pointerleave", function () { xt(0); yt(0); });
     });
+    /* specimen card tilts toward the pointer; the CSS sheen follows via --px/--py */
+    var spec = $(".specimen");
+    gsap.set(spec, { transformPerspective: 900 });
+    var rx = gsap.quickTo(spec, "rotationX", { duration: 0.7, ease: "power3.out" }), ry = gsap.quickTo(spec, "rotationY", { duration: 0.7, ease: "power3.out" });
+    spec.addEventListener("pointermove", function (e) {
+      var r = spec.getBoundingClientRect(), px = (e.clientX - r.left) / r.width, py = (e.clientY - r.top) / r.height;
+      rx(-(py - 0.5) * 8); ry((px - 0.5) * 10);
+      spec.style.setProperty("--px", px * 100 + "%"); spec.style.setProperty("--py", py * 100 + "%");
+    });
+    spec.addEventListener("pointerleave", function () { rx(0); ry(0); });
     var cur = $(".cursor"), cx = gsap.quickTo(cur, "x", { duration: 0.35, ease: "power3.out" }), cy = gsap.quickTo(cur, "y", { duration: 0.35, ease: "power3.out" });
     window.addEventListener("pointermove", function (e) { cx(e.clientX); cy(e.clientY); }, { passive: true });
     document.addEventListener("pointerover", function (e) { cur.classList.toggle("on-link", !!e.target.closest("a, button, [data-magnet]")); });
