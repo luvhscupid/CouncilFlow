@@ -19,3 +19,7 @@ Thumbs.db
 
 # Dashboard build dependencies (the built app.js is committed).
 node_modules/
+
+# Local tool state
+.claude/
+.impeccable/
