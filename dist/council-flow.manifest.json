@@ -1,7 +1,7 @@
 {
   "archive": "dist/council-flow.zip",
-  "sha256": "c43da14bfdf76c89b7805316feee8e95ffd369698213cbef034b70bd01baccd8",
-  "entries": 256,
+  "sha256": "b8c443e78fd3ebd1d11d6819ffa0eeeac5e360981acb3bb5cb9dcce198f623c9",
+  "entries": 257,
   "files": [
     {
       "path": ".agents/skills/council-flow/SKILL.md",
@@ -457,6 +457,11 @@
       "path": "demo/receipt/test_receipt_calculator.py",
       "size": 6581,
       "sha256": "30f350441fd8d44212db9459de3c0aa45c8188f7b8e4873b1bd357ecb6050a3d"
+    },
+    {
+      "path": "demo/run-animation/councilflow_run_anim.py",
+      "size": 3062,
+      "sha256": "4877d0af935f04809559b6768422d05abf24c45a5fbd13e97a8ff7eb27de439a"
     },
     {
       "path": "demo/starter/receipt_calculator.py",
