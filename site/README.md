@@ -10,6 +10,7 @@ the release archive, or the run board, and it changes no workflow behavior.
   `python -m http.server 8731`, then visit `http://localhost:8731/site/index.html`.
 - No build step and no dependencies. Files: `index.html`, `styles.css`, `app.js` (small vanilla JS,
   enhancements only) and `fonts/` (Bricolage Grotesque, Hanken Grotesk, JetBrains Mono; SIL OFL).
+- `explainer.html`, `explainer.css`, `explainer.js`: an interactive, illustrative explainer (scripted example run, no real run data), linked from the repo docs grid.
 - Diagrams and step-throughs are conceptual. Nothing on the page reads or simulates a real run.
 - Content is drawn from `README.md`, `PRODUCT.md`, `docs/councilflow-2.0.md`,
   `.agents/skills/council-flow/` and `plugins/councilflow/skills/flow/`. Update it when those change.

@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0c0f0e">
+  <title>CouncilFlow interactive explainer: watch a conceptual run</title>
+  <meta name="description" content="An offline, illustrative walk-through of the CouncilFlow workflow skill: its roles, a scripted example run, model routing, verification and retries. Conceptual visualisation, not a live run.">
+  <link rel="stylesheet" href="./explainer.css">
+  <script src="./explainer.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="top">
+    <a class="back" href="index.html"><span aria-hidden="true">&larr;</span> CouncilFlow overview</a>
+    <nav aria-label="Sections">
+      <ol>
+        <li><a href="#intro"><span>01</span>Intro</a></li>
+        <li><a href="#architecture"><span>02</span>Architecture</a></li>
+        <li><a href="#simulation"><span>03</span>Simulation</a></li>
+        <li><a href="#why"><span>04</span>Why</a></li>
+        <li><a href="#routing"><span>05</span>Routing</a></li>
+        <li><a href="#features"><span>06</span>Features</a></li>
+        <li><a href="#deep-dive"><span>07</span>Deep dive</a></li>
+        <li><a href="#terminal"><span>08</span>Terminal</a></li>
+        <li><a href="#big-picture"><span>09</span>Big picture</a></li>
+        <li><a href="#resources"><span>10</span>Resources</a></li>
+      </ol>
+    </nav>
+  </header>
+
+  <div class="banner" role="note" aria-label="About this page">
+    <p><strong>Conceptual visualisation, not a live run.</strong> Every diagram, log line and sample on this page is illustrative and scripted in the browser. Nothing here reads, records or replays a real CouncilFlow run.</p>
+    <ul class="legend" aria-label="Status labels used on this page">
+      <li><span class="chip chip-impl">Implemented</span> exists in the repository</li>
+      <li><span class="chip chip-exp">Experimental</span> in code or tested offline, not proven in a live run</li>
+      <li><span class="chip chip-plan">Planned</span> a stated design goal, not built or measured</li>
+      <li><span class="chip chip-ill">Illustrative</span> example written for this page</li>
+    </ul>
+  </div>
+
+  <p id="live" class="sr" aria-live="polite"></p>
+
+  <main id="main">
+    <section id="intro" aria-labelledby="intro-h">
+      <p class="eyebrow">01 / What is CouncilFlow?</p>
+      <h1 id="intro-h">One AI isn't an engineering team. CouncilFlow makes it one.</h1>
+      <p class="lede">CouncilFlow is an installable agent workflow <strong>skill</strong> (packaged as a plugin where the host supports it) that coordinates specialized AI roles through a structured workflow. Instead of asking one agent to plan, implement, test and judge its own work, it separates those responsibilities into distinct roles.</p>
+      <p>It runs inside the coding agent you already use, with that host's models, tools, permissions and native delegation. The roles are workflow responsibilities, not separate servers. The current implementation is Codex-native; Claude Code support is a possible extension and is not verified.</p>
+
+      <div class="intro-stage js-only">
+        <ol class="chain stage-view" id="intro-chain" aria-label="Role chain, in order"></ol>
+        <div class="row">
+          <button type="button" class="btn" data-act="intro-replay" id="intro-replay">Replay intro</button>
+          <span class="chip chip-ill">Illustrative</span>
+          <span class="hint">Select a role to open its panel.</span>
+        </div>
+      </div>
+      <p class="plain-order">In text: OWNER &rarr; PLANNER &rarr; MANAGER &rarr; WORKER &rarr; TESTER &rarr; REVIEWER, then back through the Manager and Planner to the Owner.</p>
+    </section>
+
+    <section id="architecture" aria-labelledby="architecture-h">
+      <p class="eyebrow">02 / Architecture</p>
+      <h2 id="architecture-h">Every handoff goes through the coordinator.</h2>
+      <p>In the 1.x chain the parent Manager sits in the middle: it hands work out and every result comes back to it. The 2.x plugin keeps the same idea with four roles, and the Lead (the main session) dispatches every one. Select a role to see what it receives, what it produces, and what it must not do.</p>
+
+      <div class="js-only">
+        <div class="seg" role="group" aria-label="Which flow to draw">
+          <button type="button" data-act="flow" data-flow="v1" aria-pressed="true">1.x role chain</button>
+          <button type="button" data-act="flow" data-flow="v2" aria-pressed="false">2.x plugin flow</button>
+        </div>
+        <div class="hub-wrap">
+          <div id="arch-diagram" class="hub stage-view focus-view"></div>
+        </div>
+        <p id="arch-caption" class="caption"></p>
+      </div>
+
+      <h3>How the 1.x roles map to 2.x <span class="chip chip-impl">Implemented</span></h3>
+      <div class="table-wrap">
+        <table>
+          <caption class="sr">1.x role and its 2.x counterpart</caption>
+          <thead><tr><th scope="col">1.x role</th><th scope="col">2.x counterpart</th><th scope="col">What changed</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Owner</th><td>the user</td><td>Talks only to the Lead.</td></tr>
+            <tr><th scope="row">Planner</th><td>Planner</td><td>Read-only packet draft with route_tags and a tier recommendation. No final plan check.</td></tr>
+            <tr><th scope="row">Manager</th><td>Lead</td><td>The main session. Dispatches every role, because subagents cannot spawn subagents.</td></tr>
+            <tr><th scope="row">Worker</th><td>Worker</td><td>Fresh per attempt, and the only role with Edit and Write.</td></tr>
+            <tr><th scope="row">Tester and Reviewer</th><td>Verifier</td><td>Merged into one judge that reruns the checks itself and has no edit tools.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="caption">Sources: <a href="../docs/councilflow-2.0.md">docs/councilflow-2.0.md</a> and <a href="../.agents/skills/council-flow/SKILL.md">the 1.x SKILL.md</a>.</p>
+
+      <noscript>
+        <h3>Roles (static list)</h3>
+        <ul class="plain">
+          <li><b>Owner</b>: the human authority. Sets the objective and what success means.</li>
+          <li><b>Planner</b>: turns the goal into a checkable plan; cannot edit files.</li>
+          <li><b>Manager</b>: coordinates, validates packets and records decisions; never implements.</li>
+          <li><b>Worker</b>: implements one bounded assignment and reports; cannot approve itself.</li>
+          <li><b>Tester</b>: independently runs the acceptance on the exact candidate; does not repair.</li>
+          <li><b>Reviewer</b>: compares plan, candidate and Tester evidence, and independently reruns a deterministic command.</li>
+        </ul>
+      </noscript>
+    </section>
+
+    <section id="simulation" aria-labelledby="simulation-h">
+      <p class="eyebrow">03 / Simulation</p>
+      <h2 id="simulation-h">Watch a run: add a discount option to a receipt application.</h2>
+      <p>Seven stages of the 1.x chain, scripted for this page. <span class="chip chip-ill">Illustrative</span> The task, criteria, code, test output and hashes are invented examples, not data from a real run.</p>
+
+      <div class="sim js-only">
+        <div class="controls" role="group" aria-label="Simulation playback">
+          <button type="button" class="btn" data-act="play" id="sim-play">Play</button>
+          <button type="button" class="btn btn-quiet" data-act="pause" id="sim-pause">Pause</button>
+          <button type="button" class="btn btn-quiet" data-act="replay">Replay</button>
+          <button type="button" class="btn btn-quiet" data-act="prev" id="sim-prev">Prev</button>
+          <button type="button" class="btn btn-quiet" data-act="next" id="sim-next">Next</button>
+        </div>
+        <ol class="jumps" id="sim-jumps" aria-label="Jump to stage"></ol>
+        <div class="progress-row">
+          <progress id="sim-progress" max="7" value="1" aria-label="Simulation progress"></progress>
+          <span id="sim-count" class="mono">Stage 1 of 7</span>
+        </div>
+
+        <div class="sim-grid">
+          <div class="hub-wrap">
+            <div id="sim-diagram" class="hub stage-view"></div>
+            <p id="sim-edge" class="edge mono"></p>
+          </div>
+          <div class="screen">
+            <div class="screen-head"><span id="sim-title" class="mono"></span><span class="chip chip-ill">Illustrative</span></div>
+            <div class="ascii-scroll" tabindex="0" role="region" aria-label="Stage output, scrollable">
+              <pre id="sim-ascii" class="ascii" aria-hidden="true"></pre>
+            </div>
+            <p id="sim-text" class="screen-text"></p>
+          </div>
+        </div>
+
+        <details id="sim-details" class="inspect">
+          <summary>Inspect this stage: assignment, input and output <span class="chip chip-ill">Illustrative</span></summary>
+          <div id="sim-detail-body"></div>
+        </details>
+      </div>
+
+      <noscript>
+        <h3>Stages (static list)</h3>
+        <ol class="plain">
+          <li>Task submission: the Owner states the goal and acceptance criteria.</li>
+          <li>Planning: the Planner produces an execution plan.</li>
+          <li>Coordination: the Manager validates the plan and assigns work.</li>
+          <li>Implementation: a fresh Worker implements and reports.</li>
+          <li>Testing: the Tester finds a failure; a fresh Worker fixes it under the same criteria; the Tester passes it.</li>
+          <li>Independent review: the Reviewer compares plan, candidate and evidence, and reruns a deterministic command.</li>
+          <li>Completion: Manager decision, Planner final check, results to the Owner.</li>
+        </ol>
+      </noscript>
+    </section>
+
+    <section id="why" aria-labelledby="why-h">
+      <p class="eyebrow">04 / Why it exists</p>
+      <h2 id="why-h">One agent doing five jobs, or five jobs with owners.</h2>
+
+      <div class="js-only">
+        <div class="seg" role="group" aria-label="Compare">
+          <button type="button" data-act="why" data-why="without" aria-pressed="true">Without CouncilFlow</button>
+          <button type="button" data-act="why" data-why="with" aria-pressed="false">With CouncilFlow</button>
+        </div>
+        <div class="ascii-scroll" tabindex="0" role="region" aria-label="Comparison drawing, scrollable">
+          <pre id="why-ascii" class="ascii" aria-hidden="true"></pre>
+        </div>
+        <p id="why-alt" class="sr"></p>
+      </div>
+
+      <div class="why-cols">
+        <div id="why-without">
+          <h3>Without: one agent</h3>
+          <p>A single AI is asked to understand the task, plan the implementation, write the code, test its own work and review its own decisions. The risks:</p>
+          <ul class="ticks ticks-bad">
+            <li>Responsibility overload</li>
+            <li>Context accumulation</li>
+            <li>Conflicting responsibilities</li>
+            <li>Insufficient independent verification</li>
+            <li>Blind spots in self-review</li>
+            <li>Poor coordination on complex tasks</li>
+          </ul>
+        </div>
+        <div id="why-with">
+          <h3>With: roles that check each other</h3>
+          <p>Specialized roles work inside defined responsibilities: <span class="chips"><button type="button" class="ref" data-agent="planner">Planner</button> <button type="button" class="ref" data-agent="manager">Manager</button> <button type="button" class="ref" data-agent="worker">Worker</button> <button type="button" class="ref" data-agent="tester">Tester</button> <button type="button" class="ref" data-agent="reviewer">Reviewer</button></span></p>
+          <ul class="ticks ticks-good">
+            <li>Separation of responsibilities</li>
+            <li>Structured task delegation</li>
+            <li>Independent verification</li>
+            <li>Coordinated execution</li>
+            <li>Role-specific model selection, where configured</li>
+            <li>Better visibility into execution: every handoff is a file</li>
+            <li>More deliberate use of computational resources</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="tradeoffs">
+        <h3>Honest tradeoffs</h3>
+        <ul>
+          <li><b>Coordination overhead.</b> Multiple agents mean more handoffs, packets and checks.</li>
+          <li><b>Verification costs resources.</b> Independent testing and review consume extra model time and tokens.</li>
+          <li><b>Bad decomposition hurts.</b> A poor plan can make the whole run less efficient than one agent.</li>
+          <li><b>Review needs real evidence.</b> An independent reviewer is only as good as the commands and evidence it can check.</li>
+        </ul>
+        <p class="caption">CouncilFlow does not guarantee better code, does not eliminate hallucinations, and does not make every task faster or cheaper. No savings have been measured.</p>
+      </div>
+    </section>
+
+    <section id="routing" aria-labelledby="routing-h">
+      <p class="eyebrow">05 / Model routing</p>
+      <h2 id="routing-h">Not every task needs the most expensive model.</h2>
+      <p>The principle: different roles have different reasoning needs. Strategic planning or independent review may benefit from stronger reasoning, while routine implementation may not. That is a principle, not an assignment: which model a role gets depends on the actual configuration.</p>
+      <p><span class="chip chip-impl">Implemented in 2.x</span> <span class="chip chip-exp">1.x: opt-in hint, off by default</span></p>
+
+      <div class="route-static">
+        <h3>Static tiers</h3>
+        <p><button type="button" class="ref" data-agent="lead">Lead</button> and <button type="button" class="ref" data-agent="v2planner">Planner</button> tiers are static, set in frontmatter at this version. The router cannot change them: its config only contains Worker and Verifier tiers, and a test enforces that.</p>
+      </div>
+
+      <h3>Try the router</h3>
+      <p>The router classifies the Planner's <code>route_tags</code>, a phrase from a fixed vocabulary, not the raw task. Pick a phrase:</p>
+      <div class="tags js-only" role="group" aria-label="Sample route_tags">
+        <button type="button" data-act="route" data-tag="small bug fix" aria-pressed="false">small bug fix</button>
+        <button type="button" data-act="route" data-tag="multi file feature" aria-pressed="false">multi file feature</button>
+        <button type="button" data-act="route" data-tag="data migration" aria-pressed="false">data migration</button>
+        <button type="button" data-act="route" data-tag="difficult algorithm" aria-pressed="false">difficult algorithm</button>
+        <button type="button" data-act="route" data-tag="make the page prettier" aria-pressed="false">make the page prettier (off-vocabulary)</button>
+      </div>
+
+      <ol class="rpath" id="route-path" aria-label="Routing path">
+        <li data-step="0"><b>Planner route_tags</b><span id="rp-tag">a phrase from the vocabulary</span></li>
+        <li data-step="1"><b>Router</b><span>lexical, deterministic, hashed decision; vector (FastEmbed) mode optional</span></li>
+        <li data-step="2" class="rp-routes"><b>Route</b>
+          <span class="rp-names"><i data-route="simple_change">simple_change</i> <i data-route="standard_feature">standard_feature</i> <i data-route="high_risk">high_risk</i> <i data-route="hard_reasoning">hard_reasoning</i> <i data-route="NO_MATCH">NO_MATCH</i></span>
+        </li>
+        <li data-step="3" data-branch="match"><b>Worker floor + Verifier tier</b><span id="rp-tiers">from the matched route</span></li>
+        <li data-step="4" data-branch="match"><b>Worker = max(Planner recommendation, floor)</b><span>lowering it needs <code>worker.override_reason</code></span></li>
+        <li data-step="3" data-branch="nomatch"><b>NO_MATCH fallback</b><span>the Lead uses the Planner recommendation alone</span></li>
+      </ol>
+      <pre id="route-out" class="ascii out">Pick a phrase to see the router's output.</pre>
+      <p class="chips">Roles involved: <button type="button" class="ref" data-agent="lead">Lead</button> <button type="button" class="ref" data-agent="v2planner">Planner</button> <button type="button" class="ref" data-agent="v2worker">Worker</button> <button type="button" class="ref" data-agent="verifier">Verifier</button></p>
+
+      <h3>Tiers in routes.json</h3>
+      <div class="table-wrap">
+        <table>
+          <caption>Example from routes.json cf2-tiers-v1, editable configuration, not a universal default.</caption>
+          <thead><tr><th scope="col">Route</th><th scope="col">Worker floor</th><th scope="col">Verifier</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">simple_change</th><td>sonnet / medium</td><td>sonnet / medium</td></tr>
+            <tr><th scope="row">standard_feature</th><td>sonnet / high</td><td>sonnet / high</td></tr>
+            <tr><th scope="row">high_risk</th><td>opus / medium</td><td>opus / high</td></tr>
+            <tr><th scope="row">hard_reasoning</th><td>opus / high</td><td>opus / high</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="caption">Read the file: <a href="../plugins/councilflow/skills/flow/routes.json">routes.json</a>. The router output shown above is what <code>cf.py route</code> printed for each phrase with this file (hashes omitted).</p>
+    </section>
+
+    <section id="features" aria-labelledby="features-h">
+      <p class="eyebrow">06 / What makes it different</p>
+      <h2 id="features-h">Nine ideas, one architecture.</h2>
+      <p>Pick an idea. Each one lights up the roles it depends on.</p>
+      <div class="feat js-only">
+        <ul class="feat-list" id="feat-list" aria-label="Features"></ul>
+        <div class="feat-stage" id="feat-stage">
+          <div class="feat-head"><h3 id="feat-title"></h3><span id="feat-status" class="chip"></span></div>
+          <div class="ascii-scroll" tabindex="0" role="region" aria-label="Feature drawing, scrollable">
+            <pre id="feat-ascii" class="ascii" aria-hidden="true"></pre>
+          </div>
+          <p id="feat-alt" class="caption"></p>
+          <p id="feat-text"></p>
+          <p class="row"><button type="button" class="btn btn-quiet" data-act="feat-demo" id="feat-demo"></button></p>
+          <div class="mini">
+            <span class="mono mini-label">Roles involved</span>
+            <div id="feat-map" class="mini-map hl-view"></div>
+          </div>
+        </div>
+      </div>
+      <noscript>
+        <p>Role specialization, coordination, decomposition, routing, verification, independent review, visibility, resource use and extensibility are described in the deep dive below.</p>
+      </noscript>
+    </section>
+
+    <section id="deep-dive" aria-labelledby="deep-dive-h">
+      <p class="eyebrow">07 / Technical deep dive</p>
+      <h2 id="deep-dive-h">How it actually works.</h2>
+      <p>Each item says what exists in the repository and how sure we are. <span id="dd-map" class="mono dd-map"></span></p>
+
+      <details id="dd-structure">
+        <summary>Workflow structure <span class="chip chip-impl">Implemented</span></summary>
+        <p>1.x: Owner &rarr; Planner &rarr; Manager &rarr; Worker &rarr; Tester &rarr; Reviewer &rarr; Manager &rarr; Planner &rarr; Owner, fixed by the charter. 2.x: Lead &rarr; Planner &rarr; Worker &rarr; Verifier &rarr; Lead, invoked as <code>/councilflow:flow &lt;task&gt;</code>. 2.x sits next to 1.x, which still works.</p>
+<pre class="ascii">1.x  OWNER ▸ PLANNER ▸ MANAGER ▸ WORKER ▸ TESTER ▸ REVIEWER ▸ MANAGER ▸ PLANNER ▸ OWNER
+2.x  LEAD ▸ PLANNER ▸ WORKER ▸ VERIFIER ▸ LEAD   (on FAIL: fresh WORKER)</pre>
+        <button type="button" class="btn btn-quiet" data-act="show" data-target="architecture" data-flow="v1" data-agent="manager">Show in diagram</button>
+      </details>
+
+      <details id="dd-roles">
+        <summary>Separation of responsibilities <span class="chip chip-impl">Implemented</span></summary>
+        <p>In 2.x the tool lists in agent frontmatter enforce the boundaries: only the Worker has Edit and Write, the Planner has no Bash, the Verifier has no edit tools, and no role can spawn agents. A static test checks this. In 1.x the boundaries are role policy passed to native subagents; they are instructions, not OS isolation.</p>
+<pre class="ascii">flow-planner   Read Grep Glob          (no Bash, no Edit)
+flow-worker    Read Grep Glob Bash Write Edit
+flow-verifier  Read Grep Glob Bash     (no Edit, no Write)</pre>
+        <button type="button" class="btn btn-quiet" data-act="show" data-target="architecture" data-flow="v2" data-agent="v2worker">Show in diagram</button>
+      </details>
+
+      <details id="dd-packets">
+        <summary>Packets and artifacts <span class="chip chip-impl">Implemented</span></summary>
+        <p>1.x assignments, reports and decisions are UTF-8 JSON under the council-flow 1.0 contract (1.1 for new runs with project state). Large evidence lives in files referenced by path and SHA-256. 2.x uses three small JSON shapes, packet, report and verdict, checked by <code>cf.py</code> before each handoff. Structure is checked; senders are not authenticated.</p>
+<pre class="ascii">{ "protocol": "council-flow", "version": "1.0",
+  "message_type": "job.report",
+  "payload": { "candidate_ref": { "path": "...", "sha256": "&lt;64 hex&gt;" } } }</pre>
+        <button type="button" class="btn btn-quiet" data-act="show" data-target="simulation" data-stage="2">Show in diagram</button>
+      </details>
+
+      <details id="dd-delegation">
+        <summary>Delegation <span class="chip chip-impl">Implemented</span></summary>
+        <p>Each role runs in a fresh native subagent context. In 2.x the Lead dispatches every role, because subagents cannot spawn subagents, and forwards the Worker's report path to the Verifier without summarizing it. The Worker never sees the discussion, the Planner's reasoning or earlier Workers. <code>cf.py</code> checks and writes files; it never dispatches.</p>
+<pre class="ascii">LEAD ──packet-a1.json──▸ WORKER ──report-a1.json──▸ (path) ──▸ VERIFIER</pre>
+        <button type="button" class="btn btn-quiet" data-act="show" data-target="simulation" data-stage="3">Show in diagram</button>
+      </details>
+
+      <details id="dd-progress">
+        <summary>Execution progress <span class="chip chip-exp">Experimental</span></summary>
+        <p>In 2.1 the Lead runs <code>cf.py next &lt;dir&gt;</code>, a read-only command that prints the single next action, and does exactly that. These helper commands are implemented and unit-tested offline, but have not yet been exercised in a live run.</p>
+<pre class="ascii">$ cf.py next .councilflow/v2/discount
+plan | dispatch_worker | dispatch_verifier | run_check | blocked | retry | done | escalate | fix_invalid</pre>
+        <button type="button" class="btn btn-quiet" data-act="show" data-target="simulation" data-stage="3">Show in diagram</button>
+      </details>
+
+      <details id="dd-verify">
+        <summary>Verification <span class="chip chip-impl">Implemented</span></summary>
+        <p>1.x: the Tester runs the acceptance and records deterministic commands with exit codes and stdout SHA-256; it does not repair. The Reviewer compares the Worker output, the Tester evidence and the original frozen Owner plan, and independently reruns a deterministic command. 2.x: the Verifier reruns the checks itself. A PASS is valid only if every criterion passes with evidence and there are no regressions.</p>
+<pre class="ascii">criteria: AC1 pass  AC2 pass  AC3 pass   regressions: []   ▸ PASS
+criteria: AC1 pass  AC2 unverified                         ▸ invalid PASS</pre>
+        <button type="button" class="btn btn-quiet" data-act="show" data-target="simulation" data-stage="5">Show in diagram</button>
+      </details>
+
+      <details id="dd-retry">
+        <summary>Retry and escalation <span class="chip chip-exp">Experimental</span></summary>
+        <p>On FAIL, <code>cf.py check-verdict</code> returns next = done, retry or escalate. A retry packet keeps identical criteria and the same task_id, uses a higher attempt, and carries <code>prior_failure</code>, the Verifier's corrections only. A fresh Worker gets it. At attempt 3 the Lead escalates to the user with what still fails and the evidence. This is implemented in the helpers and unit-tested, but the retry path is unproven in a live run.</p>
+<pre class="ascii">attempt 1 ── FAIL ──▸ attempt 2 (same criteria + prior_failure) ── FAIL ──▸ attempt 3 ── FAIL ──▸ escalate</pre>
+        <button type="button" class="btn btn-quiet" data-act="show" data-target="simulation" data-stage="4">Show in diagram</button>
+      </details>
+
+      <details id="dd-routing">
+        <summary>Model routing <span class="chip chip-impl">Implemented in 2.x</span></summary>
+        <p>The router classifies the Planner's route_tags into one of four routes. Each route gives a Worker floor and a Verifier tier. The Worker gets the higher of the Planner's recommendation and the floor; lowering it needs <code>worker.override_reason</code>. Off-vocabulary input returns NO_MATCH, and the Lead then uses the Planner's recommendation alone. In 1.x the router is an opt-in hint, off by default.</p>
+<pre class="ascii">route_tags ▸ router ▸ route ▸ { worker_floor, verifier } ▸ worker = max(rec, floor)
+                     ╰▸ NO_MATCH ▸ planner recommendation</pre>
+        <button type="button" class="btn btn-quiet" data-act="show" data-target="routing">Show in diagram</button>
+      </details>
+
+      <details id="dd-skip">
+        <summary>The 2.2 size gate <span class="chip chip-exp">Experimental</span></summary>
+        <p>When every criterion has a shell command and the task names at most 3 files, the Lead skips the Planner and writes the draft itself. When every criterion has a command, <code>cf.py check</code> runs them and writes the verdict, so no model Verifier is dispatched. A mixed packet still goes to the Verifier. The gate is in the code; whether it saves anything has not been measured.</p>
+<pre class="ascii">all criteria have commands?  ── yes ──▸ cf.py check (no model Verifier)
+  … and at most 3 files?     ── yes ──▸ skip the Planner</pre>
+        <button type="button" class="btn btn-quiet" data-act="show" data-target="architecture" data-flow="v2" data-agent="verifier">Show in diagram</button>
+      </details>
+    </section>
+
+    <section id="terminal" aria-labelledby="terminal-h">
+      <p class="eyebrow">08 / Terminal</p>
+      <h2 id="terminal-h">The execution stream.</h2>
+      <p>A scripted log of the same example run. <span class="chip chip-ill">Illustrative</span> In sync mode it follows the simulation stage; standalone, it plays the whole run.</p>
+      <div class="term js-only">
+        <div class="term-bar"><span aria-hidden="true">┌─ councilflow ─ discount-option ─</span><span id="term-meter" class="mono" aria-hidden="true"></span></div>
+        <div class="term-body">
+          <div id="term-log" role="log" aria-hidden="false" aria-label="Execution stream, illustrative"></div>
+          <div class="term-cur" aria-hidden="true"><span id="term-tag"></span><span id="term-typing"></span><span class="caret">▌</span></div>
+        </div>
+        <div class="term-bar" aria-hidden="true">└──────────────────────────────</div>
+      </div>
+      <div class="controls js-only" role="group" aria-label="Terminal controls">
+        <button type="button" class="btn btn-quiet" data-act="term-replay">Replay</button>
+        <button type="button" class="btn btn-quiet" data-act="term-pause" id="term-pause">Pause</button>
+        <button type="button" class="btn btn-quiet" data-act="term-step">Step</button>
+        <button type="button" class="btn btn-quiet" data-act="term-follow" id="term-follow" aria-pressed="true">Follow simulation: on</button>
+      </div>
+      <p id="term-mode" class="caption js-only"></p>
+    </section>
+
+    <section id="big-picture" aria-labelledby="big-picture-h">
+      <p class="eyebrow">09 / The big picture</p>
+      <h2 id="big-picture-h">Roles, stages, routing and the review loop, in one view.</h2>
+      <div id="big" class="big stage-view js-only"></div>
+      <p class="caption">Conceptual diagram of the 1.x chain. It follows the simulation stage above. <span class="chip chip-ill">Illustrative</span></p>
+      <p class="closing">CouncilFlow transforms AI-assisted engineering from a single-agent interaction into a coordinated, role-based execution process.</p>
+    </section>
+
+    <section id="resources" aria-labelledby="resources-h">
+      <p class="eyebrow">10 / Resources</p>
+      <h2 id="resources-h">Install it, then read the sources.</h2>
+      <h3>Install the 1.x skill in another repository <span class="chip chip-impl">Implemented</span></h3>
+      <ol class="steps">
+        <li>Copy the whole <code>.agents/skills/council-flow/</code> folder to the same path in the destination repository.</li>
+        <li>If that repository's Codex version supports custom agents, copy the four <code>.codex/agents/council-*.toml</code> files to its <code>.codex/agents/</code>. Keep existing files and resolve name collisions first.</li>
+        <li>Restart the agent if needed, then run <code>$council-flow &lt;your coding goal&gt;</code>.</li>
+      </ol>
+      <p>The 2.x plugin lives in <code>plugins/councilflow/</code> and is invoked as <code>/councilflow:flow &lt;task&gt;</code>. Full steps: <a href="../README.md">README, Install in another repository</a>.</p>
+      <p class="caption">Status: Codex is the currently supported host. Claude Code support is a possible extension and is not verified. 2.x has one real run so far; the live retry path and the 2.1 helper commands are unproven in a live run, and no savings have been measured.</p>
+
+      <ul class="linkgrid">
+        <li><a href="../README.md"><b>README</b><span>What it is, install, testing</span></a></li>
+        <li><a href="../PRODUCT.md"><b>PRODUCT</b><span>Purpose and constraints</span></a></li>
+        <li><a href="../docs/councilflow-2.0.md"><b>CouncilFlow 2.x</b><span>Flow, routing, retry, status</span></a></li>
+        <li><a href="../plugins/councilflow/skills/flow/SKILL.md"><b>2.x Lead skill</b><span>plugins/councilflow</span></a></li>
+        <li><a href="../plugins/councilflow/skills/flow/routes.json"><b>routes.json</b><span>Router tiers, editable</span></a></li>
+        <li><a href="../.agents/skills/council-flow/SKILL.md"><b>1.x skill</b><span>Role policy</span></a></li>
+        <li><a href="../docs/technical/README.md"><b>Technical docs</b><span>Contracts and internals</span></a></li>
+        <li><a href="../docs/technical/host-packages.md"><b>Host packages</b><span>Per-host status</span></a></li>
+        <li><a href="../docs/technical/claude-code-plugin.md"><b>Claude Code plugin</b><span>Historical prototype notes</span></a></li>
+        <li><a href="../.agents/skills/council-flow/dashboard/index.html"><b>Run board</b><span>Read-only dashboard</span></a></li>
+        <li><a href="../RELEASE.md"><b>Release checks</b><span>RELEASE.md</span></a></li>
+        <li><a href="index.html"><b>Overview page</b><span>The static showcase</span></a></li>
+      </ul>
+    </section>
+  </main>
+
+  <dialog id="role-panel" class="panel" aria-labelledby="rp-title">
+    <div class="panel-head">
+      <pre id="rp-art" class="ascii" aria-hidden="true"></pre>
+      <div>
+        <h2 id="rp-title"></h2>
+        <p id="rp-flow" class="mono"></p>
+      </div>
+      <button type="button" class="btn btn-quiet" data-act="panel-close">Close</button>
+    </div>
+    <div id="rp-body"></div>
+  </dialog>
+
+  <footer class="foot">
+    <p>CouncilFlow is a workflow skill. This page is a conceptual, illustrative visualisation and contains no live run data.</p>
+    <p><a href="index.html">Back to the overview</a></p>
+  </footer>
+</body>
+</html>
