@@ -1,7 +1,7 @@
 {
   "archive": "dist/council-flow.zip",
-  "sha256": "c49ea79a2f5da87d0af271cff7a4578fcfe9245d92733355edc348782c17f901",
-  "entries": 259,
+  "sha256": "8cba04f141f1b0b7285595eb89bc35bd3b21a7ba0a1fa6620b9c3c6aae5b7198",
+  "entries": 257,
   "files": [
     {
       "path": ".agents/skills/council-flow/SKILL.md",
@@ -1154,16 +1154,6 @@
       "sha256": "91821708320d485fb1fff14c5de68ce64036b5b129627ede2795de13c8faf55e"
     },
     {
-      "path": "tests/test_flow_dashboard.py",
-      "size": 13128,
-      "sha256": "b4ed731773c5f2c2775a4cec9811109b9ed9f22f6c712edbe20465a273320c7b"
-    },
-    {
-      "path": "tests/test_flow_v2.py",
-      "size": 8262,
-      "sha256": "23ad1b741ae7237c9469862c4c8c6c298e436f4fcdd2d7cce72f1ec456c9791d"
-    },
-    {
       "path": "tests/test_manager_upgrade.py",
       "size": 9456,
       "sha256": "82da3467f24aea6d1a49f3e99d5a1d0a5a507d16dbd3af553d51d0385017a871"
@@ -1295,8 +1285,8 @@
     },
     {
       "path": "tools/build_release.py",
-      "size": 8770,
-      "sha256": "deda29e407b126fc283489538104f9135f4d68a97bd27544793e8358be8be44d"
+      "size": 8877,
+      "sha256": "1e5dc65cb7da6521e1d1ace11bb75bb5c9dbd3a3b36ca8f14aa21f457a0d6cf7"
     }
   ],
   "crc": "PASS",
