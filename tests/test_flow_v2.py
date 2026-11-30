@@ -1,10 +1,13 @@
 """CouncilFlow 2.0 helper and agent-file tests. Offline: these check the handoff rules, not live agents."""
+import contextlib
 import copy
 import importlib.util
+import io
 import json
 from pathlib import Path
 import re
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +27,51 @@ PACKET = {
     "expected_output": "report JSON", "tests": ["pytest -q"], "decisions": [],
     "worker": {"model": "sonnet", "effort": "medium", "reason": "two-function change"},
 }
+
+DRAFT = {
+    "objective": "Add --currency flag", "context": "receipt.py prints totals.",
+    "instructions": ["add flag", "thread it to format"], "files": ["receipt.py"], "constraints": ["no new deps"],
+    "criteria": copy.deepcopy(PACKET["criteria"]), "expected_output": "report JSON", "tests": ["pytest -q"],
+    "decisions": [], "risks": ["symbol table may be incomplete"], "route_tags": "small bug fix",
+    "worker": {"model": "sonnet", "effort": "medium", "reason": "two-function change"},
+    "questions": ["Which currencies?"],
+}
+LOG_EVENTS = [json.loads(line) for line in """\
+{"event":"start","task_id":"cfdash-tui","ts":1796035203.718}
+{"effort":"high","event":"dispatch","model":"sonnet","repo_scans":0,"role":"planner","seconds":130,"task_id":"cfdash-tui","tokens":60147,"ts":1796035372.689}
+{"effort":"high","event":"dispatch","model":"sonnet","repo_scans":0,"role":"planner","seconds":130,"task_id":"cfdash-tui","tokens":60147,"ts":1796035439.175}
+{"effort":"high","event":"dispatch","model":"sonnet","packet_chars":19109,"repo_scans":0,"role":"worker","seconds":468,"task_id":"cfdash-tui","tokens":102812,"ts":1796035920.212}
+{"effort":"high","event":"dispatch","model":"sonnet","packet_chars":19109,"repo_scans":0,"role":"verifier","seconds":181,"task_id":"cfdash-tui","tokens":64957,"ts":1796036126.956}
+{"attempt":1,"event":"verdict","task_id":"cfdash-tui","ts":1796036127.05,"verdict":"FAIL"}
+{"effort":"high","event":"dispatch","model":"sonnet","packet_chars":20367,"repo_scans":0,"role":"worker","seconds":159,"task_id":"cfdash-tui","tokens":54250,"ts":1796036321.566}
+{"effort":"high","event":"dispatch","model":"sonnet","packet_chars":20367,"repo_scans":0,"role":"verifier","seconds":134,"task_id":"cfdash-tui","tokens":43814,"ts":1796036469.715}
+{"attempt":2,"event":"verdict","task_id":"cfdash-tui","ts":1796036469.805,"verdict":"PASS"}
+{"event":"end","outcome":"verified","regressions":[],"seconds":1266,"task_id":"cfdash-tui","ts":1796036474.566}
+""".splitlines()]
+FIX = [{"criterion": "AC1", "fix": "use $", "location": "receipt.py:12"}]
+
+
+def run(*args):
+    """Call cf.main and return (exit, stdout, stderr)."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cf.main([str(a) for a in args])
+    return code, out.getvalue(), err.getvalue()
+
+
+def write(path, data):
+    Path(path).write_text(json.dumps(data), encoding="utf-8")
+    return str(path)
+
+
+def verdict(attempt, v, corrections=None, **extra):
+    res = "pass" if v == "PASS" else "fail"
+    return {"task_id": "T1", "attempt": attempt, "verdict": v, "corrections": corrections or [],
+            "criteria": [{"id": c["id"], "result": res, "evidence": "pytest exit 0"} for c in PACKET["criteria"]], **extra}
+
+
+def report(attempt, **extra):
+    return {"task_id": "T1", "attempt": attempt, "status": "done", "changed_files": ["receipt.py"], "commands": [], **extra}
 
 
 def frontmatter(path):
@@ -139,6 +187,233 @@ class RouteAndMetricsTests(unittest.TestCase):
             m = cf.metrics(log)
         self.assertEqual((m["completion_rate"], m["first_pass_rate"], m["retries_per_task"]), (1.0, 0.5, 0.5))
         self.assertEqual((m["seconds_per_verified_result"], m["tokens_per_verified_result"]), (200.0, 8000.0))
+
+
+class TmpDirCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = Path(tmp.name)
+
+
+class PacketRetryTests(TmpDirCase):
+    def build(self, draft=DRAFT):
+        return run("packet", write(self.d / "draft.json", draft), "--task-id", "T1", "--dir", self.d / "run")
+
+    def test_packet_builds_valid_a1(self):
+        code, out, _ = self.build()
+        info = json.loads(out)
+        packet = json.loads((self.d / "run/packet-a1.json").read_text(encoding="utf-8"))
+        self.assertEqual(code, 0)
+        self.assertEqual((packet["task_id"], packet["attempt"], packet["route"]["route"]), ("T1", 1, "simple_change"))
+        for dropped in ("risks", "route_tags", "questions"):
+            self.assertNotIn(dropped, packet)
+        self.assertEqual(json.loads((self.d / "run/risks.json").read_text(encoding="utf-8")), DRAFT["risks"])
+        self.assertEqual(run("check-packet", self.d / "run/packet-a1.json")[0], 0)
+        self.assertEqual((info["worker"], info["verifier"]), ({"model": "sonnet", "effort": "medium"}, {"model": "sonnet", "effort": "medium"}))
+        self.assertEqual((info["questions"], info["criteria_ids"], info["raised_to_floor"]), (DRAFT["questions"], ["AC1", "AC2"], False))
+
+    def test_below_floor_worker_is_raised(self):
+        code, out, _ = self.build(dict(DRAFT, route_tags="security sensitive change"))
+        info = json.loads(out)
+        self.assertEqual(code, 0)
+        self.assertEqual((info["worker"], info["verifier"], info["raised_to_floor"]),
+                         ({"model": "opus", "effort": "medium"}, {"model": "opus", "effort": "high"}, True))
+
+    def test_invalid_draft_writes_nothing(self):
+        code, _, err = self.build({k: v for k, v in DRAFT.items() if k != "criteria"})
+        self.assertEqual(code, 2)
+        self.assertIn("missing field: criteria", err)
+        self.assertFalse((self.d / "run").exists())
+
+    def test_retry_writes_next_packet(self):
+        pf = write(self.d / "packet-a1.json", PACKET)
+        code, out, _ = run("retry", pf, write(self.d / "verdict-a1.json", verdict(1, "FAIL", FIX)))
+        new = json.loads((self.d / "packet-a2.json").read_text(encoding="utf-8"))
+        self.assertEqual((code, json.loads(out)["attempt"]), (0, 2))
+        self.assertEqual((new["attempt"], new["prior_failure"], new["criteria"]), (2, FIX, PACKET["criteria"]))
+        self.assertEqual(cf.check_packet(new, PACKET), [])
+
+    def test_retry_refuses_pass_and_escalates_at_max(self):
+        pf = write(self.d / "packet-a1.json", PACKET)
+        self.assertEqual(run("retry", pf, write(self.d / "v.json", verdict(1, "PASS")))[0], 2)
+        p3 = write(self.d / "packet-a3.json", dict(PACKET, attempt=3, prior_failure=FIX))
+        code, out, _ = run("retry", p3, write(self.d / "v3.json", verdict(3, "FAIL", FIX)))
+        self.assertEqual((code, json.loads(out)), (2, {"next": "escalate"}))
+        self.assertFalse((self.d / "packet-a4.json").exists())
+        self.assertFalse((self.d / "packet-a2.json").exists())
+
+    def test_retry_from_blocked_report(self):
+        pf = write(self.d / "packet-a1.json", PACKET)
+        rp = write(self.d / "report-a1.json", report(1, status="blocked", blocker="symbol table missing"))
+        self.assertEqual(run("retry", pf, rp, "--note", "use ISO symbols")[0], 0)
+        new = json.loads((self.d / "packet-a2.json").read_text(encoding="utf-8"))
+        self.assertEqual((new["prior_failure"], new["decisions"]), ([{"blocker": "symbol table missing"}], ["use ISO symbols"]))
+        self.assertEqual(run("retry", pf, write(self.d / "r.json", report(1)))[0], 2)  # a done report is not a retry reason
+
+
+class NextTests(TmpDirCase):
+    def nxt(self):
+        code, out, _ = run("next", self.d)
+        self.assertEqual(code, 0)
+        return json.loads(out)
+
+    def test_states(self):
+        self.assertEqual(self.nxt(), {"action": "plan"})
+        write(self.d / "packet-a1.json", PACKET)
+        a = self.nxt()
+        self.assertEqual((a["action"], a["attempt"], a["model"], a["effort"]), ("dispatch_worker", 1, "sonnet", "medium"))
+        write(self.d / "report-a1.json", report(1, verdict="PASS"))
+        self.assertEqual(self.nxt()["action"], "fix_invalid")
+        write(self.d / "report-a1.json", report(1, status="blocked", blocker="no table"))
+        a = self.nxt()
+        self.assertEqual((a["action"], a["blocker"]), ("blocked", "no table"))
+        self.assertIn("cf.py retry", a["command"])
+        write(self.d / "report-a1.json", report(1))
+        write(self.d / "risks.json", ["r"])
+        a = self.nxt()
+        self.assertEqual((a["action"], a["risks"], a["report"]), ("dispatch_verifier", str(self.d / "risks.json"), str(self.d / "report-a1.json")))
+        write(self.d / "verdict-a1.json", dict(verdict(1, "PASS"), verdict="MAYBE"))
+        self.assertEqual(self.nxt()["action"], "fix_invalid")
+        write(self.d / "verdict-a1.json", verdict(1, "PASS"))
+        self.assertEqual(self.nxt(), {"action": "done", "attempt": 1})
+        write(self.d / "verdict-a1.json", verdict(1, "FAIL", FIX))
+        a = self.nxt()
+        self.assertEqual((a["action"], a["verdict"]), ("retry", str(self.d / "verdict-a1.json")))
+        write(self.d / "packet-a2.json", dict(PACKET, attempt=2, prior_failure=FIX))
+        a = self.nxt()
+        self.assertEqual((a["action"], a["attempt"]), ("dispatch_worker", 2))
+        write(self.d / "packet-a3.json", dict(PACKET, attempt=3, prior_failure=FIX))
+        write(self.d / "report-a3.json", report(3))
+        write(self.d / "verdict-a3.json", verdict(3, "FAIL", FIX))
+        self.assertEqual(self.nxt()["action"], "escalate")
+
+    def test_verifier_tier_comes_from_route_and_missing_risks_is_null(self):
+        write(self.d / "packet-a1.json", dict(PACKET, route={"verifier": {"model": "opus", "effort": "high"}}))
+        write(self.d / "report-a1.json", report(1))
+        a = self.nxt()
+        self.assertEqual((a["model"], a["effort"], a["risks"]), ("opus", "high", None))
+
+    def test_unreadable_packet_and_missing_dir(self):
+        (self.d / "packet-a1.json").write_text("{not json", encoding="utf-8")
+        self.assertEqual(self.nxt()["action"], "fix_invalid")
+        self.assertEqual(run("next", self.d / "nope")[0], 2)
+
+    def test_read_only(self):
+        write(self.d / "packet-a1.json", PACKET)
+        write(self.d / "report-a1.json", report(1))
+        snap = lambda: {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.d.iterdir()}
+        before = snap()
+        self.nxt()
+        self.assertEqual(before, snap())
+
+
+class RunLogTests(TmpDirCase):
+    def setUp(self):
+        super().setUp()
+        self.log = self.d / "runs.jsonl"
+
+    def lines(self):
+        return self.log.read_text(encoding="utf-8").splitlines()
+
+    def test_log_skips_exact_duplicate_ignoring_ts(self):
+        self.assertEqual(run("log", self.log, '{"task_id":"A","event":"verdict","attempt":1,"verdict":"FAIL"}')[0], 0)
+        code, out, _ = run("log", self.log, '{"task_id":"A","event":"verdict","attempt":1,"verdict":"FAIL","ts":5}')
+        self.assertEqual((code, len(self.lines()), "duplicate" in out), (0, 1, True))
+        run("log", self.log, '{"task_id":"A","event":"verdict","attempt":2,"verdict":"FAIL"}')
+        self.assertEqual(len(self.lines()), 2)
+
+    def test_start_and_end_compute_seconds(self):
+        code, out, _ = run("start", "A", "--runs", self.log)
+        self.assertEqual(code, 0)
+        self.assertTrue(Path(json.loads(out)["dir"]).is_dir())
+        run("start", "A", "--runs", self.log)
+        self.assertEqual(len(self.lines()), 1)
+        start = json.loads(self.lines()[0])
+        start["ts"] = round(time.time() - 100, 3)
+        self.log.write_text(json.dumps(start) + "\n", encoding="utf-8")
+        self.assertEqual(run("end", "A", "bogus", "--runs", self.log)[0], 2)
+        self.assertEqual(run("end", "A", "verified", "--runs", self.log)[0], 0)
+        end = json.loads(self.lines()[-1])
+        self.assertEqual((end["event"], end["outcome"], end["regressions"]), ("end", "verified", []))
+        self.assertTrue(100 <= end["seconds"] < 110)
+
+    def test_end_without_start_warns(self):
+        code, out, _ = run("end", "B", "abandoned", "--runs", self.log)
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(out)["warnings"])
+        self.assertNotIn("seconds", json.loads(self.lines()[0]))
+
+    def test_metrics_dedupes_real_log(self):
+        self.log.write_text("".join(json.dumps(e) + "\n" for e in LOG_EVENTS), encoding="utf-8")
+        m = cf.metrics(self.log)
+        self.assertEqual(m["tokens_per_verified_result"], 325980.0)
+        self.assertNotIn("planner", m["avg_packet_chars_by_role"])
+        self.assertEqual(m["avg_packet_chars_by_role"]["worker"], round((19109 + 20367) / 2))
+
+
+class WarningTests(TmpDirCase):
+    def check_report(self, files, listed):
+        pf = write(self.d / "p.json", dict(PACKET, files=listed))
+        code, out, _ = run("check-report", pf, write(self.d / "r.json", report(1, changed_files=files)))
+        self.assertEqual(code, 0)
+        return json.loads(out)["warnings"]
+
+    def test_report_warnings(self):
+        w = self.check_report(["other.py"], ["receipt.py"])
+        self.assertEqual(len(w), 1)
+        self.assertIn("other.py", w[0])
+        self.assertEqual(self.check_report(["src/a/b.py", "./receipt.py"], ["src/", "receipt.py"]), [])
+        self.assertEqual(self.check_report(["src\\a\\b.py"], ["src"]), [])
+        self.assertEqual(len(self.check_report(["srcx\\b.py"], ["src"])), 1)
+
+    def test_big_packet_warns_naming_three_largest_fields(self):
+        big = dict(PACKET, context="c" * 9000, instructions=["i" * 3000], constraints=["k" * 2000])
+        code, out, _ = run("check-packet", write(self.d / "p.json", big))
+        info = json.loads(out)
+        self.assertEqual(code, 0)
+        self.assertTrue(info["valid"] and len(info["warnings"]) == 1)
+        w = info["warnings"][0]
+        self.assertTrue(w.index("context") < w.index("instructions") < w.index("constraints"))
+        self.assertEqual(json.loads(run("check-packet", write(self.d / "s.json", PACKET))[1])["warnings"], [])
+
+
+class DoctorTests(TmpDirCase):
+    def setUp(self):
+        super().setUp()
+        self.agents = self.d / "agents"
+        self.agents.mkdir()
+        for role in ("planner", "worker", "verifier"):
+            (self.agents / f"flow-{role}.md").write_text((AGENTS / f"flow-{role}.md").read_text(encoding="utf-8"), encoding="utf-8")
+
+    def doctor(self, config=FLOW / "routes.json"):
+        return run("doctor", "--agents", self.agents, "--config", config)[0]
+
+    def inject(self, role, new):
+        f = self.agents / f"flow-{role}.md"
+        f.write_text(re.sub(r"^tools: ", new, f.read_text(encoding="utf-8"), count=1, flags=re.M), encoding="utf-8")
+
+    def test_real_repo_passes(self):
+        self.assertTrue(all(r["ok"] for r in cf.doctor()))
+        self.assertEqual(run("doctor")[0], 0)
+        self.assertEqual(self.doctor(), 0)
+
+    def test_write_on_verifier_fails(self):
+        self.inject("verifier", "tools: Write, ")
+        self.assertEqual(self.doctor(), 2)
+
+    def test_agent_on_planner_fails(self):
+        self.inject("planner", "tools: Agent, ")
+        self.assertEqual(self.doctor(), 2)
+
+    def test_missing_agent_fails(self):
+        (self.agents / "flow-planner.md").unlink()
+        self.assertEqual(self.doctor(), 2)
+
+    def test_invalid_routes_fails(self):
+        bad = self.d / "routes.json"
+        bad.write_text("{}", encoding="utf-8")
+        self.assertEqual(self.doctor(bad), 2)
 
 
 class AgentFileTests(unittest.TestCase):

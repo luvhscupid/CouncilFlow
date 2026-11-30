@@ -1,16 +1,23 @@
-"""CouncilFlow 2.0 helper: route, check handoffs, log runs, compute metrics. Standard library only.
+"""CouncilFlow 2.1 helper: build packets, drive the run, check handoffs, log runs. Standard library only.
 
+  cf.py start TASK_ID --runs RUNS.jsonl              log the start, create the run dir next to RUNS.jsonl
+  cf.py packet DRAFT --task-id ID --dir RUNDIR       Planner draft -> RUNDIR/packet-a1.json (+ risks.json)
+  cf.py next RUNDIR [--max-attempts N]               read-only: the one next action for the Lead
+  cf.py retry PACKET VERDICT_OR_REPORT [--max-attempts N] [--note TEXT]   write packet-a<N+1>.json
+  cf.py end TASK_ID OUTCOME --runs RUNS.jsonl        log the end (verified|escalated|abandoned) with seconds
+  cf.py doctor [--agents DIR] [--config FILE]        setup health check
   cf.py route "<planner route tags>"                 Worker floor + Verifier tier (semantic router)
   cf.py check-packet PACKET [--original FIRST]       Lead -> Worker packet; retries keep criteria identical
   cf.py check-report PACKET REPORT                   Worker -> Verifier report
   cf.py check-verdict PACKET VERDICT [--max-attempts N]   Verifier -> Lead; prints next: done|retry|escalate
-  cf.py log RUNS.jsonl '<event json>'                append one run event
+  cf.py log RUNS.jsonl '<event json>'                append one run event (exact duplicates are skipped)
   cf.py metrics RUNS.jsonl                           cost/time per verified result and pass rates
 
 Exit 0 = valid, 2 = invalid (errors on stderr as JSON). Checks are structural; they do not prove the work.
 """
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 import re
@@ -149,15 +156,150 @@ def check_verdict(packet: dict, verdict: dict, max_attempts: int = 3) -> tuple[l
     return [], "retry" if packet.get("attempt", 1) < max_attempts else "escalate"
 
 
+def _opt(rest, name, *default):
+    if name in rest:
+        return rest[rest.index(name) + 1]
+    if default:
+        return default[0]
+    raise ValueError(f"missing required option {name}")
+
+
+def _key(e: dict) -> str:
+    return json.dumps({k: v for k, v in e.items() if k != "ts"}, sort_keys=True)
+
+
+def _events(path) -> list[dict]:
+    return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _append_event(path, event: dict) -> bool:
+    """Append unless an identical event (ignoring ts) is already there; False means skipped."""
+    path = Path(path)
+    if path.exists() and _key(event) in {_key(e) for e in _events(path)}:
+        return False
+    event.setdefault("ts", round(time.time(), 3))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(event, sort_keys=True) + "\n")
+    return True
+
+
+def _norm(p) -> str:
+    p = str(p).replace("\\", "/")
+    while p.startswith("./"):
+        p = p[2:]
+    return p
+
+
+def report_warnings(packet: dict, report: dict) -> list[str]:
+    listed = [_norm(f).rstrip("/") for f in packet.get("files", [])]
+    return [f"changed file not listed in packet files: {f}" for f in map(_norm, report.get("changed_files", []))
+            if not any(f == p or f.startswith(p + "/") for p in listed)]
+
+
+def packet_warnings(packet: dict, chars: int) -> list[str]:
+    if chars <= 12000:
+        return []
+    size = {k: len(json.dumps(v)) for k, v in packet.items()}
+    top = sorted(size, key=size.get, reverse=True)[:3]
+    return [f"packet is {chars} chars (>12000); largest fields: " + ", ".join(f"{k} ({size[k]})" for k in top)]
+
+
+def _tier(packet: dict, role: str) -> dict:
+    t = ((packet.get("route") or {}).get("verifier") if role == "verifier" else None) or packet["worker"]
+    return {"model": t["model"], "effort": t["effort"]}
+
+
+def build_packet(draft: dict, task_id: str) -> tuple[dict, bool]:
+    """Draft -> Worker packet; a below-floor worker tier is raised to the router floor. Returns (packet, raised)."""
+    packet = {f: draft[f] for f in PACKET_FIELDS if f in draft}
+    packet.update(task_id=task_id, attempt=1, route=route(str(draft.get("route_tags", ""))))
+    w, floor, raised = packet.get("worker"), packet["route"]["worker_floor"], False
+    if isinstance(w, dict) and floor and (w.get("model"), w.get("effort")) in TIER_RANK and not str(w.get("override_reason", "")).strip():
+        if TIER_RANK[(w["model"], w["effort"])] < TIER_RANK.get((floor["model"], floor["effort"]), 0):
+            packet["worker"] = dict(w, model=floor["model"], effort=floor["effort"])
+            raised = True
+    return packet, raised
+
+
+def next_action(run_dir, max_attempts: int = 3) -> dict:
+    """Read-only: derive the Lead's single next action from the files in run_dir."""
+    d = Path(run_dir)
+    nums = [int(m.group(1)) for p in d.glob("packet-a*.json") if (m := re.fullmatch(r"packet-a(\d+)\.json", p.name))]
+    if not nums:
+        return {"action": "plan"}
+    n = max(nums)
+    pf, rf, vf = (d / f"{k}-a{n}.json" for k in ("packet", "report", "verdict"))
+
+    def bad(f, errors):
+        return {"action": "fix_invalid", "file": str(f), "errors": errors}
+    cur = pf
+    try:
+        packet = _load(pf)
+        errors = check_packet(packet)
+        if errors:
+            return bad(pf, errors)
+        if not rf.exists():
+            return {"action": "dispatch_worker", "attempt": n, "packet": str(pf), **_tier(packet, "worker")}
+        cur = rf
+        report = _load(rf)
+        errors = check_report(packet, report)
+        if errors:
+            return bad(rf, errors)
+        if report["status"] == "blocked":
+            return {"action": "blocked", "blocker": report["blocker"], "command": f"cf.py retry {pf} {rf}"}
+        if not vf.exists():
+            risks = d / "risks.json"
+            return {"action": "dispatch_verifier", "attempt": n, "packet": str(pf), "report": str(rf),
+                    "risks": str(risks) if risks.exists() else None, **_tier(packet, "verifier")}
+        cur = vf
+        errors, nxt = check_verdict(packet, _load(vf), max_attempts)
+    except (OSError, ValueError) as exc:
+        return bad(cur, [str(exc)])
+    if errors:
+        return bad(vf, errors)
+    if nxt == "retry":
+        return {"action": "retry", "packet": str(pf), "verdict": str(vf), "command": f"cf.py retry {pf} {vf}"}
+    return {"action": nxt, "attempt": n}
+
+
+def doctor(agents_dir: Path = HERE.parents[2] / "agents", config_path: Path = HERE.parent / "routes.json") -> list[dict]:
+    out = []
+
+    def add(check, ok, detail=""):
+        out.append({"check": check, "ok": bool(ok), "detail": detail})
+    add("python >= 3.10", sys.version_info >= (3, 10), sys.version.split()[0])
+    try:
+        from routing.contract import validate_route_config
+        from routing.core import LexicalRouter  # noqa: F401
+        validate_route_config(json.loads(Path(config_path).read_text(encoding="utf-8")))
+        add("routes.json valid and v1 router importable", True)
+    except Exception as exc:  # any failure means the router is unusable
+        add("routes.json valid and v1 router importable", False, f"{type(exc).__name__}: {exc}")
+    for role in ("planner", "worker", "verifier"):
+        f = Path(agents_dir) / f"flow-{role}.md"
+        if not f.is_file():
+            add(f"flow-{role}.md present", False, str(f))
+            continue
+        add(f"flow-{role}.md present", True)
+        m = re.search(r"^tools:[ \t]*(.*)$", f.read_text(encoding="utf-8"), re.M)
+        tools = {t.strip() for t in m.group(1).split(",")} if m else None
+        add(f"flow-{role} edit tools", tools is not None and (("Edit" in tools or "Write" in tools) == (role == "worker")),
+            "no tools: line (inherits all tools)" if tools is None else "")
+        add(f"flow-{role} has no Agent tool", tools is not None and "Agent" not in tools)
+    return out
+
+
 def metrics(path) -> dict:
-    events = [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+    seen: set = set()
     tasks: dict = {}
-    for e in events:
+    for e in _events(path):
         t = tasks.setdefault(e["task_id"], {"verdicts": [], "dispatches": [], "end": None})
         kind = e.get("event")
         if kind == "verdict":
             t["verdicts"].append(e["verdict"])
-        elif kind == "dispatch":
+        elif kind == "dispatch" and _key(e) not in seen:  # a re-logged dispatch is not a second one
+            seen.add(_key(e))
             t["dispatches"].append(e)
         elif kind == "end":
             t["end"] = e
@@ -168,7 +310,8 @@ def metrics(path) -> dict:
     roles: dict = {}
     for t in tasks.values():
         for d in t["dispatches"]:
-            roles.setdefault(d["role"], []).append(d.get("packet_chars", 0))
+            if "packet_chars" in d:
+                roles.setdefault(d["role"], []).append(d["packet_chars"])
 
     def per_success(key):
         if not done or not any(key in d for t in tasks.values() for d in t["dispatches"]):
@@ -205,17 +348,23 @@ def main(argv=None) -> int:
             print(json.dumps(route(" ".join(rest))))
             return 0
         if cmd == "check-packet":
-            orig = _load(rest[rest.index("--original") + 1]) if "--original" in rest else None
-            errors = check_packet(_load(rest[0]), orig)
+            orig = _load(_opt(rest, "--original")) if "--original" in rest else None
+            packet = _load(rest[0])
+            errors = check_packet(packet, orig)
             if errors:
                 return _fail(errors)
-            print(json.dumps({"valid": True, "packet_chars": len(Path(rest[0]).read_text(encoding="utf-8"))}))
+            chars = len(Path(rest[0]).read_text(encoding="utf-8"))
+            print(json.dumps({"valid": True, "packet_chars": chars, "warnings": packet_warnings(packet, chars)}))
             return 0
         if cmd == "check-report":
-            errors = check_report(_load(rest[0]), _load(rest[1]))
-            return _fail(errors) if errors else (print('{"valid": true}') or 0)
+            packet, report = _load(rest[0]), _load(rest[1])
+            errors = check_report(packet, report)
+            if errors:
+                return _fail(errors)
+            print(json.dumps({"valid": True, "warnings": report_warnings(packet, report)}))
+            return 0
         if cmd == "check-verdict":
-            n = int(rest[rest.index("--max-attempts") + 1]) if "--max-attempts" in rest else 3
+            n = int(_opt(rest, "--max-attempts", 3))
             errors, nxt = check_verdict(_load(rest[0]), _load(rest[1]), n)
             if errors:
                 return _fail(errors)
@@ -225,11 +374,85 @@ def main(argv=None) -> int:
             event = json.loads(rest[1])
             if not isinstance(event, dict) or "task_id" not in event or "event" not in event:
                 return _fail(["event needs task_id and event"])
-            event.setdefault("ts", round(time.time(), 3))
-            Path(rest[0]).parent.mkdir(parents=True, exist_ok=True)
-            with open(rest[0], "a", encoding="utf-8", newline="\n") as f:
-                f.write(json.dumps(event, sort_keys=True) + "\n")
+            if not _append_event(rest[0], event):
+                print(json.dumps({"skipped": "duplicate event"}))
             return 0
+        if cmd == "start":
+            runs = Path(_opt(rest, "--runs"))
+            added = _append_event(runs, {"task_id": rest[0], "event": "start"})
+            (runs.parent / rest[0]).mkdir(parents=True, exist_ok=True)
+            print(json.dumps({"task_id": rest[0], "dir": str(runs.parent / rest[0]), "runs": str(runs),
+                              **({} if added else {"skipped": "start already logged"})}))
+            return 0
+        if cmd == "end":
+            runs, outcome = Path(_opt(rest, "--runs")), rest[1]
+            if outcome not in ("verified", "escalated", "abandoned"):
+                return _fail(["outcome must be verified|escalated|abandoned"])
+            starts = [e["ts"] for e in _events(runs) if e.get("task_id") == rest[0] and e.get("event") == "start"] if runs.exists() else []
+            event = {"task_id": rest[0], "event": "end", "outcome": outcome, "regressions": []}
+            out = {"task_id": rest[0], "outcome": outcome, "warnings": []}
+            if starts:
+                event["seconds"] = out["seconds"] = round(time.time() - min(starts), 1)
+            else:
+                out["warnings"].append("no start event for this task; seconds omitted")
+            if not _append_event(runs, event):
+                out["skipped"] = "duplicate event"
+            print(json.dumps(out))
+            return 0
+        if cmd == "packet":
+            draft, run_dir = _load(rest[0]), Path(_opt(rest, "--dir"))
+            packet, raised = build_packet(draft, _opt(rest, "--task-id"))
+            errors = check_packet(packet)
+            if errors:
+                return _fail(errors)
+            text = json.dumps(packet, indent=2, ensure_ascii=False) + "\n"
+            run_dir.mkdir(parents=True, exist_ok=True)
+            (run_dir / "packet-a1.json").write_text(text, encoding="utf-8", newline="\n")
+            (run_dir / "risks.json").write_text(json.dumps(draft.get("risks", []), indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+            print(json.dumps({"packet": str(run_dir / "packet-a1.json"), "risks": str(run_dir / "risks.json"),
+                              "worker": _tier(packet, "worker"), "verifier": _tier(packet, "verifier"), "packet_chars": len(text),
+                              "warnings": packet_warnings(packet, len(text)), "questions": draft.get("questions", []),
+                              "criteria_ids": [c["id"] for c in packet["criteria"]], "raised_to_floor": raised}))
+            return 0
+        if cmd == "retry":
+            pf, packet, second = Path(rest[0]), _load(rest[0]), _load(rest[1])
+            limit = int(_opt(rest, "--max-attempts", 3))
+            if "status" in second:  # a Worker report, not a verdict
+                errors = check_report(packet, second)
+                if not errors and second["status"] != "blocked":
+                    errors = ["report is not blocked; retry needs a FAIL verdict or a blocked report"]
+                failure, nxt = [{"blocker": second.get("blocker")}], "retry" if packet["attempt"] < limit else "escalate"
+            else:
+                errors, nxt = check_verdict(packet, second, limit)
+                failure = second.get("corrections")
+                if nxt == "done":
+                    errors = ["verdict is PASS; nothing to retry"]
+            if errors:
+                return _fail(errors)
+            if nxt == "escalate":
+                print(json.dumps({"next": "escalate"}))
+                return 2
+            new = copy.deepcopy(packet)
+            new.update(attempt=packet["attempt"] + 1, prior_failure=failure)
+            if _opt(rest, "--note", ""):
+                new["decisions"] = list(new["decisions"]) + [_opt(rest, "--note", "")]
+            errors = check_packet(new, original=packet)
+            if errors:
+                return _fail(errors)
+            out = pf.with_name(f"packet-a{new['attempt']}.json")
+            out.write_text(json.dumps(new, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+            print(json.dumps({"packet": str(out), "attempt": new["attempt"], "worker": _tier(new, "worker"), "verifier": _tier(new, "verifier")}))
+            return 0
+        if cmd == "next":
+            if not Path(rest[0]).is_dir():
+                return _fail([f"{rest[0]} is not a directory"])
+            print(json.dumps(next_action(rest[0], int(_opt(rest, "--max-attempts", 3)))))
+            return 0
+        if cmd == "doctor":
+            kw = {k: Path(v) for k, v in (("agents_dir", _opt(rest, "--agents", "")), ("config_path", _opt(rest, "--config", ""))) if v}
+            results = doctor(**kw)
+            print(json.dumps(results, indent=2))
+            return 0 if all(r["ok"] for r in results) else 2
         if cmd == "metrics":
             print(json.dumps(metrics(rest[0]), indent=2))
             return 0

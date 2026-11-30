@@ -6,7 +6,7 @@ Four roles, one owner, evidence-gated. Invoke with `/councilflow:flow <task>` (C
 |---|---|
 | Lead instructions (the skill) | `plugins/councilflow/skills/flow/SKILL.md` |
 | Planner / Worker / Verifier | `plugins/councilflow/agents/flow-{planner,worker,verifier}.md` |
-| Helper (route, handoff checks, log, metrics) | `plugins/councilflow/skills/flow/scripts/cf.py` |
+| Helper (run driver, packet builder, handoff checks, log, metrics; about 465 lines in 2.1) | `plugins/councilflow/skills/flow/scripts/cf.py` |
 | Router tiers | `plugins/councilflow/skills/flow/routes.json` |
 | Tests | `tests/test_flow_v2.py` |
 
@@ -20,7 +20,7 @@ What was inspected: `SKILL.md`, the plugin skill and agents, `scripts/` (about 4
 |---|---|---|
 | Five roles. The Tester runs the checks, then the Reviewer reruns the same deterministic command and compares SHA-256 hashes of the output. | Two fresh agents read the same candidate and run the same commands. | Merged into a single **Verifier** that reruns the checks itself. |
 | The Planner both starts the run and does a final "plan.check". | The Planner is invoked twice; the final check repeats the Reviewer's work. | Removed. The Planner's job ends at the packet. The Verifier is the only judge. |
-| Every handoff is a council-flow 1.0/1.1 JSON envelope, validated by `contracts.py` (1,328 lines), with causal ordering, actor bindings and hashes. | Most of the Manager's tokens go to ceremony. Agents must read communication.md, roles.md, roles.yaml and host-claude.md before acting. | Three small JSON shapes (packet, report, verdict), checked by `cf.py`, about 230 lines. Agents read one file: their own. |
+| Every handoff is a council-flow 1.0/1.1 JSON envelope, validated by `contracts.py` (1,328 lines), with causal ordering, actor bindings and hashes. | Most of the Manager's tokens go to ceremony. Agents must read communication.md, roles.md, roles.yaml and host-claude.md before acting. | Three small JSON shapes (packet, report, verdict), checked by `cf.py` (about 230 lines in 2.0; about 465 in 2.1, see below). Agents read one file: their own. |
 | The model is "inherited" everywhere. The only model input is `model_hint`, treated as advice. | No static Lead or Planner tier. The Worker tier is unmanaged. | Static Lead (Sonnet/medium) and Planner (Sonnet/high) set in frontmatter. The Worker tier is chosen per dispatch. |
 | The semantic router (`routing/`) is real and deterministic, but off by default, ships no route config, and does not influence dispatch. | Dead weight in practice. | Ships with a tier config, and its output is enforced as a minimum Worker tier and as the Verifier tier. |
 | Codebase Memory is wired in through `references/codebase-memory.md`, for the Manager only. | Workers and the Reviewer rediscover the same code. | All four roles get the graph tools they need (read-only, except the Lead refreshing the index). |
@@ -159,6 +159,11 @@ Tokens and USD are only as good as what the Agent tool reports back. The Lead lo
 | Verifier PASS with unverified, missing or regression results rejected; FAIL → retry → escalate at attempt 3 | offline unit | `VerdictTests` |
 | Router tiers, NO_MATCH fallback, router never emits Lead/Planner tiers | offline unit | `RouteAndMetricsTests` |
 | Metrics arithmetic | offline unit | `test_metrics` |
+| 2.1: `packet` (route embedded, floor raise, invalid draft writes nothing) and `retry` (criteria identical, PASS refused, escalate at max, blocked report) | offline unit | `PacketRetryTests` |
+| 2.1: `next` for every action, read-only check | offline unit | `NextTests` |
+| 2.1: duplicate-safe `log`, `start`/`end` seconds, deduped `metrics` on a real 10-event log (325,980 tokens per verified result) | offline unit | `RunLogTests` |
+| 2.1: `check-report` and `check-packet` warnings (non-blocking) | offline unit | `WarningTests` |
+| 2.1: `doctor` passes on the repo and fails on injected defects | offline unit | `DoctorTests` |
 | Role tool boundaries and static models in frontmatter | offline static | `AgentFileTests` |
 | A real Planner → Worker → Verifier run with real model dispatch | **real, end to end** | section "Status and evidence" |
 | Ambiguous request handling, grilling, Lead-does-it-itself | **not tested**: these are Lead judgment calls, and there is no harness to drive the main session | n/a |
@@ -166,6 +171,24 @@ Tokens and USD are only as good as what the Agent tool reports back. The Lead lo
 
 The offline tests check the rules at each handoff. They are not proof that agents behave. Only real runs are.
 
+## CouncilFlow 2.1
+
+2.1 changes the Lead's job from hand-building files to running one `cf.py` command per step, to spend fewer Lead tokens, make it hard to lose its place, and stop hand-built packets. Roles, role boundaries and every validation rule are unchanged; the new commands reuse `check_packet`, `check_report` and `check_verdict`. The helper is a deterministic utility: it never dispatches agents, calls a model or uses the network. The Lead still dispatches every role.
+
+| Command | What it does |
+|---|---|
+| `start ID --runs LOG` | Logs the start event (duplicate-safe) and creates the run directory next to the log. |
+| `packet DRAFT --task-id ID --dir DIR` | Builds `packet-a1.json` from the Planner draft: adds task_id and attempt, embeds the router output, raises a below-floor Worker to the floor, drops risks/route_tags/questions, validates, writes `risks.json`, and prints tiers, questions and criteria ids. Writes nothing when invalid. |
+| `next DIR` | Read-only. Prints the single next action: `plan`, `dispatch_worker`, `dispatch_verifier`, `blocked`, `retry`, `done`, `escalate` or `fix_invalid`. |
+| `retry PACKET VERDICT_OR_REPORT` | Writes `packet-a<N+1>.json` with identical criteria and `prior_failure` from the verdict corrections (or a blocked report's blocker). Refuses PASS; exits 2 with `escalate` at max attempts. |
+| `end ID OUTCOME --runs LOG` | Logs the end event with seconds computed from the task's start event. |
+| `doctor` | Checks Python, `routes.json`, the v1 router import, the three agent files and their tool boundaries. Exit 2 on any failure. |
+| `route`, `check-packet`, `check-report`, `check-verdict`, `log`, `metrics` | Unchanged. `log` and `metrics` now ignore exact duplicate events, and `metrics` averages `packet_chars` only over dispatches that recorded it. `check-report` and `check-packet` also print non-blocking `warnings` (files outside the packet scope, packets over 12,000 chars). |
+
+`SKILL.md` shrank from 6,585 to about 4,700 characters.
+
 ## Status and evidence
 
 One real run so far, PASS on attempt 1 (Planner Sonnet/high, Worker Sonnet/medium, native Verifier Sonnet/high; 245 s, 102k subagent tokens). Details, evidence and what it did **not** exercise: [`reports/councilflow-2.0-e2e/`](../reports/councilflow-2.0-e2e/README.md). The live retry path, a Sonnet-driven Lead and Headroom/Codebase Memory in a live run are still unproven.
+
+The 2.1 commands are tested offline only and have not yet been exercised in a live run. The token and Lead-effort savings are therefore a design goal, not a measurement.
