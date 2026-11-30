@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import re
+import sys
 import tempfile
 import time
 import unittest
@@ -350,6 +351,105 @@ class RunLogTests(TmpDirCase):
         self.assertEqual(m["tokens_per_verified_result"], 325980.0)
         self.assertNotIn("planner", m["avg_packet_chars_by_role"])
         self.assertEqual(m["avg_packet_chars_by_role"]["worker"], round((19109 + 20367) / 2))
+
+
+class CheckTests(TmpDirCase):
+    OK = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+    BAD = f'"{sys.executable}" -c "import sys; sys.exit(3)"'
+
+    def setup_run(self, cmds, attempt=1, rep=None):
+        crit = [{"id": f"C{i}", "text": "t", **({"command": c} if c else {})} for i, c in enumerate(cmds, 1)]
+        packet = dict(PACKET, attempt=attempt, criteria=crit)
+        write(self.d / f"packet-a{attempt}.json", packet)
+        write(self.d / f"report-a{attempt}.json", rep or report(attempt))
+        return packet
+
+    def verdict_file(self, n=1):
+        return json.loads((self.d / f"verdict-a{n}.json").read_text(encoding="utf-8"))
+
+    def test_check_command_all_pass_writes_pass_verdict(self):
+        packet = self.setup_run([self.OK, self.OK])
+        code, _, _ = run("check", self.d)
+        v = self.verdict_file()
+        self.assertEqual((code, v["verdict"], v["verified_by"]), (0, "PASS", "cf.py check"))
+        self.assertEqual(cf.check_verdict(packet, v)[0], [])
+
+    def test_check_command_failure_writes_fail_with_corrections(self):
+        packet = self.setup_run([self.OK, self.BAD])
+        self.assertEqual(run("check", self.d)[0], 0)
+        v = self.verdict_file()
+        self.assertEqual(v["verdict"], "FAIL")
+        self.assertEqual([(c["criterion"], c["command"]) for c in v["corrections"]], [("C2", self.BAD)])
+        self.assertTrue(v["criteria"][1]["evidence"].startswith("exit 3"))
+        self.assertEqual(cf.check_verdict(packet, v)[0], [])
+        self.assertEqual(cf.next_action(self.d)["action"], "retry")
+
+    def test_check_command_invalid_report_exits_2(self):
+        write(self.d / "packet-a1.json", dict(PACKET, criteria=[{"id": "C1", "text": "t", "command": self.OK}]))
+        self.assertEqual(run("check", self.d)[0], 2)
+        write(self.d / "report-a1.json", report(1, status="blocked", blocker="stuck"))
+        self.assertEqual(run("check", self.d)[0], 2)
+        self.assertFalse((self.d / "verdict-a1.json").exists())
+
+    def test_check_command_uses_latest_attempt(self):
+        self.setup_run([self.OK])
+        self.setup_run([self.OK], attempt=2)
+        self.assertEqual(run("check", self.d)[0], 0)
+        self.assertTrue((self.d / "verdict-a2.json").exists())
+        self.assertFalse((self.d / "verdict-a1.json").exists())
+
+    def test_check_needs_verifier_when_a_criterion_lacks_command(self):
+        self.setup_run([self.OK, None])
+        code, out, _ = run("check", self.d)
+        self.assertEqual((code, json.loads(out)), (0, {"needs_verifier": True, "criteria": ["C2"]}))
+        self.assertFalse((self.d / "verdict-a1.json").exists())
+
+    def test_next_action_run_check_only_for_all_command_packets(self):
+        write(self.d / "packet-a1.json", PACKET)
+        write(self.d / "report-a1.json", report(1))
+        self.assertEqual(cf.next_action(self.d)["action"], "dispatch_verifier")
+        self.setup_run([self.OK])
+        snap = lambda: {p.name: p.read_bytes() for p in self.d.iterdir()}
+        before = snap()
+        a = cf.next_action(self.d)
+        self.assertEqual((a["action"], before), ("run_check", snap()))
+        self.assertIn("cf.py check", a["command"])
+        run("check", self.d)
+        self.assertEqual(cf.next_action(self.d)["action"], "done")
+
+    def test_check_packet_rejects_non_string_command(self):
+        for bad in (5, "", "  "):
+            crit = [{"id": "C1", "text": "t", "command": bad}]
+            self.assertIn("criterion C1 command must be a non-empty string", cf.check_packet(dict(PACKET, criteria=crit)))
+
+
+class CostTests(TmpDirCase):
+    def setUp(self):
+        super().setUp()
+        self.log = self.d / "runs.jsonl"
+
+    def end(self, events):
+        self.log.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+        code, out, _ = run("end", "cfdash-tui", "verified", "--runs", self.log)
+        self.assertEqual(code, 0)
+        return json.loads(out)
+
+    def test_end_prints_cost_per_role(self):
+        c = self.end(LOG_EVENTS)["cost"]
+        self.assertEqual((c["by_role"]["planner"], c["by_role"]["worker"], c["by_role"]["verifier"]),
+                         ({"tokens": 60147, "seconds": 130}, {"tokens": 102812 + 54250, "seconds": 468 + 159},
+                          {"tokens": 64957 + 43814, "seconds": 181 + 134}))
+        self.assertEqual(c["total_tokens"], 60147 + 102812 + 54250 + 64957 + 43814)
+        self.assertEqual(c["warnings"], [])
+
+    def test_end_cost_warns_on_missing_or_zero_tokens(self):
+        evs = [{"task_id": "cfdash-tui", "event": "dispatch", "role": "worker", "attempt": 1, "seconds": 5},
+               {"task_id": "cfdash-tui", "event": "dispatch", "role": "verifier", "attempt": 1, "tokens": 0, "seconds": 7},
+               {"task_id": "cfdash-tui", "event": "dispatch", "role": "planner", "tokens": 10, "seconds": 1}]
+        out = self.end(evs)
+        self.assertEqual(len(out["cost"]["warnings"]), 2)
+        self.assertEqual(out["warnings"][-2:], out["cost"]["warnings"])
+        self.assertEqual(out["cost"]["total_tokens"], 10)
 
 
 class WarningTests(TmpDirCase):

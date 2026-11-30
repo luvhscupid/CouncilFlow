@@ -4,7 +4,8 @@
   cf.py packet DRAFT --task-id ID --dir RUNDIR       Planner draft -> RUNDIR/packet-a1.json (+ risks.json)
   cf.py next RUNDIR [--max-attempts N]               read-only: the one next action for the Lead
   cf.py retry PACKET VERDICT_OR_REPORT [--max-attempts N] [--note TEXT]   write packet-a<N+1>.json
-  cf.py end TASK_ID OUTCOME --runs RUNS.jsonl        log the end (verified|escalated|abandoned) with seconds
+  cf.py check RUNDIR                                 run every criterion `command`, write verdict-a<N>.json (no model Verifier)
+  cf.py end TASK_ID OUTCOME --runs RUNS.jsonl        log the end (verified|escalated|abandoned) with seconds; prints per-role cost
   cf.py doctor [--agents DIR] [--config FILE]        setup health check
   cf.py route "<planner route tags>"                 Worker floor + Verifier tier (semantic router)
   cf.py check-packet PACKET [--original FIRST]       Lead -> Worker packet; retries keep criteria identical
@@ -21,6 +22,7 @@ import copy
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 
@@ -82,6 +84,8 @@ def check_packet(packet: dict, original: dict | None = None) -> list[str]:
             errors.append("every criterion needs a unique id")
         if any(not isinstance(c, dict) or not str(c.get("text", "")).strip() for c in crit):
             errors.append("every criterion needs text")
+        errors += [f"criterion {c['id']} command must be a non-empty string" for c in crit
+                   if isinstance(c, dict) and "command" in c and not (isinstance(c["command"], str) and c["command"].strip())]
     for f in VERBATIM:
         if COMPRESSED.search(json.dumps(packet[f])):
             errors.append(f"{f} contains a compression marker; only 'context' may be compressed")
@@ -222,13 +226,21 @@ def build_packet(draft: dict, task_id: str) -> tuple[dict, bool]:
     return packet, raised
 
 
+def all_commands(packet: dict) -> bool:
+    return all(isinstance(c.get("command"), str) and c["command"].strip() for c in packet["criteria"])
+
+
+def _latest(d: Path) -> int | None:
+    nums = [int(m.group(1)) for p in d.glob("packet-a*.json") if (m := re.fullmatch(r"packet-a(\d+)\.json", p.name))]
+    return max(nums) if nums else None
+
+
 def next_action(run_dir, max_attempts: int = 3) -> dict:
     """Read-only: derive the Lead's single next action from the files in run_dir."""
     d = Path(run_dir)
-    nums = [int(m.group(1)) for p in d.glob("packet-a*.json") if (m := re.fullmatch(r"packet-a(\d+)\.json", p.name))]
-    if not nums:
+    n = _latest(d)
+    if n is None:
         return {"action": "plan"}
-    n = max(nums)
     pf, rf, vf = (d / f"{k}-a{n}.json" for k in ("packet", "report", "verdict"))
 
     def bad(f, errors):
@@ -249,6 +261,8 @@ def next_action(run_dir, max_attempts: int = 3) -> dict:
         if report["status"] == "blocked":
             return {"action": "blocked", "blocker": report["blocker"], "command": f"cf.py retry {pf} {rf}"}
         if not vf.exists():
+            if all_commands(packet):
+                return {"action": "run_check", "attempt": n, "command": f"cf.py check {d}"}
             risks = d / "risks.json"
             return {"action": "dispatch_verifier", "attempt": n, "packet": str(pf), "report": str(rf),
                     "risks": str(risks) if risks.exists() else None, **_tier(packet, "verifier")}
@@ -261,6 +275,62 @@ def next_action(run_dir, max_attempts: int = 3) -> dict:
     if nxt == "retry":
         return {"action": "retry", "packet": str(pf), "verdict": str(vf), "command": f"cf.py retry {pf} {vf}"}
     return {"action": nxt, "attempt": n}
+
+
+def run_check(run_dir) -> int:
+    d = Path(run_dir)
+    n = _latest(d)
+    if n is None:
+        return _fail([f"no packet in {d}"])
+    pf, rf, vf = (d / f"{k}-a{n}.json" for k in ("packet", "report", "verdict"))
+    packet, rep = _load(pf), _load(rf)
+    errors = check_packet(packet) or check_report(packet, rep)
+    if not errors and rep["status"] == "blocked":
+        errors = [f"report is blocked: {rep['blocker']}"]
+    if errors:
+        return _fail(errors)
+    # shortcut: a mixed packet (some criteria lack a command) goes entirely to the Verifier, not partially; upgrade to partial verification only if mixed packets are common and Verifier cost still dominates
+    if not all_commands(packet):
+        print(json.dumps({"needs_verifier": True, "criteria": [c["id"] for c in packet["criteria"] if not str(c.get("command", "")).strip()]}))
+        return 0
+    results, corrections = [], []
+    for c in packet["criteria"]:
+        try:
+            p = subprocess.run(c["command"], shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+            tail = ((p.stdout or "") + (p.stderr or "")).strip()[-300:]
+            ok, evidence = p.returncode == 0, f"exit {p.returncode}: {tail}"
+        except subprocess.TimeoutExpired:
+            ok, tail, evidence = False, "timeout after 120s", "timeout after 120s"
+        results.append({"id": c["id"], "result": "pass" if ok else "fail", "evidence": evidence})
+        if not ok:
+            corrections.append({"criterion": c["id"], "command": c["command"], "output": tail})
+    v = {"task_id": packet["task_id"], "attempt": n, "verdict": "FAIL" if corrections else "PASS",
+         "criteria": results, "corrections": corrections, "verified_by": "cf.py check"}
+    errors, _ = check_verdict(packet, v)
+    if errors:
+        return _fail(errors)
+    vf.write_text(json.dumps(v, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    print(json.dumps({"verdict": v["verdict"], "verdict_file": str(vf), "criteria": [{"id": r["id"], "result": r["result"]} for r in results]}))
+    return 0
+
+
+def cost(runs, task_id) -> dict:
+    seen: set = set()
+    by_role = {r: {"tokens": 0, "seconds": 0} for r in ("planner", "worker", "verifier")}
+    warnings = []
+    for e in _events(runs):
+        if e.get("task_id") != task_id or e.get("event") != "dispatch" or _key(e) in seen:
+            continue
+        seen.add(_key(e))
+        r = by_role.setdefault(e.get("role"), {"tokens": 0, "seconds": 0})
+        t, s = e.get("tokens"), e.get("seconds")
+        if isinstance(t, (int, float)) and not isinstance(t, bool) and t > 0:
+            r["tokens"] += t
+        else:
+            warnings.append(f"dispatch role={e.get('role')} attempt={e.get('attempt')} has missing or 0 tokens; excluded from totals")
+        if isinstance(s, (int, float)) and not isinstance(s, bool):
+            r["seconds"] += s
+    return {"by_role": by_role, "total_tokens": sum(r["tokens"] for r in by_role.values()), "warnings": warnings}
 
 
 def doctor(agents_dir: Path = HERE.parents[2] / "agents", config_path: Path = HERE.parent / "routes.json") -> list[dict]:
@@ -397,6 +467,9 @@ def main(argv=None) -> int:
                 out["warnings"].append("no start event for this task; seconds omitted")
             if not _append_event(runs, event):
                 out["skipped"] = "duplicate event"
+            if runs.exists():
+                out["cost"] = cost(runs, rest[0])
+                out["warnings"] += out["cost"]["warnings"]
             print(json.dumps(out))
             return 0
         if cmd == "packet":
@@ -443,6 +516,10 @@ def main(argv=None) -> int:
             out.write_text(json.dumps(new, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
             print(json.dumps({"packet": str(out), "attempt": new["attempt"], "worker": _tier(new, "worker"), "verifier": _tier(new, "verifier")}))
             return 0
+        if cmd == "check":
+            if not Path(rest[0]).is_dir():
+                return _fail([f"{rest[0]} is not a directory"])
+            return run_check(rest[0])
         if cmd == "next":
             if not Path(rest[0]).is_dir():
                 return _fail([f"{rest[0]} is not a directory"])
