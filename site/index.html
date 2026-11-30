@@ -4,240 +4,241 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#07060d">
-  <title>CouncilFlow — nobody grades their own work</title>
-  <meta name="description" content="CouncilFlow is an installable workflow skill for existing AI coding agents. It splits a coding task across Planner, Manager, Worker, Tester and Reviewer responsibilities, with independent evidence at every handoff.">
-  <link rel="stylesheet" href="styles.css?v=16">
+  <meta name="theme-color" content="#0c0f0e">
+  <title>CouncilFlow: a workflow skill where the builder never grades the work</title>
+  <meta name="description" content="CouncilFlow is an installable workflow skill for existing AI coding environments. It splits a coding task across named roles and requires evidence at each handoff. It is a skill, not a standalone agent, runtime or SaaS.">
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <a class="skip" href="#loop">Skip to the workflow</a>
-  <div class="grain" aria-hidden="true"></div>
-  <div class="cursor" aria-hidden="true"><span></span></div>
-  <div class="thread" aria-hidden="true"><i></i></div>
+  <a class="skip" href="#main">Skip to content</a>
 
-  <header class="bar">
-    <a class="mark" href="#top" aria-label="CouncilFlow, top of page">
-      <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="11" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="14" cy="3" r="2.6" fill="var(--owner)"/><circle cx="4.5" cy="19.5" r="2.6" fill="var(--worker)"/><circle cx="23.5" cy="19.5" r="2.6" fill="var(--reviewer)"/><circle cx="14" cy="14" r="2.6" fill="var(--manager)"/></svg>
-      <span>CouncilFlow</span>
-    </a>
-    <nav aria-label="Sections">
-      <a class="opt" href="#loop">The loop</a>
-      <a href="#roles">Roles</a>
-      <a href="#rework">Rework</a>
-      <a href="#evidence">Evidence</a>
-      <a class="opt" href="#status">Status</a>
-      <a class="bar-cta" href="#install" data-magnet>Install</a>
-    </nav>
-  </header>
+  <div class="shell">
+    <header class="rail">
+      <a class="brand" href="#what" aria-label="CouncilFlow, start of page">
+        <span class="brand-mark" aria-hidden="true">CF</span>
+        <span>CouncilFlow</span>
+      </a>
+      <nav aria-label="Sections">
+        <ol>
+          <li><a href="#what"><span>01</span>What it is</a></li>
+          <li><a href="#flow2"><span>02</span>2.x flow</a></li>
+          <li><a href="#chain"><span>03</span>1.x role chain</a></li>
+          <li><a href="#boundaries"><span>04</span>Boundaries</a></li>
+          <li><a href="#rework"><span>05</span>Rework</a></li>
+          <li><a href="#evidence"><span>06</span>Evidence</a></li>
+          <li><a href="#ledger"><span>07</span>Honesty ledger</a></li>
+          <li><a href="#start"><span>08</span>Get started</a></li>
+          <li><a href="#links"><span>09</span>Repo docs</a></li>
+        </ol>
+      </nav>
+      <p class="rail-note">Diagrams on this page are conceptual. No live run data.</p>
+    </header>
 
-  <main id="top">
-    <!-- HERO -->
-    <section class="hero" aria-labelledby="hero-title">
-      <div class="spot" aria-hidden="true"></div>
-      <div class="hero-copy">
-        <h1 id="hero-title" class="display">
-          <span class="ln"><span>Nobody</span></span>
-          <span class="ln"><span>grades <em class="vary">their</em></span></span>
-          <span class="ln"><span><em class="vary">own</em> work.</span></span>
-        </h1>
-        <span class="hero-rule" aria-hidden="true"></span>
-        <p class="hero-lede">
-          CouncilFlow is a workflow skill for the AI coding agent you already use.
-          It splits a coding task into planning, building, testing and review, and hands each
-          to a separate role, so a result is checked by someone who did not write it.
-        </p>
-        <div class="hero-actions">
-          <a class="btn btn-primary" href="#loop" data-magnet><span>See how it works</span></a>
-          <a class="btn btn-ghost" href="#install" data-magnet><span>Install the skill</span></a>
-        </div>
-        <p class="today"><a href="#status">Today: Codex-native skill · offline-tested packet contract · Claude Code is a possible extension</a></p>
-        <p class="fine">Currently Codex-native. A skill, not a standalone app or runtime.</p>
-      </div>
+    <main id="main">
+      <section id="what" aria-labelledby="what-h">
+        <p class="eyebrow">Workflow skill / offline page</p>
+        <h1 id="what-h">The one who builds it is never the one who signs it off.</h1>
+        <p class="lede">CouncilFlow is an installable workflow <strong>skill</strong> for the AI coding environment you already use. It splits a coding task into named roles and asks for evidence at every handoff, so a result is checked by someone who did not write it.</p>
 
-      <figure class="hero-graph">
-        <svg id="graph-hero" class="graph" viewBox="0 0 600 560" role="img" aria-labelledby="gh-t gh-d">
-          <title id="gh-t">The CouncilFlow role loop</title>
-          <desc id="gh-d">A task moves from Owner to Planner, Manager, Worker, Tester and Reviewer and back. In this sequence a failed check is sent back to a fresh Worker before it passes.</desc>
-        </svg>
-        <figcaption><span id="hero-cap" aria-live="off">A failed check sends the work back to a fresh Worker. The criteria never change.</span><span class="hero-meta"><span>Conceptual sequence. Not a live run.</span> <button type="button" id="hero-replay" hidden>Replay</button></span></figcaption>
-      </figure>
-    </section>
-
-    <!-- THE LOOP (pinned story) -->
-    <section class="loop" id="loop" aria-labelledby="loop-title">
-      <div class="loop-pin">
-        <div class="loop-head">
-          <h2 id="loop-title" class="h2">One task, nine steps.</h2>
-          <p class="note">A handoff is one role passing its result on. Once the Manager starts delegating, every handoff goes through the Manager. Scroll to move the task through the order the charter fixes. A conceptual demonstration, not a recording of a run.</p>
-        </div>
-        <div class="loop-stage">
-          <figure class="loop-graph">
-            <svg id="graph-loop" class="graph" viewBox="0 0 600 560" role="img" aria-label="Interactive role loop; the highlighted role changes as you scroll or use the step buttons"></svg>
-          </figure>
-          <div class="loop-card">
-            <p class="visually-hidden" role="status" id="step-live"></p>
-            <p class="step-count"><span id="step-n">1</span> of 9 · <span id="step-role" class="role-tag">Owner</span></p>
-            <h3 id="step-title" class="step-title">States the goal.</h3>
-            <p id="step-body" class="step-body"></p>
-            <dl class="step-facts">
-              <div><dt>Hands over</dt><dd id="step-packet"></dd></div>
-              <div><dt>Never</dt><dd id="step-never"></dd></div>
-            </dl>
-            <div class="step-nav" role="group" aria-label="Choose a step">
-              <button type="button" class="prev" aria-label="Previous step">←</button>
-              <ol id="step-dots"></ol>
-              <button type="button" class="next" aria-label="Next step">→</button>
-            </div>
+        <div class="bento">
+          <div class="cell">
+            <h2 class="cell-h">It is a skill</h2>
+            <p>It uses the host's own models, tools, permissions and native delegation. Roles are workflow responsibilities, not independent servers or processes.</p>
+          </div>
+          <div class="cell cell-not">
+            <h2 class="cell-h">It is not</h2>
+            <ul class="ticks">
+              <li>a standalone agent or coding assistant</li>
+              <li>an orchestration platform or runtime</li>
+              <li>a replacement for Codex or Claude Code</li>
+              <li>a provider, gateway, billing service or SaaS</li>
+            </ul>
+          </div>
+          <div class="cell">
+            <h2 class="cell-h">Where it stands</h2>
+            <p>The current implementation is <strong>Codex-native</strong>. Claude Code support is a possible extension, not a verified feature. See the <a href="#ledger">honesty ledger</a>.</p>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <!-- ROLES -->
-    <section class="roles" id="roles" aria-labelledby="roles-title">
-      <div class="roles-intro">
-        <h2 id="roles-title" class="h2">The Owner and five roles. <em>One</em> voice back.</h2>
-        <p>
-          Roles are workflow responsibilities carried out with your host's own models, tools,
-          permissions and native delegation. They are not separate servers or processes.
-          Only the Manager reports to the Owner.
-        </p>
-      </div>
-      <ul class="role-index" id="role-index"></ul>
-    </section>
+      <section id="flow2" aria-labelledby="flow2-h">
+        <p class="eyebrow">02 / CouncilFlow 2.x</p>
+        <h2 id="flow2-h">Four roles, one judge.</h2>
+        <p>The Lead is the main session. It dispatches every role itself, because Claude Code subagents cannot spawn subagents. It is invoked as <code>/councilflow:flow &lt;task&gt;</code>. 2.x sits next to v1, which still works.</p>
 
-    <!-- REWORK -->
-    <section class="rework" id="rework" aria-labelledby="rework-title">
-      <div class="rework-copy">
-        <h2 id="rework-title" class="h2">When a check fails, the criteria do not move.</h2>
-        <p>
-          A failed mandatory check cannot be accepted. The Manager records a rework decision
-          against the same frozen criteria and a <strong>fresh</strong> Worker makes the next attempt.
-          Step through it.
-        </p>
-        <div class="rework-controls">
-          <button type="button" class="btn btn-primary" id="rw-next" data-magnet><span>Next event</span></button>
-          <button type="button" class="btn btn-ghost" id="rw-reset" data-magnet><span>Start over</span></button>
+        <ol class="lane lane-4" id="lane2" aria-label="2.x flow, in order">
+          <li class="node" data-step="Lead: understands the task, fixes the acceptance criteria, then dispatches each role in turn. Does not implement when it delegates.">
+            <span class="n">1</span><strong>Lead</strong><small>main session</small>
+          </li>
+          <li class="node" data-step="Planner: read-only. Returns a packet draft and may only raise questions. It never rewords criteria.">
+            <span class="n">2</span><strong>Planner</strong><small>read-only packet draft</small>
+          </li>
+          <li class="node" data-step="Worker: a fresh one per attempt, and the only role with Edit and Write. Reports what changed. It issues no verdict.">
+            <span class="n">3</span><strong>Worker</strong><small>fresh per attempt</small>
+          </li>
+          <li class="node" data-step="Verifier: reruns the checks itself, has no edit tools, and is the only judge. A pass needs evidence per criterion.">
+            <span class="n">4</span><strong>Verifier</strong><small>the only judge</small>
+          </li>
+        </ol>
+        <p class="lane-back"><span aria-hidden="true">↩</span> Verifier returns to the Lead. On FAIL the Lead dispatches a fresh Worker with corrections.</p>
+
+        <div class="stepper" data-lane="lane2">
+          <button type="button" class="btn" data-act="next" hidden>Walk the flow</button>
+          <button type="button" class="btn btn-quiet" data-act="reset" hidden>Reset</button>
+          <p class="readout" role="status" aria-live="polite"></p>
         </div>
-        <p class="note">Illustrative sequence, written from the documented workflow. Identifiers are placeholders.</p>
-      </div>
-      <div class="rework-stage">
-        <svg id="graph-rework" class="graph graph-small" viewBox="0 0 600 560" role="img" aria-label="Role loop showing a rework path"></svg>
-        <ol id="rw-log" class="rw-log" aria-live="polite" aria-label="Event log"></ol>
-      </div>
-    </section>
+        <p class="caption">Conceptual diagram, drawn from <a href="../docs/councilflow-2.0.md">docs/councilflow-2.0.md</a>. It is not a recording of a run.</p>
+      </section>
 
-    <!-- EVIDENCE -->
-    <section class="evidence" id="evidence" aria-labelledby="evidence-title">
-      <div class="evidence-copy">
-        <h2 id="evidence-title" class="h2">Claims travel with receipts.</h2>
-        <ul class="plain">
-          <li><b>Controlled packets are JSON.</b> Assignments, reports and decisions use the council-flow 1.0 contract. Unknown fields fail validation.</li>
-          <li><b>Large evidence is referenced, not pasted.</b> Each artifact carries its path and SHA-256.</li>
-          <li><b>The Reviewer reruns it.</b> One deterministic command the Tester declared is rerun independently, and both results are kept. A mismatch fails review.</li>
-          <li><b>Honest limits.</b> Packet structure does not authenticate senders or enforce native transport. A matching hash proves repeatability, not approval.</li>
-        </ul>
-      </div>
-      <figure class="specimen">
-        <figcaption>
-          <span>job.report · Tester → Manager</span>
-          <span class="tag-synth">illustrative values</span>
-        </figcaption>
-<pre><code><span class="c">// abridged illustration of the contract in message-contract.json:
-  // ids, artifact_id/kind, oracle_ref, input_refs and other required fields omitted</span>
-{
-  <span class="k">"protocol"</span>: <span class="s">"council-flow"</span>, <span class="k">"version"</span>: <span class="s">"1.0"</span>,
-  <span class="k">"message_type"</span>: <span class="s">"job.report"</span>,
-  <span class="k">"sender"</span>:    { <span class="k">"role"</span>: <span class="s">"tester"</span>,  <span class="k">"instance_id"</span>: <span class="s">"…"</span> },
-  <span class="k">"recipient"</span>: { <span class="k">"role"</span>: <span class="s">"manager"</span>, <span class="k">"instance_id"</span>: <span class="s">"…"</span> },
-  <span class="k">"in_reply_to"</span>: <span class="s">"&lt;assign message id&gt;"</span>,
-  <span class="k">"payload"</span>: {
-    <span class="k">"status"</span>: <span class="s">"passed"</span>,
-    <span class="k">"candidate_ref"</span>: { <span class="k">"path"</span>: <span class="s">"…"</span>, <span class="k">"sha256"</span>: <span class="s">"&lt;64 hex&gt;"</span> },
-    <span class="k">"checks"</span>: [ { <span class="k">"name"</span>: <span class="s">"AC-1"</span>, <span class="k">"status"</span>: <span class="s">"passed"</span> } ],
-    <span class="k">"deterministic_commands"</span>: [ {
-      <span class="k">"exit_code"</span>: <span class="n">0</span>,
-      <span class="k">"stdout_sha256"</span>: <span class="s">"&lt;after CRLF→LF only&gt;"</span>
-    } ]
-  },
-  <span class="k">"evidence_refs"</span>: [ <span class="c">/* path + sha256 + kind */</span> ]
-}</code></pre>
-      </figure>
-    </section>
+      <section id="chain" aria-labelledby="chain-h">
+        <p class="eyebrow">03 / v1, frozen charter</p>
+        <h2 id="chain-h">Nine steps, Owner to Owner.</h2>
+        <p>The 1.x role chain is fixed by the charter. A handoff is one role passing its result on. Once the Manager starts delegating, handoffs go through the Manager.</p>
 
-    <!-- STATUS LEDGER -->
-    <section class="status" id="status" aria-labelledby="status-title">
-      <h2 id="status-title" class="h2">What exists, and how far it is proven.</h2>
-      <p class="status-lede">Taken from the repository's own README and reports. Gaps stay visible. Each row opens the files that back it.</p>
-      <ul class="legend" aria-label="How to read the rows">
-        <li class="k-ok">Solid rule: offline-tested or a local tool</li>
-        <li class="k-partial">Dashed rule: specified or partly checked</li>
-        <li class="k-open">Hatched: not proven</li>
-      </ul>
-      <ul class="ledger" id="ledger"></ul>
-      <div class="refusals" id="refusals">
-        <h3 class="limits-h">What the skill refuses.</h3>
-        <div class="refusal-wrap">
-          <p class="note">Quoted from <a href="../.agents/skills/council-flow/SKILL.md">SKILL.md</a> as written. These are instructions to the agent. This page does not show them being enforced.</p>
-          <table class="refusal-table">
-            <thead><tr><th scope="col">Who</th><th scope="col">The skill says</th><th scope="col">Where in SKILL.md</th></tr></thead>
+        <ol class="lane lane-9" id="lane1" aria-label="1.x role chain, in order">
+          <li class="node" data-step="Owner states the goal. The Manager defines scope and observable acceptance from it."><span class="n">1</span><strong>Owner</strong></li>
+          <li class="node" data-step="Planner produces the plan against the Owner's acceptance. It may add read-only, cited research and cannot edit."><span class="n">2</span><strong>Planner</strong></li>
+          <li class="node" data-step="Manager accepts the plan and delegates to a fresh Worker. It writes no application code."><span class="n">3</span><strong>Manager</strong></li>
+          <li class="node" data-step="Worker implements bounded work and reports. A Worker cannot approve itself."><span class="n">4</span><strong>Worker</strong></li>
+          <li class="node" data-step="Tester independently runs the acceptance on the exact candidate and records deterministic commands. It does not repair the product."><span class="n">5</span><strong>Tester</strong></li>
+          <li class="node" data-step="Reviewer compares Worker output, Tester evidence and the original frozen Owner plan, and independently reruns the deterministic command."><span class="n">6</span><strong>Reviewer</strong></li>
+          <li class="node" data-step="Manager records the decision from evidence: accept, reject, rework or escalate. Failed mandatory checks cannot be accepted."><span class="n">7</span><strong>Manager</strong></li>
+          <li class="node" data-step="Planner returns a final check against the original acceptance, not a rewritten Worker checklist."><span class="n">8</span><strong>Planner</strong></li>
+          <li class="node" data-step="Owner receives concise results from the Manager."><span class="n">9</span><strong>Owner</strong></li>
+        </ol>
+        <p class="plain-order">In text: Owner → Planner → Manager → Worker → Tester → Reviewer → Manager → Planner → Owner.</p>
+
+        <div class="stepper" data-lane="lane1">
+          <button type="button" class="btn" data-act="next" hidden>Walk the chain</button>
+          <button type="button" class="btn btn-quiet" data-act="reset" hidden>Reset</button>
+          <p class="readout" role="status" aria-live="polite"></p>
+        </div>
+        <p class="caption">Conceptual diagram. The step notes paraphrase the role policy in <a href="../.agents/skills/council-flow/SKILL.md">SKILL.md</a>.</p>
+      </section>
+
+      <section id="boundaries" aria-labelledby="boundaries-h">
+        <p class="eyebrow">04 / Roles and boundaries</p>
+        <h2 id="boundaries-h">What each role cannot do.</h2>
+        <div class="table-wrap">
+          <table>
+            <caption class="sr">Roles and what they cannot do</caption>
+            <thead><tr><th scope="col">Role</th><th scope="col">Cannot</th><th scope="col">Flow</th></tr></thead>
             <tbody>
-              <tr style="--c: var(--worker)"><th scope="row">Worker</th><td>“Worker cannot approve itself.”</td><td>Step 4, Worker</td></tr>
-              <tr style="--c: var(--tester)"><th scope="row">Tester</th><td>“Do not repair product or approve the oracle.”</td><td>Step 5, Tester</td></tr>
-              <tr style="--c: var(--reviewer)"><th scope="row">Reviewer</th><td>“Mismatches preserve both results and fail review; no command is NOT_COMPARABLE and cannot pass E8.”</td><td>Step 6, Reviewer</td></tr>
-              <tr style="--c: var(--manager)"><th scope="row">Manager</th><td>“Failed mandatory checks cannot be accepted.”</td><td>Step 7, Rework</td></tr>
-              <tr style="--c: var(--manager)"><th scope="row">Manager</th><td>“never dispatch non-ready responses (ask the Owner via approval.request)”</td><td>Step 3, Manager</td></tr>
-              <tr style="--c: var(--faint)"><th scope="row">Routing hint</th><td>“It cannot dispatch roles, authorize tools, select an unobserved provider or model, expand scope, or alter packets.”</td><td>Optional routing hint</td></tr>
-              <tr style="--c: var(--owner)"><th scope="row">Owner decisions</th><td>“record approval.decision only from actual Owner input/provenance, never AI invention.”</td><td>Evidence and limits</td></tr>
-              <tr style="--c: var(--faint)"><th scope="row">The whole run</th><td>“Never simulate agents or upgrade static checks into live proof.”</td><td>Evidence and limits</td></tr>
+              <tr><th scope="row">Lead</th><td>Write code when it delegates; play a role; trust the Planner blindly.</td><td>2.x</td></tr>
+              <tr><th scope="row">Planner</th><td>Edit files, run Bash, talk to the user, or reword criteria (it may only raise questions).</td><td>2.x</td></tr>
+              <tr><th scope="row">Worker</th><td>Choose models, change requirements, issue a verdict, or guess when blocked.</td><td>2.x</td></tr>
+              <tr><th scope="row">Verifier</th><td>Edit files (it has no Edit or Write tools), or mark a criterion passed without evidence.</td><td>2.x</td></tr>
+              <tr><th scope="row">Manager</th><td>Implement. It coordinates, and failed mandatory checks cannot be accepted.</td><td>1.x</td></tr>
+              <tr><th scope="row">Tester</th><td>Repair the product or approve the oracle.</td><td>1.x</td></tr>
+              <tr><th scope="row">Reviewer</th><td>Skip the independent rerun. A mismatch preserves both results and fails review.</td><td>1.x</td></tr>
             </tbody>
           </table>
         </div>
-      </div>
-      <div class="limits">
-        <h3 class="limits-h">What this page does not prove</h3>
-        <ul class="plain">
-          <li>Passing the offline test suite does not establish native skill invocation or real role independence. <a href="../README.md#testing">README, Testing</a></li>
-          <li>Running a demo does not prove the skill was activated natively. Host evidence is reported separately. <a href="../README.md">README</a></li>
-          <li>Run 01 is historical and partial: E1, E2 and E4 remain unverified. <a href="../README.md">README</a></li>
-          <li>Claude Code support is a possible extension, not a verified feature, and no benchmark, cost or token-saving claim is made here.</li>
-        </ul>
-      </div>
-    </section>
+        <p class="caption">Rows come from <a href="../docs/councilflow-2.0.md">docs/councilflow-2.0.md</a> and <a href="../.agents/skills/council-flow/SKILL.md">SKILL.md</a>. They are instructions to the agents. This page does not show them being enforced.</p>
+      </section>
 
-    <!-- INSTALL / CLOSE -->
-    <section class="close" id="install" aria-labelledby="install-title">
-      <div class="close-type" aria-hidden="true">Council<br><em>Flow</em></div>
-      <div class="close-body">
-        <h2 id="install-title" class="h2">Put it in your agent, give it a goal.</h2>
-        <ol class="install-steps">
+      <section id="rework" aria-labelledby="rework-h">
+        <p class="eyebrow">05 / Rework</p>
+        <h2 id="rework-h">When a check fails, the criteria do not move.</h2>
+        <div class="split">
+          <div>
+            <p>Criteria are fixed per task, and retries must not weaken them. On FAIL the Lead dispatches a <strong>fresh</strong> Worker. It gets the same packet plus the Verifier's corrections and nothing else.</p>
+            <p>In 2.x the helper rejects a retry whose criteria differ. After three attempts the Lead escalates to the user with what still fails and the evidence.</p>
+          </div>
+          <ol class="trace" aria-label="Rework sequence, conceptual">
+            <li><b>Worker, attempt 1</b> reports.</li>
+            <li><b>Verifier</b> reruns checks: a criterion fails.</li>
+            <li><b>Lead</b> writes attempt 2: identical criteria plus the corrections.</li>
+            <li><b>Fresh Worker</b> tries again.</li>
+            <li><b>Verifier</b> judges again, from evidence.</li>
+          </ol>
+        </div>
+        <p class="caption">Illustrative sequence written from the documented workflow. It contains no run values.</p>
+      </section>
+
+      <section id="evidence" aria-labelledby="evidence-h">
+        <p class="eyebrow">06 / Evidence and packets</p>
+        <h2 id="evidence-h">Claims travel with receipts.</h2>
+        <ul class="plain">
+          <li><b>1.x packets are JSON.</b> Assignments, reports and decisions use the council-flow 1.0 contract. Unknown fields fail validation.</li>
+          <li><b>Large evidence is referenced, not pasted.</b> Each artifact carries its path and SHA-256.</li>
+          <li><b>The Reviewer reruns it.</b> One deterministic command the Tester declared is rerun independently and both results are kept.</li>
+          <li><b>2.x uses three small shapes:</b> packet, report and verdict, checked by a helper script before each handoff.</li>
+          <li><b>Honest limits.</b> Packet structure does not authenticate senders or enforce native transport. A matching hash proves repeatability, not approval. The dashboard only reports what recorded packets say.</li>
+        </ul>
+        <figure class="specimen">
+          <figcaption><span>job.report, Tester to Manager</span><span class="tag">illustrative shape, no real values</span></figcaption>
+<pre><code>{
+  "protocol": "council-flow", "version": "1.0",
+  "message_type": "job.report",
+  "sender":    { "role": "tester",  "instance_id": "..." },
+  "recipient": { "role": "manager", "instance_id": "..." },
+  "payload": {
+    "status": "passed",
+    "candidate_ref": { "path": "...", "sha256": "&lt;64 hex&gt;" },
+    "deterministic_commands": [ { "exit_code": 0 } ]
+  }
+}</code></pre>
+        </figure>
+        <p class="caption">Abridged: required ids and other fields are omitted. The contract itself lives in the repository.</p>
+      </section>
+
+      <section id="ledger" aria-labelledby="ledger-h">
+        <p class="eyebrow">07 / Status</p>
+        <h2 id="ledger-h">Honesty ledger: what is not claimed.</h2>
+        <p>Taken from the repository's own README and reports. Gaps stay visible.</p>
+        <ul class="ledger">
+          <li><span class="flag">Not proven</span><span>Passing the offline test suite does not establish native skill invocation or real role independence. <a href="../README.md#testing">README, Testing</a></span></li>
+          <li><span class="flag">Not proven</span><span>Running a demo does not prove the skill was activated natively. Host evidence is reported separately. <a href="../README.md">README</a></span></li>
+          <li><span class="flag">Partial</span><span>Run 01 is historical and partial: E1, E2 and E4 remain unverified. <a href="../README.md">README</a></span></li>
+          <li><span class="flag">Partial</span><span>2.x has one real run so far, recorded in the repository. The live retry path and the 2.1 helper commands are not yet proven in a live run, and 2.1 savings are a design goal, not a measurement. <a href="../docs/councilflow-2.0.md">docs/councilflow-2.0.md, Status and evidence</a></span></li>
+          <li><span class="flag">Not verified</span><span>Claude Code support is a possible extension, not a verified feature. The 2.x plugin exists in the repository, and this page does not claim it is verified on a host.</span></li>
+          <li><span class="flag">Not claimed</span><span>No benchmark, cost, speed or token-saving figure is made on this page, and nothing here reads or simulates a real run.</span></li>
+          <li><span class="flag">Limit</span><span>Packet structure does not authenticate senders or enforce transport.</span></li>
+        </ul>
+      </section>
+
+      <section id="start" aria-labelledby="start-h">
+        <p class="eyebrow">08 / Get started</p>
+        <h2 id="start-h">Put it in your agent, give it a goal.</h2>
+        <h3>1.x, Codex-native</h3>
+        <ol class="steps">
           <li>Copy <code>.agents/skills/council-flow/</code> into the same path of your repository.</li>
-          <li>If your Codex version supports custom agents, copy the four <code>.codex/agents/council-*.toml</code> files too. Keep existing files; resolve collisions first.</li>
+          <li>If your Codex version supports custom agents, copy the four <code>.codex/agents/council-*.toml</code> files too. Keep existing files and resolve collisions first.</li>
           <li>Restart the agent if needed, then invoke it.</li>
         </ol>
         <div class="cmd">
           <code id="cmd-text">$council-flow Implement a small offline CSV summarizer in demo/csv-summary/ and add tests.</code>
-          <button type="button" id="copy" class="copy"><span aria-live="polite">Copy</span></button>
+          <button type="button" class="btn btn-quiet" id="copy" hidden>Copy</button>
         </div>
-        <p class="note">Codex is the supported host today; Claude Code is only a possible extension. The skill uses your host's existing models and permissions. It needs no new key, service or database.</p>
-        <div class="close-links">
-          <a href="../README.md" data-magnet>README</a>
-          <a href="../docs/technical/README.md" data-magnet>Technical docs</a>
-          <a href="../.agents/skills/council-flow/dashboard/index.html" data-magnet>Run board (read-only)</a>
-          <a href="../RELEASE.md" data-magnet>Release checks</a>
-        </div>
-      </div>
-    </section>
-  </main>
+        <h3>2.x, plugin in this repository</h3>
+        <p>The plugin lives in <code>plugins/councilflow/</code> and is invoked as <code>/councilflow:flow &lt;task&gt;</code>. Read its <a href="../plugins/councilflow/skills/flow/SKILL.md">instructions</a> first. Claude Code support is not verified.</p>
+        <p class="caption">It uses your host's existing models and permissions, and needs no new key, service or database.</p>
+      </section>
 
-  <footer class="foot">
-    <span>CouncilFlow · Owner → Planner → Manager → Worker → Tester → Reviewer → Manager → Planner → Owner</span>
-    <span>Animations on this page are conceptual and are not live data.</span>
-  </footer>
+      <section id="links" aria-labelledby="links-h">
+        <p class="eyebrow">09 / Repository docs</p>
+        <h2 id="links-h">Read the sources.</h2>
+        <ul class="linkgrid">
+          <li><a href="../README.md"><b>README</b><span>What it is, install, testing</span></a></li>
+          <li><a href="../PRODUCT.md"><b>PRODUCT</b><span>Purpose and constraints</span></a></li>
+          <li><a href="../docs/councilflow-2.0.md"><b>CouncilFlow 2.x</b><span>Flow, roles, status and evidence</span></a></li>
+          <li><a href="../plugins/councilflow/skills/flow/SKILL.md"><b>2.x Lead skill</b><span>plugins/councilflow</span></a></li>
+          <li><a href="../.agents/skills/council-flow/SKILL.md"><b>1.x skill</b><span>Role policy</span></a></li>
+          <li><a href="../docs/technical/README.md"><b>Technical docs</b><span>Contracts and internals</span></a></li>
+          <li><a href="../docs/technical/host-packages.md"><b>Host packages</b><span>Per-host status</span></a></li>
+          <li><a href="../.agents/skills/council-flow/dashboard/index.html"><b>Run board</b><span>Read-only dashboard</span></a></li>
+          <li><a href="../RELEASE.md"><b>Release checks</b><span>RELEASE.md</span></a></li>
+        </ul>
+      </section>
+    </main>
 
-  <script src="vendor/gsap.min.js"></script>
-  <script src="vendor/ScrollTrigger.min.js"></script>
-  <script src="vendor/lenis.min.js"></script>
-  <script src="app.js?v=12"></script>
+    <footer class="foot">
+      <p>CouncilFlow is a workflow skill. Diagrams and step-throughs on this page are conceptual and are not live data.</p>
+      <p>Owner → Planner → Manager → Worker → Tester → Reviewer → Manager → Planner → Owner</p>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
 </body>
 </html>
