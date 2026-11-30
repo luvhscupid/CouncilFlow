@@ -1,0 +1,6 @@
+{"event": "start", "task_id": "T1", "ts": 1796031998.205}
+{"effort": "high", "event": "dispatch", "model": "sonnet", "repo_scans": 0, "role": "planner", "seconds": 49, "task_id": "T1", "tokens": 42188, "ts": 1796032108.482}
+{"effort": "medium", "event": "dispatch", "model": "sonnet", "packet_chars": 10715, "repo_scans": 0, "role": "worker", "seconds": 49, "task_id": "T1", "tokens": 38279, "ts": 1796032175.952}
+{"effort": "high", "event": "dispatch", "model": "sonnet", "packet_chars": 10715, "repo_scans": 0, "role": "verifier", "seconds": 40, "task_id": "T1", "tokens": 21554, "ts": 1796032243.577}
+{"attempt": 1, "event": "verdict", "task_id": "T1", "ts": 1796032243.662, "verdict": "PASS"}
+{"event": "end", "outcome": "verified", "regressions": [], "seconds": 245, "task_id": "T1", "ts": 1796032243.745}

@@ -1,0 +1,17 @@
+{
+  "tasks": 1,
+  "completion_rate": 1.0,
+  "first_pass_rate": 1.0,
+  "verification_pass_rate": 1.0,
+  "retries_per_task": 0.0,
+  "regression_tasks": 0,
+  "seconds_per_verified_result": 245.0,
+  "tokens_per_verified_result": 102021.0,
+  "usd_per_verified_result": null,
+  "avg_packet_chars_by_role": {
+    "planner": 0,
+    "worker": 10715,
+    "verifier": 10715
+  },
+  "rediscovery_reads_per_task": 0.0
+}

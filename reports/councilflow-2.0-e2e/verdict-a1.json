@@ -1,0 +1,9 @@
+{"task_id":"T1","attempt":1,"verdict":"PASS",
+"criteria":[
+{"id":"AC1","result":"pass","evidence":"Ran AC1 command: exit 0; output item line, `Discount 10% = -Rp6,000`, then `Total = Rp54,000` last. New test test_discount_exact_output asserts exact stdout."},
+{"id":"AC2","result":"pass","evidence":"HEAD vs working copy no-flag inputs (two items, fractional, zero): stdout byte-identical (cmp). Only argparse usage line differs on error paths (new option listed). All 16 tests pass."},
+{"id":"AC3","result":"pass","evidence":"All 10 values: exit 2, stdout 0 bytes, stderr `error: --discount: ...`, no Traceback."},
+{"id":"AC4","result":"pass","evidence":"test_receipt_calculator.py:120-141 adds 3 tests; no existing test modified; pytest 16 passed, 57 subtests, exit 0."}],
+"commands":[{"cmd":"python -m pytest -q -p no:cacheprovider","exit":0},{"cmd":"AC3 loop over 10 values","exit":2},{"cmd":"HEAD vs working-copy stdout cmp","exit":0},{"cmd":"large-total risk check --discount 10","exit":0}],
+"regressions":[],"corrections":[],
+"optional":["No test covers a large total (manually verified exact).","100 and 12.5 tests use assertIn/endswith instead of full equality.","Usage line on error paths now lists --discount."]}

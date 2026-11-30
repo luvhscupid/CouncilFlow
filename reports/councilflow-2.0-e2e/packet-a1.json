@@ -1,0 +1,85 @@
+{
+  "objective": "Add an optional `--discount PERCENT` flag to receipt_calculator.py that applies an exact Decimal percentage discount to the grand total and prints a Discount line before the final Total line, so shops can print promotional receipts without changing per-item prices.",
+  "context": "Flat repo root: receipt_calculator.py (141 lines) and test_receipt_calculator.py (unittest classes, run via pytest). Key existing pieces in receipt_calculator.py: `_number(value, label) -> Decimal` parses nonnegative plain decimals (accepts str/int/Decimal; rejects float, bool, NaN, Infinity, negatives, commas, 'Rp', exponents; enforces <=18 integer and <=12 fractional digits; raises ValueError(f\"{label} must ...\")). `-0` is accepted and returns Decimal(0). `format_rupiah(amount)` raises ValueError for negative amounts — so a discount line must be built as `\"-\" + format_rupiah(discount_amount)`; it strips trailing fractional zeros and returns 'Rp0' for zero. `_plain(Decimal) -> str` renders a decimal without exponent/trailing fractional zeros (10 -> '10', 12.50 -> '12.5') — use it for the percent text. `grand_total(entries)` returns an exact Decimal computed inside a `localcontext()` with widened precision. In `main()`: `parser.error(msg)` exits with code 2 printing 'error: ...' to stderr; item validation errors use `parser.error(f\"item {index}: {exc}\")`. Items are validated before anything prints. Output currently: one line per item, then `print(f\"Total = {format_rupiah(grand_total(entries))}\")`. Context hazard: the module uses `localcontext()` with `prec = _PRODUCT_PRECISION + ...` (60+) and `Emax, Emin, clamp = MAX_EMAX, MIN_EMIN, 0` to keep arithmetic exact regardless of ambient context; any new multiply/divide/subtract on the total must also run inside such a context because default 28-digit precision would silently round large totals. A grand total can have ~60 digits; the percent adds up to 3 integer + 12 fractional digits; use a generous precision such as 200 (discount = total * pct / 100 is exact at that precision). Do not use float. Tests: existing CommandLineTests has a `run_cli(*arguments)` helper that runs the script via subprocess and returns CompletedProcess with text output; existing error tests assert returncode != 0, 'error:' in stderr, no 'Traceback', and stdout == ''. Item lines use a non-ASCII '×' (existing behavior); reuse `run_cli` rather than re-decoding. Running pytest from repo root also collects the unittest classes.",
+  "instructions": [
+    "In receipt_calculator.py add `parser.add_argument('--discount', metavar='PERCENT', help=...)` with default None. Do NOT use `type=` so argparse stores the raw string and a bad value produces our own message, not argparse's 'invalid ... value'. Help text should say something like 'percentage discount 0-100 applied to the grand total, e.g. 10 or 12.5'. Leave the existing epilog untouched (test_help asserts on its substrings).",
+    "Add a small pure helper above main(), e.g. `def apply_discount(total: Decimal, percent: Decimal) -> tuple[Decimal, Decimal]` returning (discount_amount, net_total). Inside `with localcontext() as context:` set `context.prec = 200` and `context.Emax, context.Emin, context.clamp = MAX_EMAX, MIN_EMIN, 0`, then compute `discount = total * percent / 100` and `net = total - discount`. Because percent <= 100 and >= 0, net is never negative so format_rupiah accepts it.",
+    "In main(), immediately after the items loop and before any printing, validate the discount only when `args.discount is not None`: call `percent = _number(args.discount, 'discount')` inside try/except ValueError and `parser.error(f'--discount: {exc}')` on failure; then if `percent > 100` call `parser.error('--discount: discount must not exceed 100')`. Both paths exit 2 with stderr containing 'error:' and print nothing to stdout (no print has happened yet). A leading '-' value like `--discount -5` is parsed by argparse as the option value (parser has no negative-number-like options) and is then rejected by `_number` as negative → exit 2.",
+    "Printing: after the item lines, compute `total = grand_total(entries)`. If `args.discount is None`, execute exactly the original statement `print(f\"Total = {format_rupiah(total)}\")` with no other new output (byte-identical). Otherwise compute `(discount, net) = apply_discount(total, percent)` and print `f\"Discount {_plain(percent)}% = -{format_rupiah(discount)}\"` followed by `f\"Total = {format_rupiah(net)}\"` as the last line.",
+    "In test_receipt_calculator.py add new tests to the existing CommandLineTests class (and optionally an ArithmeticTests case for the helper), without modifying any existing test: (a) AC1 exact stdout: run `--item rice 2 30000 kg --discount 10` and assert stdout == '2 kg rice × Rp30,000 = Rp60,000\\nDiscount 10% = -Rp6,000\\nTotal = Rp54,000\\n' and returncode 0. (b) Boundary/fraction: `--discount 100` → 'Discount 100% = -Rp60,000' and 'Total = Rp0'; `--discount 12.5` on the same item → 'Discount 12.5% = -Rp7,500' and 'Total = Rp52,500'. (c) AC3: subTest loop over invalid values ['abc', '10%', '1e1', '1,0', '-5', '100.01', '101', '', 'NaN', 'Infinity'] asserting returncode == 2, 'error:' in stderr, 'Traceback' not in stderr, stdout == ''. (d) AC2 regression: assert the no-flag run still equals the existing sample output exactly (existing test_sample_cli already covers this — do not duplicate unless cheap).",
+    "Run `python -m pytest -q` from the repo root and confirm all pre-existing plus new tests pass; run the AC1 command manually and compare output."
+  ],
+  "files": [
+    "receipt_calculator.py",
+    "test_receipt_calculator.py"
+  ],
+  "constraints": [
+    "Touch only receipt_calculator.py and test_receipt_calculator.py.",
+    "Decimal only: no float, no new third-party imports (stdlib imports already present suffice), no new dependencies.",
+    "Reuse `_number` for parsing and `format_rupiah` for formatting (and `_plain` for the percent text); do not write a second parser/formatter.",
+    "Do not alter existing behavior, existing tests, or the existing --help epilog; output without --discount must be byte-identical to current output.",
+    "Do not add rounding (quantize): the discount is exact since percent has at most 12 fractional digits and arithmetic is wide enough.",
+    "Do not touch .councilflow/, .git/, .pytest_cache/, or __pycache__ directories."
+  ],
+  "criteria": [
+    {
+      "id": "AC1",
+      "text": "`python receipt_calculator.py --item rice 2 30000 kg --discount 10` prints, after the item lines, a line `Discount 10% = -Rp6,000` and then `Total = Rp54,000` as the last line.",
+      "check": "Run the command; stdout must equal exactly '2 kg rice × Rp30,000 = Rp60,000\\nDiscount 10% = -Rp6,000\\nTotal = Rp54,000\\n'. Also asserted by the new CLI unit test."
+    },
+    {
+      "id": "AC2",
+      "text": "Without `--discount`, output for any input is byte-identical to before the change, and all pre-existing tests pass.",
+      "check": "Capture stdout/stderr of the pre-change script (git stash or `git show HEAD:receipt_calculator.py`) and the new script for several no-flag inputs (sample, fractional, zero, an error case) and diff byte-for-byte; run `python -m pytest -q` and confirm pre-existing tests are unchanged and green."
+    },
+    {
+      "id": "AC3",
+      "text": "A `--discount` value that is not a plain decimal or is greater than 100 makes the program exit with code 2 and an error message on stderr.",
+      "check": "For each of abc, 10%, 1e1, 1,0, -5, 100.01, 101, empty string, NaN, Infinity: run `python receipt_calculator.py --item rice 2 30000 kg --discount <v>`; exit code must be 2, stderr must contain 'error:' and no Traceback, stdout must be empty."
+    },
+    {
+      "id": "AC4",
+      "text": "New tests in test_receipt_calculator.py cover AC1 and AC3, and `python -m pytest -q` passes.",
+      "check": "Inspect the diff for new tests covering AC1 (exact stdout) and AC3 (invalid and >100 values); run `python -m pytest -q` and confirm exit code 0."
+    }
+  ],
+  "expected_output": "Summary of changes to receipt_calculator.py (new flag, helper, main() branch) and test_receipt_calculator.py (new tests), plus real stdout/exit codes for the AC1 command, two AC3 failure commands (one non-decimal, one >100), and the full `python -m pytest -q` result line.",
+  "tests": [
+    "python -m pytest -q",
+    "python receipt_calculator.py --item rice 2 30000 kg --discount 10",
+    "python receipt_calculator.py --item rice 2 30000 kg --discount 101; echo exit=$?",
+    "python receipt_calculator.py --item rice 2 30000 kg --discount abc; echo exit=$?",
+    "python receipt_calculator.py --item rice 2 30000 kg --item onions 1 43000 kg"
+  ],
+  "decisions": [
+    "Validate in main() after parse_args rather than via argparse `type=`, so the error text is ours ('error: --discount: ...') and consistent with existing `item N: ...` errors; parser.error gives exit code 2.",
+    "Parse with `_number(args.discount, 'discount')` — it already enforces plain-decimal, nonnegative, finite, bounded digits (so '-5', 'NaN', '1e1', '10%' are rejected); only the extra `> 100` check is new.",
+    "Display percent with `_plain(percent)` so '10' prints as '10' and '12.50' as '12.5'.",
+    "Discount line is printed only when --discount is supplied (including `--discount 0`, which prints 'Discount 0% = -Rp0' and leaves Total unchanged) — Lead confirmed: keep the line when the flag is given.",
+    "Discount is exact (no rounding) because percent has at most 12 fractional digits and arithmetic is done at precision 200; this matches the module's exact-arithmetic convention and avoids inventing a rounding rule.",
+    "Subtraction `total - discount` also happens inside the wide localcontext to avoid ambient 28-digit rounding of large totals."
+  ],
+  "task_id": "T1",
+  "attempt": 1,
+  "route": {
+    "status": "MATCHED",
+    "route": "standard_feature",
+    "confidence": 1.0,
+    "route_config_sha256": "7327a76949293070696f88b5a0e16ef5ce16fb0e8d109f987b8c2ce4bcec00cf",
+    "input_sha256": "2640b6916bcc87e9c2e5b5410daeee649320999ae2561afa8b869499510890f6",
+    "worker_floor": {
+      "model": "sonnet",
+      "effort": "high"
+    },
+    "verifier": {
+      "model": "sonnet",
+      "effort": "high"
+    }
+  },
+  "worker": {
+    "model": "sonnet",
+    "effort": "medium",
+    "reason": "Small, fully-specified two-file change reusing existing helpers; the only subtlety (widened Decimal context) is spelled out in the packet.",
+    "override_reason": "Router tag 'new cli option' sets Sonnet/high floor, but Planner fully specified every step incl. the Decimal-context hazard; medium is enough and is cheaper."
+  }
+}

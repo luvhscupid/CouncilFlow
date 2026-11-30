@@ -1,0 +1,1 @@
+{"status": "MATCHED", "route": "standard_feature", "confidence": 1.0, "route_config_sha256": "7327a76949293070696f88b5a0e16ef5ce16fb0e8d109f987b8c2ce4bcec00cf", "input_sha256": "2640b6916bcc87e9c2e5b5410daeee649320999ae2561afa8b869499510890f6", "worker_floor": {"model": "sonnet", "effort": "high"}, "verifier": {"model": "sonnet", "effort": "high"}}

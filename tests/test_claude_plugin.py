@@ -58,7 +58,7 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("$ARGUMENTS", text)
         self.assertEqual(meta["disable-model-invocation"], "true")
         self.assertIn("${CLAUDE_SKILL_DIR}", text)
-        self.assertEqual(sorted(p.name for p in (PLUGIN / "skills").iterdir()), ["run"])
+        self.assertEqual(sorted(p.name for p in (PLUGIN / "skills").iterdir()), ["flow", "run"])  # flow = CouncilFlow 2.0
 
     def test_no_hardcoded_paths_or_global_config(self):
         for path in PLUGIN.rglob("*"):
@@ -72,7 +72,7 @@ class ManifestTests(unittest.TestCase):
 
 class AgentTests(unittest.TestCase):
     def test_agents_and_tool_boundaries(self):
-        names = sorted(p.stem for p in (PLUGIN / "agents").glob("*.md"))
+        names = sorted(p.stem for p in (PLUGIN / "agents").glob("council-*.md"))  # flow-* agents: test_flow_v2
         self.assertEqual(names, sorted(f"council-{r}" for r in ROLES))
         for role in ROLES:
             meta, text = frontmatter(PLUGIN / "agents" / f"council-{role}.md")

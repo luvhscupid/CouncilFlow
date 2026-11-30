@@ -1,0 +1,89 @@
+diff --git a/receipt_calculator.py b/receipt_calculator.py
+index 4407883..a432460 100644
+--- a/receipt_calculator.py
++++ b/receipt_calculator.py
+@@ -106,6 +106,14 @@ class _VersionAction(argparse.Action):
+         parser.exit()
+ 
+ 
++def apply_discount(total: Decimal, percent: Decimal) -> tuple[Decimal, Decimal]:
++    with localcontext() as context:
++        context.prec = 200
++        context.Emax, context.Emin, context.clamp = MAX_EMAX, MIN_EMIN, 0
++        discount = total * percent / 100
++        return discount, total - discount
++
++
+ def main(argv: list[str] | None = None) -> int:
+     parser = argparse.ArgumentParser(
+         description="Calculate an offline receipt in Indonesian rupiah using exact decimal arithmetic.",
+@@ -121,6 +129,10 @@ def main(argv: list[str] | None = None) -> int:
+         metavar=("NAME", "QUANTITY", "UNIT_PRICE", "UNIT"),
+         help="add one product; UNIT is a nonblank label such as kg or each",
+     )
++    parser.add_argument(
++        "--discount", metavar="PERCENT", default=None,
++        help="percentage discount 0-100 applied to the grand total, e.g. 10 or 12.5",
++    )
+     args = parser.parse_args(argv)
+     entries = []
+     for index, (name, quantity, price, unit) in enumerate(args.item, start=1):
+@@ -130,10 +142,23 @@ def main(argv: list[str] | None = None) -> int:
+             entries.append(ProductEntry(name, quantity, price, unit))
+         except ValueError as exc:
+             parser.error(f"item {index}: {exc}")
++    if args.discount is not None:
++        try:
++            percent = _number(args.discount, "discount")
++        except ValueError as exc:
++            parser.error(f"--discount: {exc}")
++        if percent > 100:
++            parser.error("--discount: discount must not exceed 100")
+     for entry in entries:
+         print(f"{_plain(entry.quantity)} {entry.unit} {entry.name} × "
+               f"{format_rupiah(entry.unit_price)} = {format_rupiah(entry.line_total)}")
+-    print(f"Total = {format_rupiah(grand_total(entries))}")
++    total = grand_total(entries)
++    if args.discount is None:
++        print(f"Total = {format_rupiah(total)}")
++    else:
++        discount, net = apply_discount(total, percent)
++        print(f"Discount {_plain(percent)}% = -{format_rupiah(discount)}")
++        print(f"Total = {format_rupiah(net)}")
+     return 0
+ 
+ 
+diff --git a/test_receipt_calculator.py b/test_receipt_calculator.py
+index 9ca19a8..ba2cf55 100644
+--- a/test_receipt_calculator.py
++++ b/test_receipt_calculator.py
+@@ -117,6 +117,29 @@ class CommandLineTests(unittest.TestCase):
+         for expected in ["--item", "QUANTITY", "UNIT_PRICE", "UNIT", "plain decimals", "18 integer", "12 fractional"]:
+             self.assertIn(expected, result.stdout)
+ 
++    def test_discount_exact_output(self) -> None:
++        result = self.run_cli("--item", "rice", "2", "30000", "kg", "--discount", "10")
++        self.assertEqual(result.returncode, 0, result.stderr)
++        self.assertEqual(result.stdout, "2 kg rice × Rp30,000 = Rp60,000\nDiscount 10% = -Rp6,000\nTotal = Rp54,000\n")
++
++    def test_discount_boundary_and_fraction(self) -> None:
++        for value, line, total in (("100", "Discount 100% = -Rp60,000", "Total = Rp0"),
++                                   ("12.5", "Discount 12.5% = -Rp7,500", "Total = Rp52,500")):
++            with self.subTest(value=value):
++                result = self.run_cli("--item", "rice", "2", "30000", "kg", "--discount", value)
++                self.assertEqual(result.returncode, 0, result.stderr)
++                self.assertIn(line + "\n", result.stdout)
++                self.assertTrue(result.stdout.endswith(total + "\n"))
++
++    def test_invalid_discount(self) -> None:
++        for value in ["abc", "10%", "1e1", "1,0", "-5", "100.01", "101", "", "NaN", "Infinity"]:
++            with self.subTest(value=value):
++                result = self.run_cli("--item", "rice", "2", "30000", "kg", "--discount", value)
++                self.assertEqual(result.returncode, 2)
++                self.assertIn("error:", result.stderr)
++                self.assertNotIn("Traceback", result.stderr)
++                self.assertEqual(result.stdout, "")
++
+ 
+ if __name__ == "__main__":
+     unittest.main()

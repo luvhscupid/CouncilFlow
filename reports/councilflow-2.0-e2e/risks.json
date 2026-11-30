@@ -1,0 +1,9 @@
+[
+  "Ambient-context rounding: if the multiply/divide/subtract is done outside a widened localcontext, large totals (>28 digits) would be silently rounded, violating the exact-Decimal constraint. Verifier should test a large total, e.g. 999999999999999999 x 999999999999999999 with --discount 10, and a restrictive ambient context.",
+  "`--discount 0` prints 'Discount 0% = -Rp0' — slightly odd but harmless.",
+  "`--discount` with a negative value like `-5` relies on argparse treating it as the option value; verify it exits 2 with 'error:' and no traceback.",
+  "Empty-string discount ('') must be rejected; `_number` rejects it via regex non-match, but the test must include it.",
+  "Existing test_help asserts substrings in --help output; adding a new option must not remove any of them — epilog must stay intact.",
+  "Byte-identical no-discount path: Worker must keep the original `print(f\"Total = ...\")` statement and not introduce extra whitespace or a changed Total computation.",
+  "Windows stdout encoding of the existing '×' character is pre-existing behavior; new tests should compare against the same literal the existing test_sample_cli uses and not introduce new non-ASCII output."
+]
