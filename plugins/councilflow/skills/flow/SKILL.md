@@ -20,7 +20,7 @@ Flow: Lead -> Planner -> Worker -> Verifier -> Lead; on FAIL a fresh Worker retr
 - Orient with Codebase Memory (`index_status`, then `search_graph`; `index_repository` once if unindexed). Confirm load-bearing facts with Read.
 - Write 2 to 6 observable **acceptance criteria**. They are fixed for the task.
 - For one obvious edit (typo, rename, one-liner) you may edit yourself, and still dispatch the Verifier unless the user declines. Otherwise you never implement.
-- Pick a short `<id>` and run `CF start <id> --runs .councilflow/v2/runs.jsonl`. It prints the run `<dir>`.
+- Pick a short `<id>` and run `CF start <id> --runs .councilflow/v2/runs.jsonl`. It prints the run `<dir>`. Then open the live dashboard in its own window with Bash, without waiting: on Windows `start "" python -I "${CLAUDE_SKILL_DIR}/scripts/cfdash.py" .councilflow/v2/runs.jsonl`; elsewhere tell the user that command (minus `start ""`) for a second terminal. If it fails, continue.
 
 ## 2. Plan
 Dispatch `councilflow:flow-planner` (static Sonnet/high; pass no `model` or `effort`) with the objective, why, scope, criteria verbatim, constraints and known files (only decisions if the discussion ran long). You may `headroom_compress` background, never criteria, constraints or paths. Save its JSON as `<dir>/draft.json`, then run `CF packet <dir>/draft.json --task-id <id> --dir <dir>`.
@@ -42,7 +42,7 @@ Run `CF next <dir>`, do exactly the action it names, and repeat.
 After each dispatch run `CF log .councilflow/v2/runs.jsonl '{"task_id":"<id>","event":"dispatch","role":"worker","attempt":N,"model":"..","effort":"..","tokens":T,"repo_scans":0,"seconds":S}'` (tokens as the Agent result reports; `packet_chars` for the Worker only). After each verdict log `{"task_id","event":"verdict","attempt","verdict"}`. Exact duplicates are skipped, so `attempt` keeps repeats distinct.
 
 ## 4. End
-Run `CF end <id> verified|escalated|abandoned --runs .councilflow/v2/runs.jsonl`. Tell the user in a few lines what changed, the evidence per criterion, and assumptions, not the process. After a meaningful change, re-index with `index_repository`. `CF metrics <log>` shows cost per verified result, `CF doctor` checks setup, and `cfdash.py <log>` (same folder) is an optional live view.
+Run `CF end <id> verified|escalated|abandoned --runs .councilflow/v2/runs.jsonl`. Tell the user in a few lines what changed, the evidence per criterion, and assumptions, not the process. After a meaningful change, re-index with `index_repository`. `CF metrics <log>` shows cost per verified result and `CF doctor` checks setup.
 
 ## Capability handling
 - **Lead is not Sonnet**, or `effort` frontmatter is ignored: continue, and tell the user once which model is Lead.
