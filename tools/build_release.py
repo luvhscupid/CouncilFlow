@@ -16,42 +16,10 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DIRECTORIES = (
-    ".agents/skills/council-flow", "demo", "tests",
-    "docs/gate3/CouncilFlow-Gate3-v0.2", "docs/CouncilFlow-Full-Plan",
-    "reports/demo", "reports/csv-summary", "docs/technical", "docs/research",
-)
-FILES = (
-    "README.md", "RELEASE.md", "docs/gate3/README.md", "tools/build_release.py",
-    ".github/workflows/verify-portable-release.yml",
-    "AGENTS.md", "docs/gate3/current-implementation-gaps.md", "docs/gate3/import-record.json",
-    "reports/README.md",
-    "reports/councilflow-hardening/README.md",
-    "reports/councilflow-final-release-audit/README.md",
-    "reports/engineering-recovery/README.md",
-    "reports/councilflow-finalization/README.md",
-    "reports/package-check-verified/README.md",
-    "reports/integration-gate3-efficiency/README.md",
-    "reports/restoration/README.md",
-    "reports/reliability-repair/README.md",
-    "reports/gate3-next/README.md",
-    "reports/gate3-preflight-2026-11-12/README.md",
-    "reports/councilflow-e10/README.md",
-    "reports/documentation-release-sync/gate3-run-01.md",
-    "reports/documentation-release-sync/claude-calc-001.md",
-    ".agents/skills/council-flow/scripts/efficiency.py",
-    ".agents/skills/council-flow/scripts/efficiency/recorder.py",
-    ".agents/skills/council-flow/scripts/efficiency/digest.py",
-    ".agents/skills/council-flow/scripts/efficiency/codex_adapter.py",
-    ".agents/skills/council-flow/scripts/efficiency/claude_adapter.py",
-    ".agents/skills/council-flow/scripts/efficiency/record.schema.json",
-    ".agents/skills/council-flow/references/efficiency.md",
-    "demo/gate3-demo/app.py", "demo/gate3-demo/test_app.py",
-    "demo/gate3-demo/inputs/amount.csv", "demo/gate3-demo/inputs/nonnumeric.csv",
-    "tests/test_efficiency_install.py",
-)
-# Efficiency lives inside the complete skill; maintained tests/synthetic fixtures
-# and Gate 3 demo live under tests/ and demo/. Never allow experiments wholesale.
+DIRECTORIES = (".agents/skills/council-flow",)
+FILES = ("README.md", "AGENTS.md")
+# The download is the skill, its four roles and the install notes. Tests, demos,
+# reports, research and planning history stay in the repository only.
 ROLES = {"council-planner", "council-worker", "council-tester", "council-reviewer"}
 FORBIDDEN_PARTS = {
     ".git", "__pycache__", ".pytest_cache", ".codex-runtime", ".codebase-memory",
@@ -72,17 +40,7 @@ def safe_name(name: str) -> bool:
             and all(part not in {"", ".", ".."} for part in name.split("/")))
 
 
-# Claude Code plugin tests need plugins/ and its builder, which are not in this package.
-# Tests of the experimental prototypes in experiments/multi-agent-evolution/ are host-only too.
-HOST_ONLY = {"tests/test_claude_plugin.py", "tests/test_journal.py", "tests/test_routing_package.py",
-             "tests/test_experience.py", "tests/test_role_capabilities.py",
-             "tests/test_flow_v2.py", "tests/test_flow_dashboard.py",
-             "tests/test_flow_capabilities.py", "tests/test_flow_integrity.py", "tests/test_flow_lessons.py"}  # CouncilFlow 2.x lives in plugins/
-
-
 def excluded(name: str) -> bool:
-    if name in HOST_ONLY:
-        return True
     parts = {part.lower() for part in name.split("/")}
     return bool(parts & FORBIDDEN_PARTS) or name.lower().endswith((".pyc", ".pyo", ".tmp", ".temp"))
 

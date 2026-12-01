@@ -29,7 +29,7 @@ def fixture(root):
 
 
 class ReleaseOutputTests(unittest.TestCase):
-    def test_current_release_contains_dashboard_sources_and_tests(self):
+    def test_current_release_is_only_the_skill_roles_and_install_notes(self):
         archive_path = ROOT / "dist/council-flow.zip"
         if not archive_path.is_file():
             report = builder.build(ROOT)
@@ -37,16 +37,19 @@ class ReleaseOutputTests(unittest.TestCase):
         with zipfile.ZipFile(archive_path) as archive:
             names = set(archive.namelist())
         required = {
+            "README.md", "AGENTS.md",
+            ".agents/skills/council-flow/SKILL.md",
             ".agents/skills/council-flow/scripts/dashboard.py",
             ".agents/skills/council-flow/dashboard/index.html",
             ".agents/skills/council-flow/dashboard/app.js",
             ".agents/skills/council-flow/dashboard/run-reader.js",
             ".agents/skills/council-flow/dashboard/styles.css",
-            "demo/dashboard/tests/test_publisher.py",
-            "demo/dashboard/tests/run-reader.test.cjs",
-            "demo/dashboard/tests/auto-connection.test.cjs",
+            *(f".codex/agents/{role}.toml" for role in builder.ROLES),
         }
-        self.assertTrue(required <= names, f"missing dashboard release paths: {sorted(required - names)}")
+        self.assertTrue(required <= names, f"missing release paths: {sorted(required - names)}")
+        stray = sorted(n for n in names if not n.startswith((".agents/skills/council-flow/", ".codex/agents/"))
+                       and n not in {"README.md", "AGENTS.md"})
+        self.assertEqual(stray, [], f"unrelated files in the download: {stray}")
 
     def test_release_and_ci_cover_the_documented_suites(self):
         release = (ROOT / "RELEASE.md").read_text(encoding="utf-8")
@@ -64,29 +67,17 @@ class ReleaseOutputTests(unittest.TestCase):
             self.assertIn(path, release)
             self.assertIn(path, workflow)
 
-    def test_archive_does_not_include_unbundled_experimental_tests(self):
+    def test_archive_leaves_out_tests_demos_and_reports(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests", prefix="release-tests-") as temporary:
             authorized = Path(temporary).resolve() / "authorized"
             fixture(authorized)
-            # Simulate an experimental test that imports source deliberately
-            # excluded from the standalone release bundle.
-            journal_test = authorized / "tests/test_journal.py"
-            journal_test.write_text("import journal\n", encoding="utf-8")
-            (authorized / "tests/test_portable.py").write_text(
-                "import unittest\nclass PortableTests(unittest.TestCase):\n def test_runs(self): self.assertTrue(True)\n",
-                encoding="utf-8")
-            (authorized / "tests/test_efficiency_install.py").write_text(
-                "import unittest\nclass IncludedTests(unittest.TestCase):\n def test_runs(self): self.assertTrue(True)\n",
-                encoding="utf-8")
-            self.assertTrue(builder.excluded("tests/test_journal.py"))
+            for name in ("tests/test_journal.py", "demo/app.py", "reports/run.md", "docs/plan.md"):
+                (authorized / name).parent.mkdir(parents=True, exist_ok=True)
+                (authorized / name).write_text("not for the download\n", encoding="utf-8")
             report = builder.build(authorized)
             with zipfile.ZipFile(authorized / report["archive"]) as archive:
-                self.assertNotIn("tests/test_journal.py", archive.namelist())
-                archive.extractall(authorized / "extracted")
-            run = subprocess.run([os.sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-q"],
-                                 cwd=authorized / "extracted", capture_output=True, text=True)
-            self.assertEqual(run.returncode, 0, run.stderr)
-            self.assertIn("Ran 2 tests", run.stderr)
+                names = archive.namelist()
+            self.assertEqual([n for n in names if n.startswith(("tests/", "demo/", "reports/", "docs/"))], [])
 
     def test_existing_output_hardlinks_do_not_modify_outside_inodes(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests", prefix="release-output-") as temporary:

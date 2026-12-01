@@ -471,8 +471,11 @@ def memory_probe(p: dict, ctx: dict) -> dict:
 # ---- Aurelio semantic router
 def route_aurelio(tags: str, cfg: dict, routes_file: Path | None = None) -> dict:
     """Classify route tags with aurelio-labs/semantic-router (IndexedRouter + FastEmbedEncoder), offline once the model is cached."""
-    from semantic_router import IndexedRouter, Route
-    from semantic_router.encoders import FastEmbedEncoder
+    try:
+        from semantic_router import IndexedRouter, Route
+        from semantic_router.encoders import FastEmbedEncoder
+    except ImportError as exc:  # a ValueError so cf.py reports it cleanly; the v1 fallback stays opt-in, never silent
+        raise ValueError(f"semantic-router/fastembed not installed ({exc}); install them, or pass --engine v1-lexical to route with the v1 fallback") from exc
     cfgfile = json.loads((routes_file or HERE.parent / "routes.json").read_text(encoding="utf-8"))
     routes = [Route(name=r["name"], utterances=r["examples"], metadata=r["metadata"]) for r in cfgfile["routes"]]
     os.environ.setdefault("HF_HUB_OFFLINE", "1")

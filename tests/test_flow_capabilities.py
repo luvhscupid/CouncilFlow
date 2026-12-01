@@ -634,6 +634,13 @@ class RouterTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cfcaps.route_aurelio("small bug fix", {}, bad)
 
+    def test_missing_router_package_fails_with_a_clear_error_not_a_silent_fallback(self):
+        import sys
+        from unittest import mock
+        with mock.patch.dict(sys.modules, {"semantic_router": None}):
+            with self.assertRaisesRegex(ValueError, "--engine v1-lexical"):
+                cfcaps.route_aurelio("small bug fix", {})
+
     def test_fallback_to_the_v1_router_is_explicit_and_recorded(self):
         r = cf.route("small bug fix", engine="v1-lexical")
         self.assertEqual((r["engine"], r["fallback"], r["route"]), ("v1-lexical", True, "simple_change"))

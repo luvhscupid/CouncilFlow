@@ -19,32 +19,23 @@ checkout or prove that its archive is present.
 Archive: `dist/council-flow.zip`. Its sibling SHA-256 file is
 `dist/council-flow.zip.sha256`; `dist/council-flow.manifest.json` records every
 entry's size and SHA-256. The package preserves repository-relative paths
-and is built by `python tools/build_release.py` from an explicit allowlist. It includes the
-complete `.agents/skills/council-flow/` skill, current technical and research
-documentation (research remains non-normative), two sanitized live-evidence summaries,
-the root project contract and Gate 3 import/gap context, and the four native TOML files
-under `.codex/agents/`, README, this release guide, demos, tests, the frozen
-Gate 3 requirements, the Full Plan supporting documents, and demo verification
-reports. It also includes the maintained `demo/gate3-demo/`, optional
-efficiency runtime/CLI/reference inside the complete skill, original relocated
-component tests and sanitized synthetic fixtures. Package D draft evaluation,
-experiment workspaces, Gate 3 raw host/evidence records and integration execution
-outputs are excluded. Installation activates no efficiency feature.
-Older mission and release reports remain in the checkout but are not
-packaged as current verification evidence. It excludes `.git`, caches, bytecode, credentials, native
-runtime state, temporary files, the archive itself, and the current hardening
-evidence packet. The reproducible builder itself is included; it writes package
+and is built by `python tools/build_release.py` from an explicit allowlist. It contains
+only the complete `.agents/skills/council-flow/` skill (including the optional
+efficiency helpers, which activate nothing on install), the four native TOML files
+under `.codex/agents/`, `AGENTS.md` and `README.md`. Tests, demos, reports, research,
+planning and governance documents, the builder, CI and this guide stay in the
+repository and are not shipped. The archive excludes `.git`, caches, bytecode,
+credentials, native runtime state and temporary files. The builder writes the package
 inventory and checksum records outside the archive to avoid self-inclusion.
 
 Current cleanup/package verification is recorded outside the ZIP in
 `reports/repository-cleanup/verification.json`; integration and final-release-audit
 records are historical and recoverable through `reports/README.md`. The archive is checked for CRC
 integrity, safe relative paths, required and excluded entries, and exact file
-hashes against the worktree. It is extracted to a temporary directory for test
-execution. Use `python -m zipfile -t dist/council-flow.zip` to check its ZIP
+hashes against the worktree. Use `python -m zipfile -t dist/council-flow.zip` to check its ZIP
 container and verify the sibling digest with SHA-256 before distribution.
 
-Run these nine maintained commands on the checkout and again from a fresh final extraction:
+Run these nine maintained commands on the checkout (the archive no longer carries the tests):
 
 ```sh
 python -m unittest discover -s tests -v

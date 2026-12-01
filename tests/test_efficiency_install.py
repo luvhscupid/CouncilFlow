@@ -92,24 +92,17 @@ class InstalledEfficiencyTests(unittest.TestCase):
                 for name in bundle.namelist():
                     self.assertTrue(builder.safe_name(name))
                     self.assertEqual(bundle.read(name), sources[name])
-                    self.assertFalse(name.startswith(("experiments/", "owner-fixtures/")))
-                    if name.startswith("reports/integration-"):
-                        self.assertEqual(name, "reports/integration-gate3-efficiency/README.md")
+                    self.assertFalse(name.startswith(("experiments/", "owner-fixtures/", "tests/", "demo/", "reports/", "docs/")))
                 for required in (ENTRY, SKILL / "references/efficiency.md",
                                  SKILL / "scripts/efficiency/recorder.py",
-                                 "demo/gate3-demo/app.py", "tests/test_efficiency_recorder.py",
-                                 "docs/technical/README.md", "docs/technical/host-packages.md",
-                                 "reports/README.md", "reports/restoration/README.md",
-                                 "docs/technical/claude-code-plugin.md", "docs/research/README.md",
-                                 "reports/documentation-release-sync/gate3-run-01.md",
-                                 "reports/documentation-release-sync/claude-calc-001.md"):
+                                 "README.md", "AGENTS.md"):
                     self.assertIn(str(required).replace("\\", "/"), bundle.namelist())
                 bundle.extractall(extracted)
             self.exercise(extracted)
 
     def test_local_run_output_is_excluded_inside_allowlisted_skill(self):
         self.assertTrue(builder.excluded(".agents/skills/council-flow/.local-runs/private.json"))
-        self.assertTrue(builder.excluded("tests/__pycache__/test.pyc"))
+        self.assertTrue(builder.excluded(".agents/skills/council-flow/scripts/__pycache__/test.pyc"))
 
 
 if __name__ == "__main__":

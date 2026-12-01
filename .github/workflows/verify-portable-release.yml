@@ -62,8 +62,6 @@ jobs:
           assert hashlib.sha256(archive_path.read_bytes()).hexdigest() == declared
           with zipfile.ZipFile(archive_path) as archive:
               assert archive.testzip() is None
-              for name in protected:
-                  assert archive.read(name) == pathlib.Path(name).read_bytes()
 
       - name: Verify nine test commands in clean Windows checkout
         shell: pwsh
@@ -117,39 +115,14 @@ jobs:
               raise AssertionError("Windows release rebuild differs from committed ZIP")
           assert pathlib.Path("dist/council-flow.zip.sha256").read_text("ascii").split()[0] == original_sha
 
-      - name: Verify nine test commands in fresh Windows release extraction
+      - name: Verify the release archive holds only the skill, roles and install notes
         shell: python
         run: |
-          import pathlib
-          import subprocess
-          import sys
-          import tempfile
           import zipfile
 
-          suites = (
-              "tests",
-              "demo/receipt",
-              "demo/csv-summary",
-              "demo/structured-flow",
-              "demo/gate3-demo",
-              "reports/demo/verification",
-              "reports/csv-summary/verification",
-              "demo/dashboard/tests",
-          )
-          with tempfile.TemporaryDirectory() as temp:
-              root = pathlib.Path(temp)
-              with zipfile.ZipFile("dist/council-flow.zip") as archive:
-                  archive.extractall(root)
-              for suite in suites:
-                  subprocess.run(
-                      [sys.executable, "-m", "unittest", "discover", "-s", suite, "-v"],
-                      cwd=root,
-                      check=True,
-                      timeout=240,
-                  )
-              subprocess.run(
-                  ["node", "--test", "demo/dashboard/tests/run-reader.test.cjs", "demo/dashboard/tests/auto-connection.test.cjs"],
-                  cwd=root,
-                  check=True,
-                  timeout=240,
-              )
+          with zipfile.ZipFile("dist/council-flow.zip") as archive:
+              names = archive.namelist()
+          stray = [n for n in names
+                   if not n.startswith((".agents/skills/council-flow/", ".codex/agents/"))
+                   and n not in ("README.md", "AGENTS.md")]
+          assert not stray, f"unrelated files in the download: {stray}"

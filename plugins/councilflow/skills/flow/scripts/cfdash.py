@@ -263,6 +263,8 @@ def draw_core(cv, x, y, w, h, s: State, t: float):
     sp = _SPEED[m]
     ay, ax = 0.7 + t * sp, 0.45 + t * sp * 0.63
     sc = min(ry * 0.6, (rx - 2) / 2 * 0.6) * (1 + _PULSE[m] * math.sin(t * 3.2))
+    if m == "run" and s.active == "planner":  # planning: the core visibly swells and relaxes
+        sc *= 1 + 0.3 * (0.5 + 0.5 * math.sin(t * 2.2))
     glitch = m == "retry" and math.sin(t * 9) > 0.2
     pts = []
     for i, (vx, vy, vz) in enumerate(_ICO):
@@ -296,6 +298,17 @@ def draw_core(cv, x, y, w, h, s: State, t: float):
         for i in range(6):
             u = (t * _STREAM_SPEED[act] + i / 6) % 1
             cv.put(cx + (nx - cx) * u, cy + (ny - cy) * u, _STREAM[act], (lerp(shade(COL[act], 0.6), COL["white"], u * 0.5), True))
+    if act == "verifier":  # inspection: scan rings expand from the core while a radar sweep turns
+        for k in range(2):
+            p = (t * 0.55 + k / 2) % 1
+            for i in range(36):
+                a = i / 36 * 2 * math.pi
+                cv.put(cx + math.cos(a) * (rx - 1) * p, cy + math.sin(a) * (ry - 0.5) * p, "°",
+                       (shade(COL["verifier"], 1 - 0.75 * p), p < 0.5))
+        sweep = t * 2.4
+        for i in range(1, 9):
+            cv.put(cx + math.cos(sweep) * (rx - 1) * i / 9, cy + math.sin(sweep) * (ry - 0.5) * i / 9, "+",
+                   (lerp(shade(COL["verifier"], 0.6), COL["white"], i / 9), True))
     if m == "stalled":
         nx, ny = node_xy(s.active or "lead", cx, cy, rx, ry)
         for i in range(3):  # stuck stream: does not travel

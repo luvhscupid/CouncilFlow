@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CouncilFlow</title>
+<meta name="description" content="CouncilFlow is a skill/plugin workflow that routes a coding task through planning, implementation, independent testing and review.">
+<link rel="stylesheet" href="v2.css">
+<script src="v2.js" defer></script>
+</head>
+<body>
+<canvas id="sky" aria-hidden="true"></canvas>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav">
+  <a class="brand" href="#top" aria-label="CouncilFlow home">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="11" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".5"/><circle cx="16" cy="16" r="3.2" fill="var(--cyan)"/><circle cx="16" cy="5" r="2.2" fill="currentColor"/><circle cx="26.5" cy="19.4" r="2.2" fill="currentColor"/><circle cx="5.5" cy="19.4" r="2.2" fill="currentColor"/></svg>
+    CouncilFlow
+  </a>
+  <nav aria-label="Sections">
+    <a href="#concept">Concept</a>
+    <a href="#workflow">Workflow</a>
+    <a href="#simulation">Simulation</a>
+    <a href="#architecture">Architecture</a>
+    <a href="#tradeoffs">Tradeoffs</a>
+    <a href="#start" class="nav-cta">Get started</a>
+  </nav>
+</header>
+
+<main id="main">
+
+<section class="hero" id="top">
+  <div class="hero-grid" aria-hidden="true"></div>
+  <div class="hero-copy">
+    <h1 class="headline" aria-label="Complex work. Collective intelligence.">
+      <span class="line">Complex work.</span>
+      <span class="line line-2">Collective intelligence.</span>
+    </h1>
+    <p class="lede">CouncilFlow turns AI-assisted development into a structured, collaborative workflow. Specialized agents plan, execute, test and independently review work through a coordinated system.</p>
+    <div class="ctas">
+      <a class="btn btn-primary" href="#workflow">Explore the workflow</a>
+      <a class="btn btn-ghost" href="#architecture">Explore the architecture</a>
+    </div>
+    <p class="hero-note">A plugin for Claude Code (<code>/councilflow:flow</code>) and a frozen Codex skill (<code>$council-flow</code>). It runs on the models and tools you already have.</p>
+  </div>
+  <figure class="hero-ring">
+    <svg id="hero-ring" viewBox="0 0 640 640" role="img" aria-label="Animated diagram: an objective travels from the Owner to the Planner, the Manager assigns Workers, results pass through the Tester and Reviewer, and the Manager returns the result to the Owner."></svg>
+    <figcaption id="hero-caption">Objective enters the council</figcaption>
+  </figure>
+</section>
+
+<section class="section" id="concept" aria-labelledby="concept-h">
+  <div class="sec-head">
+    <h2 id="concept-h">A workflow, not another model</h2>
+    <p>CouncilFlow is a skill you install into an AI coding environment you already use. It gives one coding task a fixed set of roles with separate jobs, so planning, building and checking never collapse into a single unchecked answer.</p>
+  </div>
+
+  <div class="isnot">
+    <div class="is">
+      <h3>What it is</h3>
+      <ul>
+        <li>A skill/plugin workflow with role instructions, JSON contracts and evidence gates</li>
+        <li>Roles carried out by the host's own subagents, models and permissions</li>
+        <li>Small deterministic helper scripts that validate plans, packets and verdicts</li>
+      </ul>
+    </div>
+    <div class="not">
+      <h3>What it is not</h3>
+      <ul>
+        <li>A separate AI model, provider, gateway or billing service</li>
+        <li>A standalone runtime, server or orchestration platform</li>
+        <li>An autonomous team that ships without you</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="pairs" role="list">
+    <p class="pairs-head" aria-hidden="true"><span>Where single-pass AI work slips</span><span>What CouncilFlow does about it</span></p>
+    <div class="pair" role="listitem"><p class="prob">Execution starts before anyone states what done means.</p><p class="fix">Acceptance criteria are written first. In 2.x they are pinned by SHA-256 and every packet must match.</p></div>
+    <div class="pair" role="listitem"><p class="prob">A large request is attempted in one sweep.</p><p class="fix">A Planner decomposes it into bounded tasks with dependencies before anything is built.</p></div>
+    <div class="pair" role="listitem"><p class="prob">The agent that wrote the code also declares it working.</p><p class="fix">Workers cannot approve their own work. Testing and review are separate, fresh roles.</p></div>
+    <div class="pair" role="listitem"><p class="prob">"All tests pass" is reported, not shown.</p><p class="fix">Commands are rerun independently and recorded with exit codes and output hashes.</p></div>
+    <div class="pair" role="listitem"><p class="prob">Two agents edit the same files at once.</p><p class="fix">One Worker per workspace. Parallel work needs isolated workspaces.</p></div>
+    <div class="pair" role="listitem"><p class="prob">The context window fills with everything at once.</p><p class="fix">Each role gets a bounded packet. Codebase Memory and Headroom keep retrieval and large output in check.</p></div>
+    <div class="pair" role="listitem"><p class="prob">A failure gets patched over by the same attempt.</p><p class="fix">A failed check sends the same criteria and the failure evidence to a fresh Worker.</p></div>
+  </div>
+</section>
+
+<section class="section" id="workflow" aria-labelledby="workflow-h">
+  <div class="sec-head">
+    <h2 id="workflow-h">How the council works</h2>
+    <p>Pick a role to see what it receives, what it produces and where its authority stops. Press play to follow one task around the table, including a failed check that starts a second attempt.</p>
+  </div>
+
+  <div class="seg" role="radiogroup" aria-label="CouncilFlow version">
+    <button type="button" role="radio" aria-checked="true" data-version="v1">1.x: six roles <small>Codex skill, frozen</small></button>
+    <button type="button" role="radio" aria-checked="false" data-version="v2">2.x: four roles <small>Claude Code plugin, current</small></button>
+  </div>
+
+  <div class="wf">
+    <div class="wf-stage">
+      <svg id="wf-ring" viewBox="0 0 640 640" aria-label="Workflow diagram. Roles are buttons."></svg>
+      <div class="controls" role="group" aria-label="Playback">
+        <button type="button" class="ctl ctl-main" id="wf-play" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-play" d="M4 2.5v11l9-5.5z"/><path class="i-pause" d="M4 2.5h3v11H4zM9 2.5h3v11H9z"/></svg><span>Play</span></button>
+        <button type="button" class="ctl" id="wf-step"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5v11l7-5.5zM11 2.5h2v11h-2z"/></svg><span>Step</span></button>
+        <button type="button" class="ctl" id="wf-restart"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3a5 5 0 1 1-4.6 3H1.6A6.6 6.6 0 1 0 8 1.4V0L4.8 2.2 8 4.4z"/></svg><span>Restart</span></button>
+        <span class="step-count" id="wf-count" aria-live="polite">Ready</span>
+      </div>
+      <ol class="scrub" id="wf-scrub" aria-label="Jump to step"></ol>
+    </div>
+
+    <aside class="panel" id="wf-panel" aria-live="polite"></aside>
+  </div>
+</section>
+
+<section class="section" id="simulation" aria-labelledby="sim-h">
+  <div class="sec-head">
+    <h2 id="sim-h">Watch a task go through</h2>
+    <p>A scripted walk-through of the 1.x role chain on a small task in this repository's receipt calculator demo. Every value below is sample data written for this page. None of it is CouncilFlow telemetry.</p>
+  </div>
+
+  <div class="sim" id="sim">
+    <div class="sim-bar">
+      <div class="sim-task">
+        <span class="sim-badge">Simulation</span>
+        <p><strong>Add a discount option to a receipt calculator.</strong></p>
+      </div>
+      <div class="controls" role="group" aria-label="Simulation playback">
+        <button type="button" class="ctl ctl-main" id="sim-play" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-play" d="M4 2.5v11l9-5.5z"/><path class="i-pause" d="M4 2.5h3v11H4zM9 2.5h3v11H9z"/></svg><span>Run</span></button>
+        <button type="button" class="ctl" id="sim-step"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5v11l7-5.5zM11 2.5h2v11h-2z"/></svg><span>Step</span></button>
+        <button type="button" class="ctl" id="sim-restart"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3a5 5 0 1 1-4.6 3H1.6A6.6 6.6 0 1 0 8 1.4V0L4.8 2.2 8 4.4z"/></svg><span>Restart</span></button>
+      </div>
+      <div class="progress" role="progressbar" aria-label="Simulation progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="sim-progress"></span></div>
+    </div>
+
+    <div class="sim-grid">
+      <ol class="sim-steps" id="sim-steps" aria-label="Stages"></ol>
+
+      <div class="sim-main">
+        <div class="sim-now" id="sim-now" aria-live="polite"></div>
+        <div class="transfer" id="sim-transfer" aria-hidden="true"></div>
+        <div class="term" role="log" aria-label="Activity log" id="sim-log"></div>
+      </div>
+
+      <div class="sim-side">
+        <h3>Agents</h3>
+        <ul class="agents" id="sim-agents"></ul>
+        <h3>Acceptance criteria</h3>
+        <ul class="criteria" id="sim-criteria"></ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="architecture" aria-labelledby="arch-h">
+  <div class="sec-head">
+    <h2 id="arch-h">Architecture, piece by piece</h2>
+    <p>The current 2.x plugin, in the order a task meets it. Context and model selection feed the run from the side; they inform the roles but never replace them. Select a component to open it.</p>
+  </div>
+
+  <div class="arch">
+    <ol class="spine" id="arch-spine"></ol>
+    <article class="arch-panel" id="arch-panel" aria-live="polite" tabindex="-1"></article>
+  </div>
+
+  <div class="distinct">
+    <h3>Lines the system keeps</h3>
+    <div class="tabs" role="tablist" aria-label="Distinctions" id="dist-tabs"></div>
+    <div class="tab-body" id="dist-body" role="tabpanel"></div>
+  </div>
+</section>
+
+<section class="section" id="tradeoffs" aria-labelledby="why-h">
+  <div class="sec-head">
+    <h2 id="why-h">Why structure, and what it costs</h2>
+    <p>One capable agent is often enough. CouncilFlow earns its overhead when a change needs written criteria, separate checking, and a record of what actually ran.</p>
+  </div>
+
+  <div class="compare">
+    <figure class="mini">
+      <svg viewBox="0 0 220 140" aria-hidden="true">
+        <circle cx="110" cy="70" r="16" class="m-node"/>
+        <path d="M110 54 C 160 0, 200 70, 126 74 C 190 120, 80 150, 98 84 C 30 110, 40 20, 104 56" class="m-loop"/>
+      </svg>
+      <figcaption>One agent: plans, builds and grades itself in one loop.</figcaption>
+    </figure>
+    <figure class="mini">
+      <svg viewBox="0 0 220 140" aria-hidden="true">
+        <path d="M30 70 L80 30 L140 30 L190 70 L140 110 L80 110 Z" class="m-chain"/>
+        <circle cx="30" cy="70" r="7" class="m-node o"/><circle cx="80" cy="30" r="7" class="m-node p"/><circle cx="140" cy="30" r="7" class="m-node w"/><circle cx="190" cy="70" r="7" class="m-node t"/><circle cx="140" cy="110" r="7" class="m-node r"/><circle cx="80" cy="110" r="7" class="m-node m"/>
+      </svg>
+      <figcaption>CouncilFlow: each hand-off is a checkpoint with a record.</figcaption>
+    </figure>
+  </div>
+
+  <div class="table-wrap">
+    <table class="cmp">
+      <thead><tr><th scope="col">Dimension</th><th scope="col">Unstructured single agent</th><th scope="col">CouncilFlow</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Task decomposition</th><td>Implicit, inside one reasoning pass</td><td>A Planner writes tasks, dependencies and risks</td></tr>
+        <tr><th scope="row">Responsibility</th><td>One agent holds every role</td><td>Coordinator, builder and checker are separate roles</td></tr>
+        <tr><th scope="row">Parallel work</th><td>Rare, and edits can collide</td><td>Possible in isolated workspaces only</td></tr>
+        <tr><th scope="row">Acceptance criteria</th><td>Often unstated</td><td>Written first; pinned by hash in 2.x</td></tr>
+        <tr><th scope="row">Testing</th><td>Run by the author, if at all</td><td>Run by a fresh role on the exact candidate</td></tr>
+        <tr><th scope="row">Review</th><td>Self-review</td><td>Independent rerun and comparison with the plan</td></tr>
+        <tr><th scope="row">Correction</th><td>Patched in the same context</td><td>Fresh attempt with failure evidence; 2.x escalates after three</td></tr>
+        <tr><th scope="row">Visibility</th><td>A chat transcript</td><td>JSON packets, verdicts and hashes in a run directory</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="costs">
+    <h3>The honest costs</h3>
+    <ul>
+      <li><strong>Coordination overhead.</strong> More dispatches, more tokens and more wall-clock time than a single pass. A small change can be faster done directly.</li>
+      <li><strong>More context to manage.</strong> Every role needs a packet, and every packet must be validated.</li>
+      <li><strong>Parallel conflicts.</strong> Parallel Workers need separate workspaces and a plan that fixes the interfaces between them.</li>
+      <li><strong>Execution complexity.</strong> Gates can refuse a run over a stale record, which is the point, and also friction.</li>
+      <li><strong>Trust limits.</strong> Hashes and nonces prove consistency and freshness, not authorship. The gates catch mistakes, not a malicious Lead.</li>
+      <li><strong>No measured speed or cost claim.</strong> The evidence so far is a handful of real runs that ended verified, not a benchmark.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="section start" id="start" aria-labelledby="start-h">
+  <div class="sec-head">
+    <h2 id="start-h">Run it on a real task</h2>
+    <p>Install the plugin in Claude Code, then give it an ordinary coding task. The Lead pins the criteria, runs the roles and ends the run as verified only when the evidence checks pass.</p>
+  </div>
+  <div class="start-grid">
+    <div class="cmd">
+      <p class="cmd-label">Claude Code, 2.x</p>
+      <pre><code>/councilflow:flow fix the failing date parser test</code></pre>
+    </div>
+    <div class="cmd">
+      <p class="cmd-label">Codex, 1.x (frozen)</p>
+      <pre><code>$council-flow add a discount option to the receipt calculator</code></pre>
+    </div>
+  </div>
+  <ul class="links">
+    <li><a href="../../README.md">README</a></li>
+    <li><a href="../../docs/councilflow-2.0.md">2.x contract</a></li>
+    <li><a href="../../plugins/councilflow/skills/flow/SKILL.md">Lead instructions</a></li>
+    <li><a href="../../reports/councilflow-2x-mission/README.md">Live run evidence</a></li>
+  </ul>
+</section>
+
+</main>
+
+<footer class="foot">
+  <p>CouncilFlow. Diagrams and the simulation on this page are illustrative and read no real run data.</p>
+</footer>
+</body>
+</html>
