@@ -75,6 +75,98 @@ Coding agents are easy to over-trust. CouncilFlow keeps acceptance criteria sepa
 from the implementation, requires independent verification, and records every step
 as structured evidence, so a claimed result can be checked.
 
+## Demonstrations
+
+All demonstrations are offline examples inside this repository. They are not a standalone
+application.
+
+- **Receipt calculator (finished):** `demo/receipt/receipt_calculator.py`.
+
+  ```sh
+  python3 demo/receipt/receipt_calculator.py --item rice 2 30000 kg --item onions 1 43000 kg
+  python3 -m unittest discover -s demo/receipt -p 'test_*.py' -v
+  ```
+
+  See [demo instructions](demo/README.md) for limits and error handling.
+- **Starter fixture (intentionally incomplete):** `demo/starter/`. Its sample calculation test is
+  expected to fail. It is kept as baseline evidence, not as a finished application.
+- **CSV summarizer:** [demo/csv-summary/README.md](demo/csv-summary/README.md).
+
+  ```sh
+  python3 demo/csv-summary/csv_summarizer.py demo/csv-summary/sample.csv --column amount --column quantity
+  python3 -m unittest discover -s demo/csv-summary -v
+  ```
+
+  It uses only the standard library, does not modify its input, and works offline.
+- **Gate 3 column-sum example:** [demo/gate3-demo/README.md](demo/gate3-demo/README.md).
+
+  ```sh
+  python demo/gate3-demo/app.py demo/gate3-demo/inputs/amount.csv amount
+  python -m unittest discover -s demo/gate3-demo -v
+  ```
+
+  Historical Run 01 remains NATIVE_ROLE_WORKFLOW_PARTIAL: seven E-checks passed, and E1, E2 and E4
+  remain UNVERIFIED.
+- **Structured-flow demo:** [demo/structured-flow/README.md](demo/structured-flow/README.md). It
+  shows a mandatory failure and rework path.
+
+Running a demo does not prove that the skill was activated natively. Host evidence is reported
+separately.
+
+## Testing
+
+Static product checks use only Python 3.11 or newer with the standard library:
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+This suite covers static metadata, references and native TOML checks, plus deterministic
+JSON/YAML/JSONL validator tests, including synthetic C1/C2 controls. It does not establish native
+skill invocation or real role independence. The V01–V14 definitions are in
+`tests/validation_cases.json`. T01–T24 are synthetic regression definitions, not evidence of real
+native-agent execution.
+
+Release packaging and portability checks are described in [RELEASE.md](RELEASE.md).
+
+## Glossary
+
+| Term | Plain meaning |
+| --- | --- |
+| Owner | You: the person who gives the task and makes the decisions. |
+| Gate 3 | A frozen v1 experiment that checked whether the role workflow really runs natively. Its records are kept unchanged. |
+| Run 01 / NATIVE_ROLE_WORKFLOW_PARTIAL | The recorded Gate 3 result: ten checks (E1-E10), seven passed, E1, E2 and E4 could not be verified. Partly proven, not failed. |
+| UNVERIFIED | No evidence either way. It is not a pass. |
+| Package D / DRAFT_NOT_AUTHORIZED | A drafted extension (live efficiency adapters) the Owner has not approved. Nothing in it is implemented. |
+| Pin | The SHA-256 of the canonical criteria; every 2.x packet and retry must match it. |
+| Nonce | A one-time value the Verifier echoes, binding its verdict to that dispatch. |
+
+## Authority and status
+
+The [Gate 3 Owner Charter](docs/gate3/CouncilFlow-Gate3-v0.2/01-OWNER-CHARTER.md),
+existing Owner decisions, frozen specifications and role policies keep their authority.
+This page clarifies identity only. It does not simplify or change the approved
+architecture. [Research proposals](docs/research/README.md) are non-normative and do not
+authorize implementation or experiments on their own.
+
+This Git repository contains the current source, regression tests, and the installable
+`dist/council-flow.zip` release candidate. Current host evidence and historical archive navigation are indexed in
+[reports/README.md](reports/README.md). Earlier integration and audit records
+remain historical in the verified local archive.
+Round 6 and Gate 3b reports describe earlier workspaces and are kept unchanged, so they
+do not show how this checkout is activated or configured. Software release verification is
+separate from the frozen Gate 3 experiment, and no new Gate 3 experiment is included.
+
+## Where to go next
+
+- [Documentation index](docs/technical/README.md): every technical document, with its purpose.
+- [Requirements traceability](https://github.com/luvhscupid/CouncilFlow/blob/9c59bc3d0f98a818b01ad14d0165d92b236105b0/reports/requirements-traceability.md) and [final report](https://github.com/luvhscupid/CouncilFlow/blob/9c59bc3d0f98a818b01ad14d0165d92b236105b0/reports/final.md).
+
+---
+
+> **Legacy reference.** Everything below describes **v1**, the frozen Codex-native
+> skill. If you are using 2.x, you do not need it.
+
 ## v1 (frozen legacy): what it is
 
 This section describes **v1**, the Codex-native skill. It is frozen and unchanged; 2.x
@@ -164,89 +256,3 @@ calls. The full lifecycle is in [Codebase Memory context](docs/technical/codebas
 The lifecycle reference, `.agents/skills/council-flow/references/codebase-memory.md`, ships inside the complete skill folder copied during installation. No manual initialization command is required. No additional
 skill or registration is needed. Focused static instruction checks run with `python -m unittest discover -s tests -p test_codebase_memory_integration.py -v`. These checks do not establish native invocation or live MCP behavior.
 
-## Demonstrations
-
-All demonstrations are offline examples inside this repository. They are not a standalone
-application.
-
-- **Receipt calculator (finished):** `demo/receipt/receipt_calculator.py`.
-
-  ```sh
-  python3 demo/receipt/receipt_calculator.py --item rice 2 30000 kg --item onions 1 43000 kg
-  python3 -m unittest discover -s demo/receipt -p 'test_*.py' -v
-  ```
-
-  See [demo instructions](demo/README.md) for limits and error handling.
-- **Starter fixture (intentionally incomplete):** `demo/starter/`. Its sample calculation test is
-  expected to fail. It is kept as baseline evidence, not as a finished application.
-- **CSV summarizer:** [demo/csv-summary/README.md](demo/csv-summary/README.md).
-
-  ```sh
-  python3 demo/csv-summary/csv_summarizer.py demo/csv-summary/sample.csv --column amount --column quantity
-  python3 -m unittest discover -s demo/csv-summary -v
-  ```
-
-  It uses only the standard library, does not modify its input, and works offline.
-- **Gate 3 column-sum example:** [demo/gate3-demo/README.md](demo/gate3-demo/README.md).
-
-  ```sh
-  python demo/gate3-demo/app.py demo/gate3-demo/inputs/amount.csv amount
-  python -m unittest discover -s demo/gate3-demo -v
-  ```
-
-  Historical Run 01 remains NATIVE_ROLE_WORKFLOW_PARTIAL: seven E-checks passed, and E1, E2 and E4
-  remain UNVERIFIED.
-- **Structured-flow demo:** [demo/structured-flow/README.md](demo/structured-flow/README.md). It
-  shows a mandatory failure and rework path.
-
-Running a demo does not prove that the skill was activated natively. Host evidence is reported
-separately.
-
-## Testing
-
-Static product checks use only Python 3.11 or newer with the standard library:
-
-```sh
-python3 -m unittest discover -s tests -v
-```
-
-This suite covers static metadata, references and native TOML checks, plus deterministic
-JSON/YAML/JSONL validator tests, including synthetic C1/C2 controls. It does not establish native
-skill invocation or real role independence. The V01–V14 definitions are in
-`tests/validation_cases.json`. T01–T24 are synthetic regression definitions, not evidence of real
-native-agent execution.
-
-Release packaging and portability checks are described in [RELEASE.md](RELEASE.md).
-
-## Glossary
-
-| Term | Plain meaning |
-| --- | --- |
-| Owner | You: the person who gives the task and makes the decisions. |
-| Gate 3 | A frozen v1 experiment that checked whether the role workflow really runs natively. Its records are kept unchanged. |
-| Run 01 / NATIVE_ROLE_WORKFLOW_PARTIAL | The recorded Gate 3 result: ten checks (E1-E10), seven passed, E1, E2 and E4 could not be verified. Partly proven, not failed. |
-| UNVERIFIED | No evidence either way. It is not a pass. |
-| Package D / DRAFT_NOT_AUTHORIZED | A drafted extension (live efficiency adapters) the Owner has not approved. Nothing in it is implemented. |
-| Pin | The SHA-256 of the canonical criteria; every 2.x packet and retry must match it. |
-| Nonce | A one-time value the Verifier echoes, binding its verdict to that dispatch. |
-
-## Authority and status
-
-The [Gate 3 Owner Charter](docs/gate3/CouncilFlow-Gate3-v0.2/01-OWNER-CHARTER.md),
-existing Owner decisions, frozen specifications and role policies keep their authority.
-This page clarifies identity only. It does not simplify or change the approved
-architecture. [Research proposals](docs/research/README.md) are non-normative and do not
-authorize implementation or experiments on their own.
-
-This Git repository contains the current source, regression tests, and the installable
-`dist/council-flow.zip` release candidate. Current host evidence and historical archive navigation are indexed in
-[reports/README.md](reports/README.md). Earlier integration and audit records
-remain historical in the verified local archive.
-Round 6 and Gate 3b reports describe earlier workspaces and are kept unchanged, so they
-do not show how this checkout is activated or configured. Software release verification is
-separate from the frozen Gate 3 experiment, and no new Gate 3 experiment is included.
-
-## Where to go next
-
-- [Documentation index](docs/technical/README.md): every technical document, with its purpose.
-- [Requirements traceability](https://github.com/luvhscupid/CouncilFlow/blob/9c59bc3d0f98a818b01ad14d0165d92b236105b0/reports/requirements-traceability.md) and [final report](https://github.com/luvhscupid/CouncilFlow/blob/9c59bc3d0f98a818b01ad14d0165d92b236105b0/reports/final.md).
