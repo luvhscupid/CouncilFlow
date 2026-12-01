@@ -1,19 +1,86 @@
 # CouncilFlow
 
-CouncilFlow is an installable **agent workflow skill** for existing AI coding agents.
-It has two lines: **v1**, the frozen legacy Codex-native skill (`$council-flow`, five
-roles), and **2.x**, a Claude Code plugin (`/councilflow:flow`, four roles: Lead,
-Planner, Worker, Verifier; see [docs/councilflow-2.0.md](docs/councilflow-2.0.md)).
+AI coding agents tend to grade their own work. CouncilFlow is an installable **agent
+workflow skill** that stops that: every change goes through separate roles, and a change
+is only called done when an independent check has real evidence behind it. It uses your
+agent's own models, tools and subagents. It is not a standalone AI application, assistant,
+runtime, provider, or service.
+
+It has two lines:
+
+- **2.x (current):** a Claude Code plugin. Four roles: **Lead, Planner, Worker, Verifier**.
+  Invoke with `/councilflow:flow <task>`. The full contract is
+  [docs/councilflow-2.0.md](docs/councilflow-2.0.md).
+- **v1 (frozen legacy):** the Codex-native skill `$council-flow`, five roles. Kept
+  unchanged. Described further down.
+
 Codex support for 2.x is a possible future extension, not implemented or tested.
-It is not a standalone AI application, assistant, runtime, provider, or service.
 
-## What it is
+## 2.x in two minutes
 
-This section describes **v1**. In 2.x the roles are Lead (the main session), Planner
-(skipped by a size gate), a fresh Worker per attempt and an independent Verifier; command
-checks never replace the Verifier.
+You ask for a coding change. The **Lead** (your main session) pins the acceptance
+criteria, optionally has a **Planner** prepare the work, hands it to a fresh **Worker**,
+and has an independent **Verifier** check the result by rerunning the commands and
+inspecting the change. The Lead only ends the run `verified` when the run directory
+proves every step happened. If a check fails it retries (up to three attempts), then
+escalates to you.
 
-When you ask for a coding change, CouncilFlow organizes the work into roles, so the
+```text
+/councilflow:flow fix the failing date parser test
+```
+
+| Term | Meaning |
+| --- | --- |
+| Lead | The main session. Pins criteria, dispatches every role, refuses completion without evidence. |
+| Planner | Prepares the Worker's task. Skipped only when every criterion is a command and at most 3 files are touched. |
+| Worker | A fresh instance per attempt. Implements the pinned criteria; never approves its own work. |
+| Verifier | Judges independently with real evidence and a one-time nonce that binds its verdict to that dispatch. |
+
+Gates catch mistakes and stale or mismatched records. They do not stop a malicious Lead.
+The trust boundaries are spelled out in the 2.x contract.
+
+**Real evidence, not a claim.** In one real run in a disposable repository, the first
+Worker's change genuinely failed. The command check failed, the Verifier returned FAIL, a
+second fresh Worker fixed it, and the run ended `verified` on attempt 2 only after every
+gate passed. Sanitized records: [reports/councilflow-2x-mission](reports/councilflow-2x-mission/README.md).
+What those runs do **not** prove (full-stack and pixel bundles, cost savings, skill
+application) is listed in the contract.
+
+### Install 2.x (Claude Code)
+
+```sh
+claude --plugin-dir plugins/councilflow        # from this checkout, current session only
+```
+
+In another repository: extract `dist/councilflow-claude-plugin.zip`, start Claude Code
+there with `claude --plugin-dir <that directory>`, then run `/councilflow:flow <task>`.
+Details: [Claude Code plugin](docs/technical/claude-code-plugin.md).
+
+## Start here
+
+| If you want to... | Read |
+| --- | --- |
+| Use or understand 2.x | [docs/councilflow-2.0.md](docs/councilflow-2.0.md) |
+| Install and use v1 in Codex | [v1 in this repository](#v1-use-in-this-repository) below |
+| Try a small, offline example | [Demonstrations](#demonstrations) below |
+| Understand the internal message format (v1) | [Structured communication](docs/technical/structured-communication.md) |
+| Understand the optional efficiency helpers | [Optional efficiency helpers](docs/technical/efficiency-helpers.md) |
+| Find every technical document and its authority | [Documentation index](docs/technical/README.md) |
+| Check release contents and verification commands | [RELEASE.md](RELEASE.md) |
+| Look up an internal term (Gate 3, Package D, ...) | [Glossary](#glossary) below |
+
+## Why it exists
+
+Coding agents are easy to over-trust. CouncilFlow keeps acceptance criteria separate
+from the implementation, requires independent verification, and records every step
+as structured evidence, so a claimed result can be checked.
+
+## v1 (frozen legacy): what it is
+
+This section describes **v1**, the Codex-native skill. It is frozen and unchanged; 2.x
+imports only its semantic router.
+
+When you ask for a coding change, v1 organizes the work into roles, so the
 change is planned, implemented, tested and reviewed by separate steps:
 
 - a **Planner** writes the acceptance criteria,
@@ -29,55 +96,22 @@ processes.
 CouncilFlow does not replace your coding agent, such as Codex or Claude Code, or its native
 delegation. It may be packaged as a plugin where the host supports plugins.
 
-## Why it exists
-
-Coding agents are easy to over-trust. CouncilFlow keeps acceptance criteria separate
-from the implementation, requires independent verification, and records every step
-as structured evidence, so a claimed result can be checked.
-
-## Start here
-
-| If you want to... | Read |
-| --- | --- |
-| Install and use it in your coding agent | [Use in this repository](#use-in-this-repository) below |
-| Understand the internal message format | [Structured communication](docs/technical/structured-communication.md) |
-| Try a small, offline example | [Demonstrations](#demonstrations) below |
-| Understand the optional efficiency helpers | [Optional efficiency helpers](docs/technical/efficiency-helpers.md) |
-| Find every technical document and its authority | [Documentation index](docs/technical/README.md) |
-| Check release contents and verification commands | [RELEASE.md](RELEASE.md) |
-
-## Authority and status
-
-The [Gate 3 Owner Charter](docs/gate3/CouncilFlow-Gate3-v0.2/01-OWNER-CHARTER.md),
-existing Owner decisions, frozen specifications and role policies keep their authority.
-This page clarifies identity only. It does not simplify or change the approved
-architecture. [Research proposals](docs/research/README.md) are non-normative and do not
-authorize implementation or experiments on their own.
-
-This Git repository contains the current source, regression tests, and the installable
-`dist/council-flow.zip` release candidate. Current host evidence and historical archive navigation are indexed in
-[reports/README.md](reports/README.md). Earlier integration and audit records
-remain historical in the verified local archive.
-Round 6 and Gate 3b reports describe earlier workspaces and are kept unchanged, so they
-do not show how this checkout is activated or configured. Software release verification is
-separate from the frozen Gate 3 experiment, and no new Gate 3 experiment is included.
-
 ## Host packages
 
 | Host | Package | How to invoke | Status |
 | --- | --- | --- | --- |
-| Codex | `.agents/skills/council-flow/` and `.codex/agents/*.toml` (`dist/council-flow.zip`) | `$council-flow <goal>` | Supported native skill and role workflow. Run 01: **NATIVE_ROLE_WORKFLOW_PARTIAL**; E1/E2/E4 UNVERIFIED, other seven checks PASS |
+| Codex (v1) | `.agents/skills/council-flow/` and `.codex/agents/*.toml` (`dist/council-flow.zip`) | `$council-flow <goal>` | Supported native skill and role workflow. Run 01: **NATIVE_ROLE_WORKFLOW_PARTIAL**: ten checks (E1-E10) were made, seven passed and three (E1, E2, E4) could not be verified, so the role workflow is only partly proven |
+| Claude Code plugin (2.x) | `plugins/councilflow/` (`dist/councilflow-claude-plugin.zip`) | `/councilflow:flow <task>` | Current line; verification status is stated in [docs/councilflow-2.0.md](docs/councilflow-2.0.md), not here |
 
 See the [Gate 3 Run 01 summary](reports/documentation-release-sync/gate3-run-01.md).
-Historical Claude Code work is documented in [Host packages](docs/technical/host-packages.md).
-The 2.x Claude Code plugin is documented in [docs/councilflow-2.0.md](docs/councilflow-2.0.md); its
-verification status is stated there, not here. The historical calc-001 smoke run applies to its recorded candidate.
-Agent Efficiency helpers are offline-tested and opt-in; live adapter and billing compatibility
-remain unverified. Package D remains **DRAFT_NOT_AUTHORIZED**.
+Historical Claude Code work (the v1 `/councilflow:run` prototype) is documented in
+[Host packages](docs/technical/host-packages.md). The historical calc-001 smoke run applies
+to its recorded candidate. Agent Efficiency helpers are offline-tested and opt-in; live
+adapter and billing compatibility remain unverified. Package D remains **DRAFT_NOT_AUTHORIZED**.
 
-## Use in this repository
+## v1: use in this repository
 
-1. Open your coding agent at this repository root. Codex is the currently supported host.
+1. Open your coding agent at this repository root. Codex is the currently supported v1 host.
 2. The skill is `.agents/skills/council-flow/SKILL.md`. Custom agent definitions are in
    `.codex/agents/` (Codex format).
 3. Invoke it with a coding request. Include scope and constraints:
@@ -105,7 +139,7 @@ guarantee that discovery or activation worked in every host. If native delegatio
 the workflow reports the gap instead of simulating role sessions. Observed results for this
 build are in `reports/`.
 
-## Install in another repository
+## v1: install in another repository
 
 1. Copy the whole `.agents/skills/council-flow/` folder to the same path in the destination
    repository.
@@ -183,6 +217,34 @@ skill invocation or real role independence. The V01–V14 definitions are in
 native-agent execution.
 
 Release packaging and portability checks are described in [RELEASE.md](RELEASE.md).
+
+## Glossary
+
+| Term | Plain meaning |
+| --- | --- |
+| Owner | You: the person who gives the task and makes the decisions. |
+| Gate 3 | A frozen v1 experiment that checked whether the role workflow really runs natively. Its records are kept unchanged. |
+| Run 01 / NATIVE_ROLE_WORKFLOW_PARTIAL | The recorded Gate 3 result: ten checks (E1-E10), seven passed, E1, E2 and E4 could not be verified. Partly proven, not failed. |
+| UNVERIFIED | No evidence either way. It is not a pass. |
+| Package D / DRAFT_NOT_AUTHORIZED | A drafted extension (live efficiency adapters) the Owner has not approved. Nothing in it is implemented. |
+| Pin | The SHA-256 of the canonical criteria; every 2.x packet and retry must match it. |
+| Nonce | A one-time value the Verifier echoes, binding its verdict to that dispatch. |
+
+## Authority and status
+
+The [Gate 3 Owner Charter](docs/gate3/CouncilFlow-Gate3-v0.2/01-OWNER-CHARTER.md),
+existing Owner decisions, frozen specifications and role policies keep their authority.
+This page clarifies identity only. It does not simplify or change the approved
+architecture. [Research proposals](docs/research/README.md) are non-normative and do not
+authorize implementation or experiments on their own.
+
+This Git repository contains the current source, regression tests, and the installable
+`dist/council-flow.zip` release candidate. Current host evidence and historical archive navigation are indexed in
+[reports/README.md](reports/README.md). Earlier integration and audit records
+remain historical in the verified local archive.
+Round 6 and Gate 3b reports describe earlier workspaces and are kept unchanged, so they
+do not show how this checkout is activated or configured. Software release verification is
+separate from the frozen Gate 3 experiment, and no new Gate 3 experiment is included.
 
 ## Where to go next
 
