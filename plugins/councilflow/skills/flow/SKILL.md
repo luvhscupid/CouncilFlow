@@ -40,6 +40,7 @@ After each dispatch run `CF log .councilflow/v2/runs.jsonl '{"task_id":"<id>","e
 
 ## 4. End
 `CF end <id> verified|escalated|abandoned --runs .councilflow/v2/runs.jsonl`. `verified` is refused unless the run directory proves it: pinned criteria, classification, passing preflight, planner gate (and bundle if it ran), ADHD result if fired, resolved Worker and Verifier bundles for the final attempt, model evidence with no mismatch, a passing command check when every criterion has a command, a mutation check when any criterion has one, a recorded Verifier dispatch and a matching PASS verdict. Report in a few lines what changed, the evidence per criterion, what is unverified (for example runtime skill loading, effective model, and a mutation check that was `unavailable`), and assumptions. After a meaningful change re-index with `index_repository`. `CF metrics <log>` and `CF doctor` check cost and setup.
+- Optional: run `CF lessons` after a run or batch. It only reads the run files and reports recurring signals with evidence paths; its suggestions are hypotheses. Never apply them automatically; turn a recurring one into a reviewed PR with a regression test.
 
 ## When something is missing
 - A mandatory capability or service is unavailable: stop that role and tell the user the exact capability and `blocked_by`. Do not skip it, substitute another, or lower it to optional.

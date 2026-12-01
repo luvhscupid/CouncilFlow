@@ -22,7 +22,7 @@ Four roles, evidence-gated, native to Claude Code. Invoke with `/councilflow:flo
 | Helper: run driver, pinning, packet builder, gates, evidence, log, metrics | `plugins/councilflow/skills/flow/scripts/cf.py` |
 | Capability registry, classification, probes, bundles, agent rendering | `plugins/councilflow/skills/flow/capabilities.json`, `scripts/cfcaps.py`, `templates/` |
 | Router tiers | `plugins/councilflow/skills/flow/routes.json` |
-| Tests | `tests/test_flow_v2.py`, `tests/test_flow_integrity.py`, `tests/test_flow_capabilities.py` |
+| Tests | `tests/test_flow_v2.py`, `tests/test_flow_integrity.py`, `tests/test_flow_capabilities.py`, `tests/test_flow_lessons.py` |
 
 Scope statements, all owner decisions: 2.x is native to Claude Code. Codex support for 2.x is a possible future extension and is **not implemented or tested**. v1 (the Codex `$council-flow` skill with five roles, and `/councilflow:run`) is frozen legacy functionality and unchanged. v1's `routing/` package stays in the repository because `cf.py` imports it for the explicit `--engine v1-lexical` fallback and its route-config validation; the default router is Aurelio Labs' semantic-router. CouncilFlow is a skill/plugin workflow that uses the host's models, tools and subagents. It is not a standalone runtime.
 
@@ -57,6 +57,8 @@ Scope statements, all owner decisions: 2.x is native to Claude Code. Codex suppo
 `log` cannot write `start` or `end` events.
 
 **Failure and retry.** FAIL needs corrections. A fresh Worker gets the same criteria plus `prior_failure`. Three attempts, then escalate. An invalid verdict is set aside under `rejected/` and the Verifier is re-dispatched with a new nonce; a valid FAIL or PASS can never be re-rolled.
+
+**Lessons (optional).** `cf.py lessons [--runs RUNS.jsonl] [--dir RUNS_DIR] [--out FILE] [--min-count N]` looks back over past runs (`runs.jsonl` and every task directory) and reports recurring signals: FAIL criteria and corrections, escalations (always listed), rejected verdicts and drafts with the error they reproduce, commands judged not meaningful, non-discriminating or unavailable mutation checks, blocked bundles, retries, dispatches without tokens, model or preload mismatches and `fix_invalid` causes. Each pattern has a normalized `signature`, a count, the tasks and evidence paths (task id and file), and a `suggestion`. It is read-only: it never edits code, templates, the registry, gates or run files, `--out` refuses to overwrite, and corrupt files are skipped with a warning. It is evidence-pointer based, not a judgement: suggestions are hypotheses about where to look, not fixes, and nothing is patched automatically (a role must not rewrite the gates that check it). A recurring lesson becomes a human-reviewed PR with a regression test. Small samples prove nothing; `--min-count` (default 2) only hides one-off signals.
 
 ### Mandatory capabilities
 
