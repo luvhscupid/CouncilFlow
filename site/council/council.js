@@ -423,6 +423,8 @@
 
   const cv = $("#sky"), ctx = cv.getContext("2d");
   let W = 0, H = 0, stars = [], tx = 0, ty = 0, gx = 0, gy = 0, pulse = 0.34;
+  const HERO_WIDE = window.matchMedia("(min-width: 1120px)");
+  let copyR = 0;
   const NAMES = ["Owner", "Planner", "Manager", "Workers", "Tester", "Reviewer"];
 
   function rng(seed) { return () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -430,6 +432,7 @@
   function sizeSky() {
     const r = cv.parentElement.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
     W = Math.max(1, r.width); H = Math.max(1, r.height);
+    copyR = $(".hero-copy").getBoundingClientRect().right - r.left;
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const rand = rng(7), n = Math.max(60, Math.min(140, Math.round(W * H / 9000)));
@@ -438,7 +441,8 @@
   }
 
   function chain() {
-    const wide = W >= 820, x0 = wide ? W * 0.56 : W * 0.1, x1 = wide ? W * 0.93 : W * 0.9;
+    // Wide: start the chain right of the measured copy so labels never sit on the text.
+    const wide = HERO_WIDE.matches, x0 = wide ? Math.max(W * 0.56, copyR + 48) : W * 0.1, x1 = wide ? W * 0.93 : W * 0.9;
     const yc = wide ? H * 0.5 : H - 150, amp = wide ? H * 0.11 : 20;
     return NAMES.map((name, k) => ({ name, x: x0 + (x1 - x0) * k / 5, y: yc + Math.sin(k * 1.25 + 0.4) * amp, below: Math.sin(k * 1.25 + 0.4) >= 0 }));
   }

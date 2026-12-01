@@ -42,11 +42,13 @@ section[id] { scroll-margin-top: 72px; padding-block: clamp(56px, 9vw, 112px); }
 .top { background: rgba(7, 10, 20, 0.86); border-bottom: 1px solid var(--line); }
 .top-in { display: flex; flex-direction: column; gap: 4px; padding-block: 8px; }
 .brand { font: 700 1.25rem/1 var(--display); color: var(--text); text-decoration: none; letter-spacing: -0.01em; padding: 10px 0; min-height: 44px; display: inline-flex; align-items: center; }
-.top nav ul { display: flex; gap: 2px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+.top nav ul { display: flex; flex-wrap: wrap; gap: 2px 4px; padding-bottom: 4px; }
+@media (min-width: 820px) { .top nav ul { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; } }
 .top nav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; color: var(--muted); text-decoration: none; font-size: 0.95rem; white-space: nowrap; border-radius: 8px; transition: color 0.2s, background 0.2s; }
 .top nav a:hover { color: var(--text); background: rgba(150, 170, 220, 0.1); }
 .top nav a:active { background: rgba(150, 170, 220, 0.18); }
 .top nav a.home { margin-left: auto; border: 1px solid var(--line); color: var(--text); }
+@media (max-width: 819.98px) { .top nav ul { gap: 2px; } .top nav a { padding: 0 8px; font-size: 0.9rem; } .top nav a.home { margin-left: 0; } }
 @media (min-width: 820px) {
   .top { position: sticky; top: 0; z-index: 20; backdrop-filter: blur(12px); }
   .top-in { flex-direction: row; align-items: center; justify-content: space-between; gap: 24px; }
@@ -70,6 +72,9 @@ h1 { font: 680 clamp(2.4rem, 7.4vw + 0.4rem, 5.2rem)/1.04 var(--display); letter
 .hero-note { position: absolute; left: var(--pad); right: var(--pad); bottom: 16px; color: var(--muted); font-size: 0.85rem; max-width: 36rem; }
 @media (min-width: 820px) {
   #hero { min-height: clamp(640px, 90svh, 880px); }
+}
+/* Side-by-side chain only once the copy leaves it room; must match HERO_WIDE in council.js. */
+@media (min-width: 1120px) {
   .hero-in { padding-bottom: 120px; }
   .hero-note { left: auto; right: var(--pad); text-align: right; max-width: 26rem; }
 }
