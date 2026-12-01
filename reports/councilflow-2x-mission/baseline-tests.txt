@@ -1,0 +1,12 @@
+E       OSError: [WinError 1314] A required privilege is not held by the client: 'HOME\\AppData\\Local\\Temp\\tmpmxf8fxdz\\candidate.bin' -> 'HOME\\AppData\\Local\\Temp\\tmpmxf8fxdz\\link.bin'
+
+HOME\AppData\Local\Programs\Python\Python312\Lib\pathlib.py:1386: OSError
+---------------------------- Captured stdout call -----------------------------
+uuu
+=========================== short test summary info ===========================
+FAILED tests/test_doctor.py::DoctorTests::test_cli_rejects_symlink_and_fifo_evidence_inputs_without_blocking
+FAILED tests/test_doctor.py::DoctorTests::test_source_symlink_escape_fails_closed
+FAILED tests/test_doctor.py::DoctorTests::test_source_symlink_inside_root_fails_without_following
+FAILED tests/test_doctor.py::DoctorTests::test_v2_symlink_executable_fails_without_reading_target
+FAILED tests/test_journal.py::JournalTests::test_missing_mismatched_symlink_and_fifo_artifacts_fail_closed
+5 failed, 605 passed, 14 skipped, 1160 subtests passed in 37.75s

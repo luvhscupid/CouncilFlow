@@ -1,0 +1,583 @@
+"""CouncilFlow 2.x verification-integrity regression tests (offline, adversarial).
+
+Set CF_UNDER_TEST=<path to cf.py> to run the same tests against another implementation, e.g. the
+pre-fix cf.py, to show that each regression test fails against the vulnerable code.
+"""
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+CF_PATH = os.environ.get("CF_UNDER_TEST") or str(ROOT / "plugins/councilflow/skills/flow/scripts/cf.py")
+spec = importlib.util.spec_from_file_location("cf_under_test", CF_PATH)
+cf = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cf)
+
+CRITERIA = [{"id": "AC1", "text": "script prints OK", "command": "python -c \"print('OK')\""},
+            {"id": "AC2", "text": "script exits cleanly", "command": "python -c \"pass\""}]
+PROSE = [{"id": "AC1", "text": "script prints OK"}, {"id": "AC2", "text": "docs mention the flag"}]
+
+
+def run(*args):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cf.main([str(a) for a in args])
+    return code, out.getvalue(), err.getvalue()
+
+
+def jdump(path, data):
+    Path(path).write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def make_env(tmp, extra_caps=(), skip=()):
+    """A throwaway registry, skills and agent files that exercise the real resolver (no hard-coded success)."""
+    tmp = Path(tmp)
+    (tmp / "agents").mkdir(exist_ok=True)
+
+    def skill(name, body="body", fm=None):
+        d = tmp / "skills" / name
+        d.mkdir(parents=True, exist_ok=True)
+        text = fm if fm is not None else f"---\nname: {name}\ndescription: test\n---\n{body}\n"
+        (d / "SKILL.md").write_text(text, encoding="utf-8")
+        return d / "SKILL.md"
+
+    def cap(cid, roles, cats, **kw):
+        path = skill(cid)
+        c = {"id": cid, "name": cid, "type": "methodology", "kind": "skill", "mandatory": True, "status": "resolved", "roles": roles,
+             "categories": cats, "location": {"kind": "file", "path": str(path), "name": cid}, "preload_name": cid,
+             "pinned_sha256": sha(path), "limitations": "test"}
+        c.update(kw)
+        return c
+    caps = [
+        {"id": "infra", "name": "infra", "type": "infrastructure", "mandatory": True, "status": "resolved",
+         "categories": ["backend", "frontend", "fullstack", "infrastructure", "documentation"], "roles": ["planner", "worker", "verifier"],
+         "probes": [{"name": "up", "kind": "command", "argv": [__import__("sys").executable, "-c", "print('up')"], "expect": "^up"}], "limitations": "test"},
+        cap("m-base", ["worker", "verifier"], ["backend", "frontend", "infrastructure"]),
+        cap("m-front", ["worker"], ["frontend"]),
+        cap("m-adhd", ["planner"], "*", trigger={"fact": "adhd_trigger"}),
+        {"id": "m-missing", "name": "m-missing", "type": "methodology", "kind": "skill", "mandatory": True, "status": "unresolved",
+         "unresolved_reason": "test: no source", "roles": ["worker"], "categories": ["documentation"], "limitations": "test"},
+        *extra_caps,
+    ]
+    reg = tmp / "registry.json"
+    reg.write_text(json.dumps({"schema": "cf-capabilities-1", "capabilities": caps}), encoding="utf-8")
+
+    def agent(name, skills):
+        lines = ["---", f"name: {name}", "description: test", "tools: Read, Agent" if "adhd" in name else "tools: Read"]
+        if skills:
+            lines += ["skills:"] + [f"  - {x}" for x in skills]
+        (tmp / "agents" / f"{name}.md").write_text("\n".join(lines + ["---", "body", ""]), encoding="utf-8")
+    agent("flow-planner", [])
+    agent("flow-planner-adhd", ["m-adhd"])
+    agent("flow-worker", ["m-base"])
+    agent("flow-verifier", ["m-base"])
+    agent("flow-worker-frontend", ["m-base", "m-front"])
+    agent("flow-verifier-frontend", ["m-base"])
+    agent("flow-worker-documentation", [])
+    agent("flow-verifier-documentation", [])
+    return reg
+
+
+class RunCase(unittest.TestCase):
+    """One task in a temp dir, driven only through cf.py commands (no hand-written task state)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.log = self.tmp / "runs.jsonl"
+        self.dir = self.tmp / "T1"
+        self.reg = make_env(self.tmp)
+
+    def start(self, criteria=CRITERIA, task="T1"):
+        cfile = self.tmp / "criteria.json"
+        jdump(cfile, criteria)
+        return run("start", task, "--runs", self.log, "--criteria", cfile)
+
+    def draft(self, criteria=CRITERIA):
+        return {"objective": "o", "context": "c", "instructions": ["do it"], "files": ["a.py"],
+                "constraints": ["none"], "criteria": [dict(c) for c in criteria], "expected_output": "report",
+                "tests": ["python -m pytest -q"], "decisions": [], "risks": ["edge"], "route_tags": "small bug fix",
+                "worker": {"model": "sonnet", "effort": "medium", "reason": "small"}, "questions": []}
+
+    def packet(self, criteria=CRITERIA, planner="ran"):
+        self.start(criteria)
+        jdump(self.dir / "draft.json", self.draft(criteria))
+        return run("packet", self.dir / "draft.json", "--task-id", "T1", "--dir", self.dir, "--planner", planner)
+
+    def s3(self, *args):
+        """A Stage 3 command against the throwaway registry, skills and agents."""
+        return run(*args, "--registry", self.reg, *(["--home", self.tmp] if args[0] == "resolve" else []),
+                   *(["--agents", self.tmp / "agents"] if args[0] == "resolve" else []))
+
+    def adhd_facts(self, **facts):
+        jdump(self.tmp / "facts.json", facts)
+        return run("adhd", self.dir, "--facts", self.tmp / "facts.json")
+
+    def report(self, n, **extra):
+        jdump(self.dir / f"report-a{n}.json", {"task_id": "T1", "attempt": n, "status": "done",
+                                               "changed_files": ["a.py"], "commands": [], **extra})
+
+    def hand_verdict(self, n, v="PASS", criteria=CRITERIA, **extra):
+        data = {"task_id": "T1", "attempt": n, "verdict": v, "commands": [], "regressions": [],
+                "criteria": [{"id": c["id"], "result": "pass" if v == "PASS" else "fail", "evidence": "looked fine"}
+                             for c in criteria],
+                "corrections": [] if v == "PASS" else [{"criterion": "AC1", "fix": "x", "location": "a.py:1", "repro": "y"}],
+                **extra}
+        jdump(self.dir / f"verdict-a{n}.json", data)
+        return data
+
+    def next(self):
+        return cf.next_action(self.dir)
+
+
+class ReproductionTests(RunCase):
+    """The four bypasses reproduced at the starting state. Each must FAIL on the old cf.py."""
+
+    def test_v1_hand_written_pass_verdict_is_not_accepted(self):
+        self.packet(PROSE)
+        self.report(1)
+        self.hand_verdict(1, "PASS", PROSE)
+        self.assertNotEqual(self.next()["action"], "done")
+        self.assertNotEqual(run("end", "T1", "verified", "--runs", self.log)[0], 0)
+
+    def test_v2_command_that_exits_zero_cannot_complete_the_task(self):
+        self.packet()
+        self.report(1)
+        run("check", self.dir)
+        self.assertNotEqual(self.next()["action"], "done")
+        self.assertNotEqual(run("end", "T1", "verified", "--runs", self.log)[0], 0)
+
+    def test_v3_end_verified_without_packet_or_verdict_is_rejected(self):
+        self.start()
+        self.assertNotEqual(run("end", "T1", "verified", "--runs", self.log)[0], 0)
+        self.assertNotIn('"outcome": "verified"', self.log.read_text(encoding="utf-8"))
+
+    def test_v3b_log_cannot_forge_a_verified_end_event(self):
+        self.start()
+        code, _, _ = run("log", self.log, json.dumps({"task_id": "T1", "event": "end", "outcome": "verified"}))
+        self.assertNotEqual(code, 0)
+        self.assertNotIn("verified", self.log.read_text(encoding="utf-8"))
+
+    def test_v4_retry_packet_that_drops_a_criterion_is_not_dispatched(self):
+        self.packet(PROSE)
+        self.report(1)
+        p2 = json.loads((self.dir / "packet-a1.json").read_text(encoding="utf-8"))
+        p2.update(attempt=2, prior_failure=[{"criterion": "AC1", "fix": "x"}])
+        p2["criteria"] = p2["criteria"][:1]  # AC2 silently dropped
+        jdump(self.dir / "packet-a2.json", p2)
+        self.assertEqual(self.next()["action"], "fix_invalid")
+
+
+class Flow(RunCase):
+    """Drive a real run through the cf.py commands only; hand-written files appear only where a test attacks them."""
+
+    def verdict_file(self, n, v="PASS", nonce=None, criteria=CRITERIA, meaningful=True, assess=True, **extra):
+        data = self.hand_verdict(n, v, criteria, **extra)
+        data["nonce"] = nonce
+        if assess:
+            data["command_assessments"] = [{"id": c["id"], "meaningful": meaningful, "reason": "exercises the criterion"}
+                                           for c in criteria if "command" in c]
+        jdump(self.dir / f"verdict-a{n}.json", data)
+        return data
+
+    def to_verifier(self, criteria=CRITERIA, planner="ran", stage3=True):
+        """start -> classify -> adhd -> preflight -> (planner bundle) -> packet -> worker bundle -> report ->
+        (check) -> verifier bundle -> dispatch, all through the real commands; returns the nonce."""
+        self.start(criteria)
+        if stage3:
+            self.assertEqual(run("classify", self.dir, "--files", "a.py")[0], 0)
+            self.assertEqual(self.adhd_facts(known_root_cause=True)[0], 0)
+            self.assertEqual(self.s3("preflight", self.dir)[0], 0)
+            if planner == "ran":
+                self.assertEqual(self.s3("resolve", self.dir, "--role", "planner")[0], 0)
+        self.assertEqual(self.packet(criteria, planner)[0], 0)
+        if stage3:
+            self.assertEqual(self.s3("resolve", self.dir, "--role", "worker")[0], 0)
+        self.report(1)
+        if stage3:
+            self.assertEqual(run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", "unverified")[0], 0)
+        if all("command" in c for c in criteria):
+            self.assertEqual(run("check", self.dir)[0], 0)
+        if stage3:
+            self.assertEqual(self.s3("resolve", self.dir, "--role", "verifier")[0], 0)
+            self.assertEqual(run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1, "--effective", "unverified")[0], 0)
+        code, out, err = run("dispatch", self.dir)
+        self.assertEqual(code, 0, err)
+        return json.loads(out)["nonce"]
+
+    def end_verified(self):
+        return run("end", "T1", "verified", "--runs", self.log, "--registry", self.reg)
+
+
+class HappyPathTests(Flow):
+    def test_command_only_task_completes_only_with_check_and_independent_verdict(self):
+        nonce = self.to_verifier()
+        self.assertEqual(self.next()["action"], "dispatch_verifier")
+        self.verdict_file(1, nonce=nonce)
+        self.assertEqual(self.next(), {"action": "done", "attempt": 1})
+        code, out, err = self.end_verified()
+        self.assertEqual(code, 0, err)
+        ev = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()][-1]
+        self.assertEqual((ev["event"], ev["outcome"]), ("end", "verified"))
+        self.assertEqual(ev["evidence"]["check_sha256"], sha(self.dir / "check-a1.json"))
+        self.assertEqual(ev["evidence"]["verdict_sha256"], sha(self.dir / "verdict-a1.json"))
+
+    def test_prose_task_completes_with_verifier_only(self):
+        nonce = self.to_verifier(PROSE)
+        self.verdict_file(1, nonce=nonce, criteria=PROSE)
+        self.assertEqual(self.end_verified()[0], 0)
+        self.assertFalse((self.dir / "check-a1.json").exists())
+
+
+class CompletionGateTests(Flow):
+    def refused(self, *needles):
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 2, err)
+        for n in needles:
+            self.assertIn(n, err)
+        self.assertNotIn('"outcome": "verified"', self.log.read_text(encoding="utf-8"))
+
+    def test_missing_verdict(self):
+        self.to_verifier()
+        self.refused("next action is dispatch_verifier")
+
+    def test_missing_packet(self):
+        self.start()
+        self.refused("next action is plan")
+
+    def test_missing_baseline(self):
+        self.to_verifier()
+        (self.dir / "baseline.json").unlink()
+        self.refused("no baseline.json")
+
+    def test_malformed_verdict(self):
+        nonce = self.to_verifier()
+        v = self.verdict_file(1, nonce=nonce)
+        v["verdict"] = "MAYBE"
+        jdump(self.dir / "verdict-a1.json", v)
+        self.refused("verdict must be PASS or FAIL")
+
+    def test_verdict_for_another_task_or_attempt(self):
+        nonce = self.to_verifier()
+        for field, value in (("task_id", "OTHER"), ("attempt", 2)):
+            v = self.verdict_file(1, nonce=nonce)
+            v[field] = value
+            jdump(self.dir / "verdict-a1.json", v)
+            self.refused("task_id/attempt must match the packet")
+
+    def test_fail_verdict(self):
+        nonce = self.to_verifier()
+        self.verdict_file(1, "FAIL", nonce=nonce)
+        self.assertEqual(self.next()["action"], "retry")
+        self.refused("next action is retry")
+
+    def test_missing_criterion_result_and_missing_evidence(self):
+        nonce = self.to_verifier()
+        v = self.verdict_file(1, nonce=nonce)
+        v["criteria"] = v["criteria"][:1]
+        jdump(self.dir / "verdict-a1.json", v)
+        self.refused("criterion AC2 has no result")
+        v = self.verdict_file(1, nonce=nonce)
+        v["criteria"][0]["evidence"] = "  "
+        jdump(self.dir / "verdict-a1.json", v)
+        self.refused("criterion AC1 has no evidence")
+
+    def test_extra_and_duplicate_criterion_results(self):
+        nonce = self.to_verifier()
+        v = self.verdict_file(1, nonce=nonce)
+        v["criteria"].append({"id": "AC9", "result": "pass", "evidence": "invented"})
+        jdump(self.dir / "verdict-a1.json", v)
+        self.refused("result for unknown criterion AC9")
+        v = self.verdict_file(1, nonce=nonce)
+        v["criteria"].append(dict(v["criteria"][0]))
+        jdump(self.dir / "verdict-a1.json", v)
+        self.refused("duplicate result for criterion AC1")
+
+    def test_pass_with_regression(self):
+        nonce = self.to_verifier()
+        self.verdict_file(1, nonce=nonce, regressions=["old behaviour broke"])
+        self.refused("PASS requires every criterion pass")
+
+    def test_wrong_stale_or_absent_nonce(self):
+        nonce = self.to_verifier()
+        for bad in ("0" * 32, None, ""):
+            self.verdict_file(1, nonce=bad)
+            self.refused("verdict nonce does not match")
+        self.verdict_file(1, nonce=nonce)
+        self.assertEqual(self.end_verified()[0], 0)
+
+    def test_verdict_without_any_dispatch_record(self):
+        self.packet()
+        self.report(1)
+        run("check", self.dir)
+        self.verdict_file(1, nonce="a" * 32)
+        self.refused("no recorded Verifier dispatch")
+
+    def test_packet_or_report_edited_after_dispatch(self):
+        nonce = self.to_verifier()
+        self.verdict_file(1, nonce=nonce)
+        r = json.loads((self.dir / "report-a1.json").read_text(encoding="utf-8"))
+        r["notes"] = "edited after the Verifier looked"
+        jdump(self.dir / "report-a1.json", r)
+        self.refused("changed after")
+
+    def test_check_result_edited_after_dispatch(self):
+        nonce = self.to_verifier()
+        self.verdict_file(1, nonce=nonce)
+        c = json.loads((self.dir / "check-a1.json").read_text(encoding="utf-8"))
+        c["criteria"][0]["evidence"] = "forged"
+        jdump(self.dir / "check-a1.json", c)
+        self.refused("check")
+
+    def test_cf_check_output_is_not_accepted_as_a_verdict(self):
+        self.to_verifier()
+        (self.dir / "verdict-a1.json").write_text((self.dir / "check-a1.json").read_text(encoding="utf-8"), encoding="utf-8")
+        self.refused("not a Verifier verdict")
+
+    def test_stale_verdict_from_attempt_one_cannot_complete_attempt_two(self):
+        nonce = self.to_verifier()
+        self.verdict_file(1, "FAIL", nonce=nonce)
+        self.assertEqual(run("retry", self.dir / "packet-a1.json", self.dir / "verdict-a1.json")[0], 0)
+        self.report(2)
+        run("check", self.dir)
+        old = json.loads((self.dir / "verdict-a1.json").read_text(encoding="utf-8"))
+        old.update(attempt=2, verdict="PASS", corrections=[])
+        old["criteria"] = [dict(r, result="pass") for r in old["criteria"]]
+        jdump(self.dir / "verdict-a2.json", old)
+        self.refused("no recorded Verifier dispatch")
+        code, out, _ = run("dispatch", self.dir)  # re-dispatch: the forged verdict is set aside as evidence
+        self.assertEqual(code, 0)
+        self.assertEqual(len(list((self.dir / "rejected").glob("verdict-a2-*.json"))), 1)
+        jdump(self.dir / "verdict-a2.json", old)
+        self.refused("verdict nonce does not match")
+
+    def test_latest_packet_must_follow_a_recorded_failure(self):
+        self.to_verifier()
+        p = json.loads((self.dir / "packet-a1.json").read_text(encoding="utf-8"))
+        p.update(attempt=2, prior_failure=[{"criterion": "AC1"}])
+        jdump(self.dir / "packet-a2.json", p)
+        a = self.next()
+        self.assertEqual(a["action"], "fix_invalid")
+        self.assertIn("attempt 1 was never failed", " ".join(a["errors"]))
+
+    def test_attempts_must_be_contiguous(self):
+        self.to_verifier()
+        p = json.loads((self.dir / "packet-a1.json").read_text(encoding="utf-8"))
+        p.update(attempt=3, prior_failure=[{"criterion": "AC1"}])
+        jdump(self.dir / "packet-a3.json", p)
+        self.assertIn("contiguous", " ".join(self.next()["errors"]))
+
+    def test_log_cannot_forge_start_or_end(self):
+        self.start()
+        for ev in ("start", "end"):
+            code, _, err = run("log", self.log, json.dumps({"task_id": "T1", "event": ev, "outcome": "verified"}))
+            self.assertEqual(code, 2)
+            self.assertIn("only by `cf.py start` and `cf.py end`", err)
+
+    def test_task_id_cannot_escape_the_runs_directory(self):
+        for bad in ("../x", "a/b", "", ".hidden"):
+            self.assertEqual(run("end", bad, "verified", "--runs", self.log)[0], 2)
+
+
+class CompressionMarkerTests(unittest.TestCase):
+    """Markers copied from a real headroom_compress result (headroom-ai 0.45.0) and the older format."""
+    REAL = "<<ccr:ec25fb36eb22,string,520B>>"
+
+    def packet(self, **over):
+        p = {"task_id": "T1", "attempt": 1, "objective": "o", "context": "c", "instructions": ["i"], "files": ["a.py"],
+             "constraints": ["k"], "criteria": [{"id": "AC1", "text": "t"}], "expected_output": "r", "tests": ["t"],
+             "decisions": [], "worker": {"model": "sonnet", "effort": "medium", "reason": "r"}}
+        p.update(over)
+        return p
+
+    def test_current_headroom_marker_is_rejected_outside_context(self):
+        for field, value in (("criteria", [{"id": "AC1", "text": f"t {self.REAL}"}]), ("constraints", [self.REAL]),
+                             ("files", [self.REAL]), ("objective", f"o {self.REAL}")):
+            self.assertIn(f"{field} contains a compression marker", " ".join(cf.check_packet(self.packet(**{field: value}))))
+
+    def test_marker_in_context_is_allowed(self):
+        self.assertEqual(cf.check_packet(self.packet(context=f"background {self.REAL}")), [])
+
+    def test_older_marker_still_rejected(self):
+        self.assertIn("compression marker", " ".join(cf.check_packet(self.packet(constraints=["[12 items compressed to 3. hash=abcdef0123]"]))))
+
+
+class BaselineTests(Flow):
+    """Criteria are pinned at `start`; every packet, including retries, must equal the pin exactly."""
+
+    def errors_for(self, mutate):
+        self.packet()
+        p = json.loads((self.dir / "packet-a1.json").read_text(encoding="utf-8"))
+        mutate(p)
+        base = cf.load_baseline(self.dir)
+        return cf.check_packet(p, baseline=base)
+
+    def test_identical_criteria_accepted(self):
+        self.assertEqual(self.errors_for(lambda p: None), [])
+
+    def test_advisory_check_field_is_not_pinned(self):
+        self.assertEqual(self.errors_for(lambda p: p["criteria"][0].update(check="read the output")), [])
+
+    def test_missing_criterion(self):
+        self.assertIn("missing ['AC2']", " ".join(self.errors_for(lambda p: p["criteria"].pop())))
+
+    def test_modified_text(self):
+        self.assertIn("modified ['AC1']", " ".join(self.errors_for(lambda p: p["criteria"][0].update(text="script prints anything"))))
+
+    def test_modified_command(self):
+        self.assertIn("modified ['AC2']", " ".join(self.errors_for(lambda p: p["criteria"][1].update(command="true"))))
+
+    def test_command_removed_from_a_command_criterion(self):
+        self.assertIn("modified ['AC1']", " ".join(self.errors_for(lambda p: p["criteria"][0].pop("command"))))
+
+    def test_reordered(self):
+        self.assertIn("reordered", " ".join(self.errors_for(lambda p: p["criteria"].reverse())))
+
+    def test_added_criterion(self):
+        self.assertIn("added ['AC3']", " ".join(self.errors_for(lambda p: p["criteria"].append({"id": "AC3", "text": "extra"}))))
+
+    def test_duplicate_criterion(self):
+        out = " ".join(self.errors_for(lambda p: p["criteria"].append(dict(p["criteria"][0]))))
+        self.assertIn("every criterion needs a unique id", out)
+        self.assertIn("duplicate criterion id", out)
+
+    def test_malformed_criteria(self):
+        self.assertIn("cannot be compared", " ".join(self.errors_for(lambda p: p.update(criteria=["AC1"]))))
+        self.assertIn("unsupported keys", " ".join(self.errors_for(lambda p: p["criteria"][0].update(waived=True))))
+
+    def test_wrong_task_reference(self):
+        self.assertIn("task_id differs", " ".join(self.errors_for(lambda p: p.update(task_id="T2"))))
+
+    def test_invalid_attempt_numbers(self):
+        for bad in (0, -1, True, "2", 1.5):
+            self.assertIn("attempt must be an integer >= 1", " ".join(self.errors_for(lambda p: p.update(attempt=bad))))
+
+    def test_start_rejects_malformed_and_conflicting_criteria(self):
+        for bad in ([], ["x"], [{"id": "A"}], [{"id": "A", "text": "t"}, {"id": "A", "text": "u"}], [{"id": "A", "text": "t", "command": ""}]):
+            cfile = self.tmp / "bad.json"
+            jdump(cfile, bad)
+            self.assertEqual(run("start", "T9", "--runs", self.log, "--criteria", cfile)[0], 2)
+        self.assertEqual(self.start()[0], 0)
+        self.assertEqual(self.start()[0], 0)  # identical restart is idempotent
+        self.assertEqual(self.start(PROSE)[0], 2)  # a different restart is refused
+
+    def test_start_without_criteria_is_refused(self):
+        self.assertEqual(run("start", "T1", "--runs", self.log)[0], 2)
+        self.assertFalse((self.dir / "baseline.json").exists())
+
+    def test_baseline_edit_is_detected_by_hash_and_by_the_log(self):
+        self.packet()
+        b = json.loads((self.dir / "baseline.json").read_text(encoding="utf-8"))
+        b["criteria"][1]["command"] = "true"  # a lone edit breaks the file's own hash
+        jdump(self.dir / "baseline.json", b)
+        self.assertIn("inconsistent", " ".join(self.next()["errors"]))
+        b["criteria_sha256"] = cf.criteria_sha256(b["criteria"])  # a consistent forgery is caught by the log's pin
+        jdump(self.dir / "baseline.json", b)
+        self.assertIn("runs log recorded at start", " ".join(self.next()["errors"]))
+
+    def test_canonical_form_is_stable_and_order_sensitive(self):
+        a = cf.criteria_sha256([{"id": "A", "text": "t", "command": "c"}, {"id": "B", "text": "u"}])
+        self.assertEqual(a, cf.criteria_sha256([{"command": "c", "text": "t", "id": "A", "check": "ignored"}, {"text": "u", "id": "B"}]))
+        self.assertNotEqual(a, cf.criteria_sha256([{"id": "B", "text": "u"}, {"id": "A", "text": "t", "command": "c"}]))
+        self.assertNotEqual(a, cf.criteria_sha256([{"id": "A", "text": "t", "command": "c"}, {"id": "B", "text": "u "}]))
+
+    def test_retry_that_drifts_is_refused_by_next_and_check(self):
+        nonce = self.to_verifier()
+        self.verdict_file(1, "FAIL", nonce=nonce)
+        self.assertEqual(run("retry", self.dir / "packet-a1.json", self.dir / "verdict-a1.json")[0], 0)
+        p2 = json.loads((self.dir / "packet-a2.json").read_text(encoding="utf-8"))
+        self.assertEqual(p2["criteria"], json.loads((self.dir / "packet-a1.json").read_text(encoding="utf-8"))["criteria"])
+        p2["criteria"][0]["text"] = "script prints something"
+        jdump(self.dir / "packet-a2.json", p2)
+        a = self.next()
+        self.assertEqual(a["action"], "fix_invalid")
+        self.assertIn("modified ['AC1']", " ".join(a["errors"]))
+        self.assertEqual(run("check", self.dir)[0], 2)
+
+
+class CommandOnlyGateTests(Flow):
+    """A command that exits 0 proves only that it ran. Completion needs the independent Verifier's judgement of it."""
+    MEANINGLESS = [{"id": "AC1", "text": "the parser rejects malformed input", "command": "python -c \"pass\""},
+                   {"id": "AC2", "text": "totals are correct", "command": "python -c \"import sys; sys.exit(0)\""}]
+
+    def test_meaningless_commands_pass_the_check_but_not_the_task(self):
+        self.to_verifier(self.MEANINGLESS)
+        c = json.loads((self.dir / "check-a1.json").read_text(encoding="utf-8"))
+        self.assertEqual((c["result"], c["independent"]), ("PASS", False))
+        self.assertEqual(self.end_verified()[0], 2)
+        self.assertEqual(self.next()["action"], "dispatch_verifier")
+
+    def test_verifier_cannot_pass_a_criterion_whose_command_it_judged_meaningless(self):
+        nonce = self.to_verifier(self.MEANINGLESS)
+        self.verdict_file(1, nonce=nonce, criteria=self.MEANINGLESS, meaningful=False)
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 2)
+        self.assertIn("judged not meaningful cannot support a pass", err)
+
+    def test_verifier_must_assess_every_command(self):
+        nonce = self.to_verifier(self.MEANINGLESS)
+        self.verdict_file(1, nonce=nonce, criteria=self.MEANINGLESS, assess=False)
+        self.assertIn("must assess whether it tests the criterion", self.end_verified()[2])
+
+    def test_verifier_rejecting_meaningless_evidence_yields_a_retry_not_completion(self):
+        nonce = self.to_verifier(self.MEANINGLESS)
+        data = self.verdict_file(1, "FAIL", nonce=nonce, criteria=self.MEANINGLESS, meaningful=False)
+        for r in data["criteria"]:
+            r["result"] = "unverified"
+        jdump(self.dir / "verdict-a1.json", data)
+        self.assertEqual(self.next()["action"], "retry")
+        self.assertEqual(self.end_verified()[0], 2)
+
+    def test_legitimate_command_backed_criteria_complete_with_check_and_verifier(self):
+        nonce = self.to_verifier()
+        self.verdict_file(1, nonce=nonce)
+        self.assertEqual(self.end_verified()[0], 0)
+
+    def test_failing_command_check_gets_a_verifier_and_can_never_complete_the_attempt(self):
+        bad = [{"id": "AC1", "text": "t", "command": "python -c \"import sys; sys.exit(3)\""}]
+        self.packet(bad)
+        self.report(1)
+        self.assertEqual(run("check", self.dir)[0], 0)
+        self.assertEqual(self.next()["action"], "dispatch_verifier")
+        code, out, _ = run("dispatch", self.dir)
+        self.assertIn("not a retry source", run("retry", self.dir / "packet-a1.json", self.dir / "check-a1.json")[2])
+        self.verdict_file(1, nonce=json.loads(out)["nonce"], criteria=bad)  # a PASS against the failing check
+        self.assertEqual(self.end_verified()[0], 2)
+        self.assertIn("cannot stand against a failing command check", " ".join(self.next()["errors"]))
+        code, out, _ = run("dispatch", self.dir)
+        self.verdict_file(1, "FAIL", nonce=json.loads(out)["nonce"], criteria=bad)
+        self.assertEqual(self.next()["action"], "retry")
+        self.assertEqual(self.end_verified()[0], 2)
+
+    def test_save_json_repairs_only_lone_backslashes_and_never_overwrites(self):
+        src, dest = self.tmp / "raw.txt", self.tmp / "out.json"
+        raw = 'Verifier says:\n{"note": "regex [^\\w\\s] and a real \\\\ backslash, a \\"quote\\" and \\u00e8", "n": 1}\nthanks'
+        src.write_text(raw, encoding="utf-8")
+        code, out, err = run("save-json", src, dest)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(json.loads(out)["repaired_escapes"])
+        self.assertEqual(json.loads(dest.read_text(encoding="utf-8"))["note"], 'regex [^\\w\\s] and a real \\ backslash, a "quote" and è')
+        self.assertEqual(run("save-json", src, dest)[0], 2)
+        src.write_text("no json here", encoding="utf-8")
+        self.assertEqual(run("save-json", src, self.tmp / "x.json")[0], 2)
+
+    def test_dispatch_is_refused_until_the_command_check_has_run(self):
+        self.packet()
+        self.report(1)
+        self.assertEqual(run("dispatch", self.dir)[0], 2)
+        self.assertEqual(self.next()["action"], "run_check")
+
+
+if __name__ == "__main__":
+    unittest.main()

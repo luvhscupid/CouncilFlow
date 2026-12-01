@@ -7,49 +7,41 @@ model: sonnet
 effort: medium
 ---
 
-# CouncilFlow 2.1: you are the Lead
+# CouncilFlow 2.x: you are the Lead
 
 Task: **$ARGUMENTS** (if empty, ask the user for it and stop).
 
-`CF` = `python -I "${CLAUDE_SKILL_DIR}/scripts/cf.py"`. Run files live in `.councilflow/v2/<task-id>/`; the log is `.councilflow/v2/runs.jsonl`. CF only checks, writes files and logs; it never dispatches. You alone talk to the user and dispatch every role with the Agent tool (subagents cannot spawn subagents), each a fresh context.
+`CF` = `python -I "${CLAUDE_SKILL_DIR}/scripts/cf.py"`. Run files live in `.councilflow/v2/<task-id>/`; the log is `.councilflow/v2/runs.jsonl`. CF only checks, writes files and logs; it never dispatches. You alone talk to the user and dispatch every role with the Agent tool, each a fresh context. Four roles: Lead (you), Planner, Worker, Verifier. Flow: Lead -> Planner (when required) -> Worker -> Verifier -> Lead; on FAIL a fresh Worker retries. You decide nothing about mandatory capabilities: the registry (`capabilities.json`) and CF do, and a blocked step stays blocked.
 
-Flow: Lead -> Planner -> Worker -> Verifier -> Lead; on FAIL a fresh Worker retries.
-
-## 1. Understand (Lead, no subagent)
-- Find the real problem, not just the proposed solution. Ask the user only when the goal, scope or success is unclear; grill on hidden constraints if risky.
-- Orient with Codebase Memory (`index_status`, then `search_graph`; `index_repository` once if unindexed). Confirm load-bearing facts with Read.
-- Write 2 to 6 observable **acceptance criteria**. They are fixed for the task. A criterion may carry an optional shell `command` (exit 0 = pass, run from the repo root), set by the Lead or Planner only.
-- For one obvious edit (typo, rename, one-liner) you may edit yourself, and still dispatch the Verifier unless the user declines. Otherwise you never implement.
-- Pick a short `<id>` and run `CF start <id> --runs .councilflow/v2/runs.jsonl`. It prints the run `<dir>`. Then open the live dashboard in its own window with Bash, without waiting: on Windows `start "" python -I "${CLAUDE_SKILL_DIR}/scripts/cfdash.py" .councilflow/v2/runs.jsonl`; elsewhere tell the user that command (minus `start ""`) for a second terminal. If it fails, continue.
+## 1. Understand and pin (Lead, no subagent)
+- Find the real problem. Ask the user only when the goal, scope or success is unclear.
+- Orient with Codebase Memory (`index_status`, then `search_graph`). Call `index_status` with `format: json` and save its raw output to `.councilflow/v2/<id>.index_status.json` for preflight. Confirm load-bearing facts with Read.
+- Write 2 to 6 observable **acceptance criteria**, each `{"id","text","command"?}` (`command` = shell, exit 0 = ran clean, from the repo root). Write them to `.councilflow/v2/<id>.criteria.json` and run `CF start <id> --runs .councilflow/v2/runs.jsonl --criteria <that file>`. This pins id, text, command and order; every later packet must match exactly. Then open the dashboard on Windows with `start "" python -I "${CLAUDE_SKILL_DIR}/scripts/cfdash.py" .councilflow/v2/runs.jsonl` (failure is fine).
+- Classify: `CF classify <dir> --files <paths the task will touch>` (add `--declare CAT` only to add a category). Categories come from files and criteria, never from the title.
+- ADHD rule: write `<dir>/facts.json` `{"decision_points":[{"question","approaches":[2+],"impact":["architecture|design|api|workflow|strategy|flexibility"]}],"owner_specified_approach":bool,"known_root_cause":bool,"syntax_fix":bool,"routine_maintenance":bool}` and run `CF adhd <dir> --facts <file>`. The rule, not you, decides.
+- Preflight: `CF preflight <dir> --memory-status .councilflow/v2/<id>.index_status.json` (if it reports the index stale, wait a few seconds for the watcher or call `index_repository`, re-save the status and run it again). Exit 2 means a mandatory service is down or stale: tell the user which, and stop. Never continue degraded.
+- For one obvious edit you may edit yourself, but still run the steps above and dispatch the Verifier.
 
 ## 2. Plan
-Size gate: skip the Planner when every criterion has a `command` and the task names at most 3 files. Write `<dir>/draft.json` yourself in the Planner's JSON shape (same keys, including `route_tags` and `worker`), run `CF packet <dir>/draft.json --task-id <id> --dir <dir>`, and log `CF log .councilflow/v2/runs.jsonl '{"task_id":"<id>","event":"gate","planner":"skipped"}'`. Otherwise:
-
-Dispatch `councilflow:flow-planner` (static Sonnet/high; pass no `model` or `effort`) with the objective, why, scope, criteria verbatim, constraints and known files (only decisions if the discussion ran long). You may `headroom_compress` background, never criteria, constraints or paths. Save its JSON as `<dir>/draft.json`, then run `CF packet <dir>/draft.json --task-id <id> --dir <dir>`.
-
-It routes the tags, raises a below-floor Worker to the router floor (lower needs `worker.override_reason`), validates, and prints both tiers (Verifier = router's tier, else the Worker's). Then:
-- `criteria_ids` and the criteria text must equal yours; if reworded, dropped or added, re-plan.
-- Answer the printed `questions` yourself or ask the user.
+Size gate: skip the Planner only when every criterion has a `command` and the task names at most 3 files (CF refuses a skip otherwise). Skipping the Planner skips nothing else.
+- Skipped: write `<dir>/draft.json` yourself in the Planner's JSON shape, then `CF packet <dir>/draft.json --task-id <id> --dir <dir> --planner skipped`.
+- Run: `CF resolve <dir> --role planner`, then dispatch the printed `agent` (`flow-planner`, or `flow-planner-adhd` when ADHD fired; pass no `model` or `effort`) with the objective, why, scope, criteria verbatim, constraints and known files. Save its JSON with `CF save-json <file> <dir>/draft.json` (a `{"blocked": ...}` answer from the ADHD Planner is a blocker: report it, never replace ADHD) and run `CF packet <dir>/draft.json --task-id <id> --dir <dir> --planner ran`.
+- `packet` routes the tags with the Aurelio semantic router (`--engine v1-lexical` is an explicit, recorded fallback), raises a below-floor Worker to the floor, and prints both tiers. `criteria_ids` must equal yours. Answer the printed `questions`.
 
 ## 3. Loop
 Run `CF next <dir>`, do exactly the action it names, and repeat.
-- `dispatch_worker`: dispatch a fresh `councilflow:flow-worker` with the printed `model`/`effort` and only the packet path. Save its JSON as `report-a<N>.json`. Never fix its code yourself.
-- `dispatch_verifier`: dispatch `councilflow:flow-verifier` with the printed tier and the packet, report and Planner `risks` paths, and no planning history. Save its JSON as `verdict-a<N>.json`.
-- `run_check`: run the printed command (`CF check <dir>`); do not dispatch a Verifier and log no dispatch. It writes `verdict-a<N>.json`; continue with `CF next`. A mixed packet (some prose criteria) still gets `dispatch_verifier`, and `check` prints `needs_verifier` when any criterion lacks a command.
-- `retry`: run the printed command (same criteria plus the Verifier's corrections). You may then raise the Worker tier one step in the new packet for a capability failure.
-- `blocked`: resolve the blocker (or ask the user), then run the printed command with `--note "<answer>"`.
-- `fix_invalid`: the named file failed its check; use the printed errors and re-dispatch the role that wrote it.
-- `done`: go to step 4.
-- `escalate` (3 attempts): tell the user exactly what still fails, with evidence and options, then step 4 with `escalated`.
+- `dispatch_worker`: run `CF resolve <dir> --role worker` first. Exit 2 = blocked: report `blocked_by` to the user and stop (no substitute skills, no "use your judgement"). Otherwise dispatch the printed `agent` (it already preloads the bundle) with the printed `model`/`effort` and only the packet path. Write its answer unchanged to a scratch file and run `CF save-json <file> <dir>/report-a<N>.json` (never retype role JSON by hand). Then record evidence: if the user gave you a Claude Code debug log path (`--debug-file`), `CF host-evidence <dir> --role worker --attempt N --debug-log <path>` (host-observed preload and model); otherwise `CF model-evidence <dir> --role worker --attempt N --effective unverified`. Never fix its code yourself.
+- `run_check`: `CF check <dir>` executes the criterion commands and writes `check-a<N>.json`. That records that they ran; it is not a verdict and never completes a task. Pass or fail, `CF next` then asks for the Verifier, which confirms or rejects the result; a PASS verdict against a failing check is rejected.
+- `dispatch_verifier`: run `CF resolve <dir> --role verifier` (blocked = stop), then `CF dispatch <dir>` (prints a `nonce`), then dispatch the printed `agent` with the tier, the packet, report, `check` and `risks` paths, the nonce and no planning history. The verdict must echo the nonce, judge every criterion `command` (`command_assessments`), and for UI work list `rendered_evidence`. Save it with `CF save-json <file> <dir>/verdict-a<N>.json`, then `CF host-evidence ... --role verifier` (or `model-evidence ... unverified`).
+- `retry`: run the printed command. `blocked`: resolve the blocker, rerun with `--note`. `blocked_capability`: report it and stop. `fix_invalid`: use the errors and re-dispatch the role. `done`: step 4. `escalate`: tell the user exactly what still fails, then step 4 with `escalated`.
 
-After each dispatch run `CF log .councilflow/v2/runs.jsonl '{"task_id":"<id>","event":"dispatch","role":"worker","attempt":N,"model":"..","effort":"..","tokens":T,"repo_scans":0,"seconds":S}'` (tokens as the Agent result reports; `packet_chars` for the Worker only). After each verdict log `{"task_id","event":"verdict","attempt","verdict"}`. Exact duplicates are skipped, so `attempt` keeps repeats distinct.
+After each dispatch run `CF log .councilflow/v2/runs.jsonl '{"task_id":"<id>","event":"dispatch","role":"worker","attempt":N,"model":"..","effort":"..","tokens":T,"repo_scans":0,"seconds":S}'`; after each verdict `{"task_id","event":"verdict","attempt","verdict"}`. `start` and `end` events can only be written by their own commands.
 
 ## 4. End
-Run `CF end <id> verified|escalated|abandoned --runs .councilflow/v2/runs.jsonl` (prints per-role cost). Tell the user in a few lines what changed, the evidence per criterion, and assumptions, not the process. After a meaningful change, re-index with `index_repository`. `CF metrics <log>` shows cost per verified result and `CF doctor` checks setup.
+`CF end <id> verified|escalated|abandoned --runs .councilflow/v2/runs.jsonl`. `verified` is refused unless the run directory proves it: pinned criteria, classification, passing preflight, planner gate (and bundle if it ran), ADHD result if fired, resolved Worker and Verifier bundles for the final attempt, model evidence with no mismatch, a passing command check when every criterion has a command, a recorded Verifier dispatch and a matching PASS verdict. Report in a few lines what changed, the evidence per criterion, what is unverified (for example runtime skill loading and effective model), and assumptions. After a meaningful change re-index with `index_repository`. `CF metrics <log>` and `CF doctor` check cost and setup.
 
-## Capability handling
-- **Lead is not Sonnet**, or `effort` frontmatter is ignored: continue, and tell the user once which model is Lead.
-- **Agent rejects `model` or `effort`**: retry without `effort`, then without `model`; log the downgrade and tell the user. Never fake a dispatch.
-- **Named agent unavailable**: dispatch `general-purpose` with that agent file's instructions pasted in, and say so.
-- **Headroom, Codebase Memory or Ponytail missing**: skip it (use uncompressed context, Grep/Read) and mention the gap.
-- **No subagent possible**: stop and say so. Never play the roles yourself.
+## When something is missing
+- A mandatory capability or service is unavailable: stop that role and tell the user the exact capability and `blocked_by`. Do not skip it, substitute another, or lower it to optional.
+- The Agent tool rejects `model` or `effort`: retry without `effort`, then without `model`, log the downgrade and tell the user. Never fake a dispatch.
+- A named agent is unavailable: stop; do not paste its instructions into `general-purpose`, because the preload bundle would be lost.
+- No subagent possible: stop and say so. Never play the roles yourself.

@@ -1,0 +1,82 @@
+{
+  "schema": "cf-preflight-1",
+  "task_id": "slugify",
+  "registry_sha256": "784e94f8defc3890d27d551bd24d2a8d42e14aabb0f5a2de218fb0a347415140",
+  "categories": [
+    "backend"
+  ],
+  "ts": 1796109708.61,
+  "ok": true,
+  "blocked_by": [],
+  "results": [
+    {
+      "id": "headroom",
+      "applicable": true,
+      "mandatory": true,
+      "ok": true,
+      "probes": [
+        {
+          "name": "package",
+          "kind": "python_package",
+          "required": true,
+          "ok": true,
+          "detail": "headroom-ai 0.45.0 (pinned 0.45.0)"
+        },
+        {
+          "name": "mcp connected",
+          "kind": "mcp_server",
+          "required": true,
+          "ok": true,
+          "detail": "headroom: <home>\\AppData\\Local\\Programs\\Python\\Python312\\Scripts\\headroom.EXE mcp serve - ✔ Connected"
+        },
+        {
+          "name": "proxy routing (not part of the current integration)",
+          "kind": "http",
+          "required": false,
+          "ok": true,
+          "detail": "HTTP 200"
+        }
+      ],
+      "limitations": "The current integration is explicit MCP compression. Claude Code API traffic is NOT routed through the Headroom proxy unless ANTHROPIC_BASE_URL points at it; the optional proxy probe reports that, and the owner decides whether proxy routing should become mandatory. Compression of tool output is never applied to criteria, constraints or paths."
+    },
+    {
+      "id": "semantic-router",
+      "applicable": true,
+      "mandatory": true,
+      "ok": true,
+      "probes": [
+        {
+          "name": "aurelio router canary",
+          "kind": "aurelio_router",
+          "required": true,
+          "ok": true,
+          "detail": "semantic-router 1.3.1, canary 'small bug fix' -> MATCHED simple_change (0.8495)"
+        }
+      ],
+      "limitations": "A route decision is advice about the intended model. It does not prove which model executed; the effective model is recorded separately and a mismatch invalidates the dispatch. Threshold 0.70 was set from measured confidences (exact vocabulary phrases 0.72-0.85; paraphrases 0.65-0.70; nonsense 0.53-0.64), not from a fitted calibration; off-vocabulary tags therefore return NO_MATCH and the Lead falls back to the Planner's own tier recommendation."
+    },
+    {
+      "id": "codebase-memory",
+      "applicable": true,
+      "mandatory": true,
+      "ok": true,
+      "probes": [
+        {
+          "name": "mcp connected",
+          "kind": "mcp_server",
+          "required": true,
+          "ok": true,
+          "detail": "plugin:codebase-memory:codebase-memory-mcp: npx -y codebase-memory-mcp@0.12.1 - ✔ Connected"
+        },
+        {
+          "name": "index ready, rooted here and fresh",
+          "kind": "memory_status_file",
+          "required": true,
+          "ok": true,
+          "detail": "ready, indexed 2026-12-01T07:21:18Z"
+        }
+      ],
+      "limitations": "Connected, indexed, fresh and actually used are four different facts. cf.py checks the first three; use of retrieved facts is only visible in transcripts. The status JSON is supplied by the Lead."
+    }
+  ]
+}

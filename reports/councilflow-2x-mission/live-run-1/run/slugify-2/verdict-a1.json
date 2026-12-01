@@ -1,0 +1,23 @@
+{"task_id":"slugify-2","attempt":1,"nonce":"5eb285e5fd1ab4015e7bf489af3ba450","verdict":"PASS",
+"criteria":[
+{"id":"AC1","result":"pass","evidence":"AC1 command rerun, exit 0; slugify at textutil.py (end of file)"},
+{"id":"AC2","result":"pass","evidence":"AC2 command rerun, exit 0; _clean turns '_' into space and collapses whitespace"},
+{"id":"AC3","result":"pass","evidence":"AC3 command rerun, exit 0; NFKD + ascii ignore in slugify"}],
+"command_assessments":[
+{"id":"AC1","meaningful":true,"reason":"assert on exact output; fails if punctuation is not dropped or the join is wrong"},
+{"id":"AC2","meaningful":true,"reason":"exact-equality assert on underscores, repeated spaces and trimmed ends; would fail if any of those were mishandled"},
+{"id":"AC3","meaningful":true,"reason":"non-ASCII input with an exact expected slug; fails without transliteration"}],
+"commands":[
+{"cmd":"AC1 python -c assert slugify('Hello, World!')=='hello-world'","exit":0},
+{"cmd":"AC2 python -c assert slugify('  a__b   c ')=='a-b-c'","exit":0},
+{"cmd":"AC3 python -c assert slugify('Cr\u00e8me Br\u00fbl\u00e9e')=='creme-brulee'","exit":0},
+{"cmd":"python -m unittest discover -s tests (5 tests, OK)","exit":0},
+{"cmd":"title_case old (git show HEAD:textutil.py) vs new on 7 inputs: it's a test, whitespace, punctuation, underscore, quotes, empty, accented","exit":0}],
+"regressions":[],
+"corrections":[],
+"optional":[
+"Scope: only textutil.py is modified and tests/test_slugify.py is new. Both are in scope. No second helper was added.",
+"Deviation from the instruction wording: _clean() takes an opt-in strip_punct flag instead of always dropping punctuation. This is needed to keep title_case unchanged, which the constraints require. The Worker disclosed it.",
+"title_case output is identical to HEAD on every input I compared, including \"it's a test\" -> \"It's A Test\".",
+"Edge case: slugify('test-x') gives 'testx'. An in-word hyphen is glued, not split, because [^\w\s'] deletes it. Likely unwanted for a slug, and no criterion covers it. Consider replacing punctuation with a space in slugify.",
+"The _clean docstring and the regex are long one-liners. Slightly hard to read."]}

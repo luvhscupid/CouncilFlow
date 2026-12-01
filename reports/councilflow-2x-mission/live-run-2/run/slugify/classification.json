@@ -1,0 +1,23 @@
+{
+  "schema": "cf-classification-1",
+  "task_id": "slugify",
+  "criteria_sha256": "2e0d7d60671cad028e396dd9c121bfbf217f5df485273aaa5a09af1de22f146e",
+  "files": [
+    "tests/test_title.py",
+    "textutil.py"
+  ],
+  "declared": [],
+  "categories": [
+    "backend"
+  ],
+  "components": [
+    "backend"
+  ],
+  "signals": {
+    "files": [
+      "backend"
+    ],
+    "criteria_text": [],
+    "declared": []
+  }
+}

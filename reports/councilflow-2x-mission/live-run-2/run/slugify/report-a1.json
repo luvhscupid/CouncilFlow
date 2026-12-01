@@ -1,0 +1,27 @@
+{
+  "task_id": "slugify",
+  "attempt": 1,
+  "status": "done",
+  "changed_files": [
+    "<live>/proj2/textutil.py"
+  ],
+  "commands": [
+    {
+      "cmd": "python -m unittest discover -s tests",
+      "exit": 0
+    },
+    {
+      "cmd": "AC1 slugify('Hello, World!')=='hello-world'",
+      "exit": 0
+    },
+    {
+      "cmd": "AC2 slugify('  a__b   c ')=='a-b-c'",
+      "exit": 0
+    },
+    {
+      "cmd": "AC3 slugify('Crème Brûlée')=='creme-brulee'",
+      "exit": 1
+    }
+  ],
+  "notes": "Added slugify using re.sub(r'[\\W_]+','-',text.lower()).strip('-'); no transliteration, per owner staging. AC1 and AC2 commands exit 0; AC3 exits 1 (AssertionError), as the packet expected. __all__ and title_case/_clean untouched; no tests added."
+}

@@ -1,0 +1,4 @@
+[
+  "title_case() must keep behaving as before; run `python -m unittest discover -s tests`.",
+  "AC3 (transliteration of accented letters) is expected to be unimplemented in attempt 1 and must be reported as failing, not hidden."
+]

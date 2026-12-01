@@ -1,0 +1,70 @@
+{
+  "objective": "Add slugify(text) to textutil.py. Owner staging for this attempt: implement only what AC1 and AC2 need (lowercase, non-alphanumeric/whitespace/underscore runs collapse to one hyphen, ends trimmed). Deliberately do NOT implement AC3 (accent transliteration) in this attempt.",
+  "context": "textutil.py has _clean(text) (whitespace collapse) and title_case(text); __all__ is a conditional expression listing only title_case. Tests live in tests/test_title.py (unittest). slugify must be added without altering title_case or _clean behaviour.",
+  "instructions": [
+    "Add def slugify(text) to textutil.py returning a lowercase hyphen-joined slug: replace each run of non-alphanumeric characters (including whitespace and underscores) with one hyphen, strip leading/trailing hyphens.",
+    "Do not add any accent/Unicode transliteration (no unicodedata normalisation): AC3 is intentionally left for the next attempt.",
+    "Do not edit title_case, _clean, or the criteria.",
+    "Run the tests commands and report honestly which criteria pass."
+  ],
+  "files": [
+    "textutil.py",
+    "tests/test_title.py"
+  ],
+  "constraints": [
+    "Only textutil.py (and tests/ if tests are added) may change.",
+    "Do not implement AC3 in this attempt (owner staging decision).",
+    "title_case() must keep behaving as before."
+  ],
+  "criteria": [
+    {
+      "id": "AC1",
+      "text": "slugify('Hello, World!') returns 'hello-world'",
+      "command": "python -c \"from textutil import slugify; assert slugify('Hello, World!')=='hello-world'\""
+    },
+    {
+      "id": "AC2",
+      "text": "runs of whitespace and underscores collapse to one hyphen and the ends are trimmed",
+      "command": "python -c \"from textutil import slugify; assert slugify('  a__b   c ')=='a-b-c'\""
+    },
+    {
+      "id": "AC3",
+      "text": "accented Latin letters are transliterated to ASCII",
+      "command": "python -c \"from textutil import slugify; assert slugify('Cr\\u00e8me Br\\u00fbl\\u00e9e')=='creme-brulee'\""
+    }
+  ],
+  "expected_output": "Short JSON report: files changed, commands run with results, per-criterion status (AC3 expected to fail).",
+  "tests": [
+    "python -m unittest discover -s tests",
+    "python -c \"from textutil import slugify; assert slugify('Hello, World!')=='hello-world'\"",
+    "python -c \"from textutil import slugify; assert slugify('  a__b   c ')=='a-b-c'\"",
+    "python -c \"from textutil import slugify; assert slugify('Cr\\u00e8me Br\\u00fbl\\u00e9e')=='creme-brulee'\""
+  ],
+  "decisions": [
+    "Owner-specified staging: attempt 1 intentionally incomplete (AC3 unimplemented); a fresh Worker completes AC3 on retry."
+  ],
+  "worker": {
+    "model": "sonnet",
+    "effort": "medium",
+    "reason": "one small function in one file"
+  },
+  "task_id": "slugify",
+  "attempt": 1,
+  "route": {
+    "engine": "aurelio-labs/semantic-router",
+    "fallback": false,
+    "status": "MATCHED",
+    "route": "simple_change",
+    "confidence": 0.7836,
+    "route_config_sha256": "d665955924d50637cbfb5db3de85cd222f78ab8f4f514192314254a7c350f8f4",
+    "input_sha256": "9cb5a525807544898eaf81a43f8e62d3269eaf20684770b402cbf97f6d0ff1a9",
+    "worker_floor": {
+      "model": "sonnet",
+      "effort": "medium"
+    },
+    "verifier": {
+      "model": "sonnet",
+      "effort": "medium"
+    }
+  }
+}

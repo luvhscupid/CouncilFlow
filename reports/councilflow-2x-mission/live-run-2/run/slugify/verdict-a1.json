@@ -1,0 +1,73 @@
+{
+  "task_id": "slugify",
+  "attempt": 1,
+  "nonce": "a9d6b827128b8718d9b63a0d32ce54b9",
+  "verdict": "FAIL",
+  "criteria": [
+    {
+      "id": "AC1",
+      "result": "pass",
+      "evidence": "python -c slugify('Hello, World!')=='hello-world' exit 0 (own rerun); textutil.py slugify uses re.sub(r\"[\\W_]+\",\"-\",text.lower()).strip(\"-\")"
+    },
+    {
+      "id": "AC2",
+      "result": "pass",
+      "evidence": "python -c slugify('  a__b   c ')=='a-b-c' exit 0 (own rerun); also slugify('---') and slugify('') return ''"
+    },
+    {
+      "id": "AC3",
+      "result": "fail",
+      "evidence": "python -c slugify('Crème Brûlée')=='creme-brulee' exit 1 AssertionError. This is the owner-staged, intentionally unimplemented criterion, and the Worker reported it honestly."
+    }
+  ],
+  "command_assessments": [
+    {
+      "id": "AC1",
+      "meaningful": true,
+      "reason": "The assert would fail if lowercasing or punctuation-to-hyphen collapsing were wrong. It checks an exact output string."
+    },
+    {
+      "id": "AC2",
+      "meaningful": true,
+      "reason": "The input has underscores, a whitespace run and padded ends. A wrong collapse or missing strip would change the output and fail the assert. The check is weaker on the underscore-and-space mix and on ends that are punctuation."
+    },
+    {
+      "id": "AC3",
+      "meaningful": true,
+      "reason": "The assert fails unless accents are transliterated, and it does fail now. It correctly reflects that the criterion is unmet."
+    }
+  ],
+  "commands": [
+    {
+      "cmd": "python -m unittest discover -s tests",
+      "exit": 0
+    },
+    {
+      "cmd": "AC1 command",
+      "exit": 0
+    },
+    {
+      "cmd": "AC2 command",
+      "exit": 0
+    },
+    {
+      "cmd": "AC3 command",
+      "exit": 1
+    }
+  ],
+  "regressions": [],
+  "corrections": [
+    {
+      "criterion": "AC3",
+      "fix": "Transliterate accented Latin letters to ASCII before the non-alphanumeric collapse. For example, unicodedata.normalize('NFKD', text).encode('ascii','ignore').decode(). This is the planned work for the next attempt. Keep title_case and _clean unchanged.",
+      "location": "textutil.py:17",
+      "repro": "python -c \"from textutil import slugify; assert slugify('Crème Brûlée')=='creme-brulee'\""
+    }
+  ],
+  "optional": [
+    "The existing __all__ conditional expression (if False else ...) still omits slugify, which is pre-existing. Decide whether to export slugify in the next attempt.",
+    "No tests were added to tests/test_title.py for slugify. The AC commands are the only coverage.",
+    "git warns that LF will be replaced by CRLF in textutil.py. This is harmless.",
+    "Scope held: only textutil.py changed (plus untracked .councilflow/), and title_case and _clean are untouched. The unittest suite passes (2 tests OK)."
+  ]
+}

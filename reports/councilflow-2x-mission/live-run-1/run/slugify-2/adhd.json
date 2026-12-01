@@ -1,0 +1,10 @@
+{
+  "schema": "cf-adhd-1",
+  "task_id": "slugify-2",
+  "trigger": false,
+  "reason": "not triggered: owner_specified_approach",
+  "decision_points": [],
+  "blockers": [
+    "owner_specified_approach"
+  ]
+}

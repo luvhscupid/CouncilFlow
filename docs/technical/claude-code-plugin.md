@@ -1,5 +1,9 @@
 # Claude Code plugin
 
+> This page describes the historical v1 `/councilflow:run` prototype (five roles, frozen).
+> The 2.x four-role workflow, `/councilflow:flow`, is documented in
+> [docs/councilflow-2.0.md](../councilflow-2.0.md).
+
 The Claude Code plugin packages CouncilFlow as a `/councilflow:run` command. One real calc-001
 smoke test completed **VERIFIED_ACCEPT**. Actual native Planner, Worker, Tester and
 Reviewer sessions were observed; the full 11-message sequence validated.

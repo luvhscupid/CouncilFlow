@@ -1,0 +1,5 @@
+[
+  "Known risk: extending _clean() can change title_case(). Verifier must independently run python -m unittest discover -s tests and compare with the pre-change result (2 tests, OK), and spot check title_case(\"it's a test\") == \"It's A Test\".",
+  "Dropping punctuation may glue or split words wrongly (e.g. hyphens, apostrophes) in slugify.",
+  "Verifier should confirm no second helper was added and only textutil.py/tests changed."
+]

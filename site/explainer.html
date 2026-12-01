@@ -48,7 +48,7 @@
       <p class="eyebrow">01 / What is CouncilFlow?</p>
       <h1 id="intro-h">One AI isn't an engineering team. CouncilFlow makes it one.</h1>
       <p class="lede">CouncilFlow is an installable agent workflow <strong>skill</strong> (packaged as a plugin where the host supports it) that coordinates specialized AI roles through a structured workflow. Instead of asking one agent to plan, implement, test and judge its own work, it separates those responsibilities into distinct roles.</p>
-      <p>It runs inside the coding agent you already use, with that host's models, tools, permissions and native delegation. The roles are workflow responsibilities, not separate servers. The current implementation is Codex-native; Claude Code support is a possible extension and is not verified.</p>
+      <p>It runs inside the coding agent you already use, with that host's models, tools, permissions and native delegation. The roles are workflow responsibilities, not separate servers. v1 is the frozen legacy Codex-native skill; 2.x is a Claude Code plugin with four roles, and Codex support for 2.x is a possible future extension.</p>
 
       <div class="intro-stage js-only">
         <ol class="chain stage-view" id="intro-chain" aria-label="Role chain, in order"></ol>
@@ -237,7 +237,7 @@
 
       <ol class="rpath" id="route-path" aria-label="Routing path">
         <li data-step="0"><b>Planner route_tags</b><span id="rp-tag">a phrase from the vocabulary</span></li>
-        <li data-step="1"><b>Router</b><span>lexical, deterministic, hashed decision; vector (FastEmbed) mode optional</span></li>
+        <li data-step="1"><b>Router</b><span>2.x: Aurelio Labs semantic-router (FastEmbed, offline, threshold 0.70); v1's lexical router only as an explicit, recorded fallback</span></li>
         <li data-step="2" class="rp-routes"><b>Route</b>
           <span class="rp-names"><i data-route="simple_change">simple_change</i> <i data-route="standard_feature">standard_feature</i> <i data-route="high_risk">high_risk</i> <i data-route="hard_reasoning">hard_reasoning</i> <i data-route="NO_MATCH">NO_MATCH</i></span>
         </li>
@@ -359,9 +359,9 @@ criteria: AC1 pass  AC2 unverified                         ▸ invalid PASS</pre
       </details>
 
       <details id="dd-skip">
-        <summary>The 2.2 size gate <span class="chip chip-exp">Experimental</span></summary>
-        <p>When every criterion has a shell command and the task names at most 3 files, the Lead skips the Planner and writes the draft itself. When every criterion has a command, <code>cf.py check</code> runs them and writes the verdict, so no model Verifier is dispatched. A mixed packet still goes to the Verifier. The gate is in the code; whether it saves anything has not been measured.</p>
-<pre class="ascii">all criteria have commands?  ── yes ──▸ cf.py check (no model Verifier)
+        <summary>The size gate <span class="chip chip-exp">Experimental</span></summary>
+        <p>When every criterion has a shell command and the task names at most 3 files, the Lead skips the Planner and writes the draft itself. Nothing else is skipped. <code>cf.py check</code> runs the commands and records what they returned, but that is not a verdict: the independent Verifier still judges whether each command really tests its criterion, and the task completes only with both. (2.2 let a passing check replace the Verifier; that shortcut is removed.)</p>
+<pre class="ascii">all criteria have commands?  ── yes ──▸ cf.py check  ──▸ Verifier (always)
   … and at most 3 files?     ── yes ──▸ skip the Planner</pre>
         <button type="button" class="btn btn-quiet" data-act="show" data-target="architecture" data-flow="v2" data-agent="verifier">Show in diagram</button>
       </details>
@@ -406,7 +406,7 @@ criteria: AC1 pass  AC2 unverified                         ▸ invalid PASS</pre
         <li>Restart the agent if needed, then run <code>$council-flow &lt;your coding goal&gt;</code>.</li>
       </ol>
       <p>The 2.x plugin lives in <code>plugins/councilflow/</code> and is invoked as <code>/councilflow:flow &lt;task&gt;</code>. Full steps: <a href="../README.md">README, Install in another repository</a>.</p>
-      <p class="caption">Status: Codex is the currently supported host. Claude Code support is a possible extension and is not verified. 2.x has one real run so far; the live retry path and the 2.1 helper commands are unproven in a live run, and no savings have been measured.</p>
+      <p class="caption">Status: v1 runs on Codex (frozen). 2.x runs on Claude Code; Codex support for 2.x is not implemented. 2.x has one real run so far; the live retry path and the 2.1 helper commands are unproven in a live run, and no savings have been measured.</p>
 
       <ul class="linkgrid">
         <li><a href="../README.md"><b>README</b><span>What it is, install, testing</span></a></li>

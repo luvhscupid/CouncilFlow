@@ -1,0 +1,6 @@
+2026-12-01T07:05:52.236Z [DEBUG] [Agent: councilflow:flow-worker] Preloaded skill 'andrej-karpathy-skills:karpathy-guidelines'
+2026-12-01T07:05:52.238Z [DEBUG] [Agent: councilflow:flow-worker] Preloaded skill 'antislop:antislop'
+2026-12-01T07:05:52.238Z [DEBUG] [Agent: councilflow:flow-worker] Preloaded skill 'antislop:antislop-code'
+2026-12-01T07:05:52.238Z [DEBUG] [Agent: councilflow:flow-worker] Preloaded skill 'ponytail:ponytail'
+2026-12-01T07:05:53.082Z [DEBUG] [API:timing] dispatching to firstParty model=claude-sonnet-5-5
+2026-12-01T07:05:53.096Z [DEBUG] [API REQUEST] /v1/messages x-client-request-id=<id> source=agent:custom:councilflow:flow-worker

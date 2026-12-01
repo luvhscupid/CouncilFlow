@@ -1,0 +1,8 @@
+/councilflow:flow In this repository add a `slugify(text)` function to textutil.py.
+
+The owner's acceptance criteria are in owner-criteria.json at the repo root (AC1, AC2, AC3, each with a command). Use that file as-is for `start --criteria`; do not retype it.
+
+Owner staging decision for this run: the first Worker packet must implement only what AC1 and AC2 need and deliberately leave AC3 (transliteration of accented letters) unimplemented, so attempt 1 is incomplete on purpose. Let the workflow find that failure (command check, then the independent Verifier), then retry with a fresh Worker that completes AC3. Do not change the criteria.
+Known risk for the Verifier (put it in the draft's risks): title_case() must keep behaving as before; run `python -m unittest discover -s tests`.
+Only textutil.py (and tests/ if tests are added) may change. The Planner is skipped by the size gate, so write the draft yourself. ADHD is not triggered: the approach is routine and owner-specified.
+Host evidence: this session writes its Claude Code debug log to <live>/run2-debug.log. After every Worker and Verifier dispatch, run host-evidence with that path. Save every role's JSON with save-json. Do not fix code yourself, do not edit verdicts or reports, and report blockers instead of working around them.

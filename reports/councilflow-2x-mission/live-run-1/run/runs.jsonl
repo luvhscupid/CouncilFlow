@@ -1,0 +1,6 @@
+{"criteria_sha256": "c1bdd5ca21fe799fd7473f3860bc633f7777f12106d4bcbe6fca9b60b7ead1bf", "event": "start", "task_id": "slugify-1", "ts": 1796108998.71}
+{"event": "end", "outcome": "abandoned", "regressions": [], "seconds": 149.7, "task_id": "slugify-1", "ts": 1796109148.448}
+{"criteria_sha256": "763af4517ecbaeaaa8e1fdd75c46683b1a7a860f394426e1975d29cba151ed38", "event": "start", "task_id": "slugify-2", "ts": 1796109148.943}
+{"attempt": 1, "effort": "medium", "event": "dispatch", "model": "sonnet", "repo_scans": 0, "role": "worker", "seconds": 25, "task_id": "slugify-2", "tokens": 51733, "ts": 1796109257.854}
+{"attempt": 1, "effort": "medium", "event": "dispatch", "model": "sonnet", "repo_scans": 0, "role": "verifier", "seconds": 24, "task_id": "slugify-2", "tokens": 37261, "ts": 1796109328.613}
+{"attempt": 1, "event": "verdict", "task_id": "slugify-2", "ts": 1796109329.05, "verdict": "PASS"}

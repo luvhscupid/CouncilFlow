@@ -1,0 +1,11 @@
+{
+  "schema": "cf-dispatch-1",
+  "task_id": "slugify",
+  "attempt": 2,
+  "role": "verifier",
+  "nonce": "fd6432fa2c79ef11fc59222aa620a5df",
+  "packet_sha256": "9823171e355c5ba70f549deb771523ac66a494e9badf59b96ba8567db5a545b2",
+  "report_sha256": "84e72173c97654a1768895626f17151b8b1b82688cf58ba1b1b933d63a8afeb6",
+  "check_sha256": "3ad8473c1b63bbdbb191968932c2eca8c0229fd6770d242ad9d41ba3f2f7e78f",
+  "issued_ts": 1796109853.581
+}

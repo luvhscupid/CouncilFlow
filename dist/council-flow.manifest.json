@@ -1,7 +1,7 @@
 {
   "archive": "dist/council-flow.zip",
-  "sha256": "8cba04f141f1b0b7285595eb89bc35bd3b21a7ba0a1fa6620b9c3c6aae5b7198",
-  "entries": 257,
+  "sha256": "0b8bb1d50b37a56c2235b50d2443bfb5c7b940a0a887cfea24f03d0115c53ac3",
+  "entries": 260,
   "files": [
     {
       "path": ".agents/skills/council-flow/SKILL.md",
@@ -230,13 +230,13 @@
     },
     {
       "path": "AGENTS.md",
-      "size": 2460,
-      "sha256": "f58500677d8052dcbc48ff1f5259bf2686cc81cd5d89d2e71cd89948e71109ac"
+      "size": 3049,
+      "sha256": "36c4a2480b69c4095b013b0afda11c1fee659567cf45ee1e91ff3e6d6e6bd0c7"
     },
     {
       "path": "README.md",
-      "size": 9806,
-      "sha256": "23ff79e5452ddb51806a4c31d536e75ebc92ee870ec2c5d597399ac8a229834f"
+      "size": 10411,
+      "sha256": "77caa0dd466600d120ddb6af35b3cf68d3652f62023268ae2d1a3df867ef3545"
     },
     {
       "path": "RELEASE.md",
@@ -675,8 +675,8 @@
     },
     {
       "path": "docs/technical/claude-code-plugin.md",
-      "size": 1968,
-      "sha256": "c03c51c5f311ba8908d7d5549c23a95efd1035d27d9199b24a90a27fe495d4b1"
+      "size": 2180,
+      "sha256": "6adbf914ea4fbf510b6c50ebf597ced3f14874954304b6d199fa8dc7fa514e82"
     },
     {
       "path": "docs/technical/codebase-memory.md",
@@ -690,8 +690,8 @@
     },
     {
       "path": "docs/technical/host-packages.md",
-      "size": 1647,
-      "sha256": "ecd4eb0378808be0f6f30675e6dcdbea80e2ff0e09f8982c0e5bb503cdde1a46"
+      "size": 2354,
+      "sha256": "04abb25aced67501048888a332bcf35da7864823753a46425ced1b72a496d477"
     },
     {
       "path": "docs/technical/multi-agent-evolution.md",
@@ -1064,6 +1064,11 @@
       "sha256": "e54788dc453169f786e54bcd02ea08b376c4312b19a2eab7d3e5c9e1f02fa9f8"
     },
     {
+      "path": "tests/fixtures/claude-debug-subagent-excerpt.log",
+      "size": 663,
+      "sha256": "efc7d83d0b24bef81c9a27a3fab289ba2b6845b738797d8a94b85a1b1fac1156"
+    },
+    {
       "path": "tests/fixtures/owner-version-original.txt",
       "size": 260,
       "sha256": "e0ec215cf548c73f98063b22127e99fccd4b4f80afae3a805beb38bb58e0d79d"
@@ -1154,6 +1159,16 @@
       "sha256": "91821708320d485fb1fff14c5de68ce64036b5b129627ede2795de13c8faf55e"
     },
     {
+      "path": "tests/test_flow_capabilities.py",
+      "size": 44641,
+      "sha256": "4db500d0a817a48d68d211472773969254873d25fcc2a1869138bef503e8b61f"
+    },
+    {
+      "path": "tests/test_flow_integrity.py",
+      "size": 29149,
+      "sha256": "07de60ae997a787589616478c1af4b998d7a9bff8ca2680561ff8c440413a380"
+    },
+    {
       "path": "tests/test_manager_upgrade.py",
       "size": 9456,
       "sha256": "82da3467f24aea6d1a49f3e99d5a1d0a5a507d16dbd3af553d51d0385017a871"
@@ -1235,8 +1250,8 @@
     },
     {
       "path": "tests/test_routing_encoders.py",
-      "size": 2665,
-      "sha256": "5ff73656aeedd6c50a4273347fed2ec061d49c12ebe76247d484c41c21e0cdbc"
+      "size": 3117,
+      "sha256": "77de770d0d1f1543fd365c982216c798d220efbe6781aecae17e39f974aecb9c"
     },
     {
       "path": "tests/test_sequence_split.py",

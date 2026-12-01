@@ -1,0 +1,35 @@
+{
+  "schema": "cf-check-1",
+  "task_id": "slugify-2",
+  "attempt": 1,
+  "kind": "command_check",
+  "verified_by": "cf.py check",
+  "independent": false,
+  "result": "PASS",
+  "criteria": [
+    {
+      "id": "AC1",
+      "command": "python -c \"from textutil import slugify; assert slugify('Hello, World!')=='hello-world'\"",
+      "exit": 0,
+      "result": "pass",
+      "evidence": "exit 0: "
+    },
+    {
+      "id": "AC2",
+      "command": "python -c \"from textutil import slugify; assert slugify('  a__b   c ')=='a-b-c'\"",
+      "exit": 0,
+      "result": "pass",
+      "evidence": "exit 0: "
+    },
+    {
+      "id": "AC3",
+      "command": "python -c \"from textutil import slugify; assert slugify('Cr\\u00e8me Br\\u00fbl\\u00e9e')=='creme-brulee'\"",
+      "exit": 0,
+      "result": "pass",
+      "evidence": "exit 0: "
+    }
+  ],
+  "corrections": [],
+  "packet_sha256": "c4f3e709939cc25f8f02a3fe88ed5d119f6aba35113b397f0c553822b30512a5",
+  "report_sha256": "70f0126fe353ab2469f6f11139db4507c8122b2ac4c58e79383aa1b7d8ac66cd"
+}

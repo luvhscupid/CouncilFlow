@@ -1,0 +1,12 @@
+{
+  "schema": "cf-model-1",
+  "task_id": "slugify",
+  "role": "verifier",
+  "attempt": 2,
+  "intended": "sonnet",
+  "router_route": "simple_change",
+  "router_engine": "aurelio-labs/semantic-router",
+  "effective": "claude-sonnet-5-5",
+  "source": "host debug log line 1083",
+  "status": "match"
+}

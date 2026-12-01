@@ -1,0 +1,803 @@
+"""CouncilFlow 2.x mandatory-capability enforcement tests (offline).
+
+Registry, skills and agents are throwaway fixtures built by test_flow_integrity.make_env and driven through the
+real resolver, probes and CLI. Nothing here hard-codes an infrastructure pass. The last class checks the real
+registry in this repository and environment.
+"""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+import test_flow_integrity as ti
+from test_flow_integrity import cf, jdump, run, sha
+
+cfcaps = cf.cfcaps
+ROOT = ti.ROOT
+
+
+def jload(p):
+    return json.loads(Path(p).read_text(encoding="utf-8"))
+
+
+class CapCase(ti.Flow):
+    DOC = [{"id": "AC1", "text": "the readme explains the flag"}]
+    PAGE = [{"id": "AC1", "text": "the page shows the heading", "command": "python -c \"pass\""}]
+    criteria = ti.CRITERIA
+
+    def classify(self, files=("a.py",), declare=()):
+        if not (self.dir / "baseline.json").exists():
+            self.start(self.criteria)
+        return run("classify", self.dir, "--files", *files, *(["--declare", *declare] if declare else []))
+
+    def reg_edit(self, fn):
+        reg = jload(self.reg)
+        fn(reg)
+        jdump(self.reg, reg)
+
+    def ready(self, files=("a.py",), facts=None, planner=False):
+        """classify + adhd + preflight (+ planner bundle) so that `resolve` can run."""
+        self.assertEqual(self.classify(files)[0], 0)
+        self.assertEqual(self.adhd_facts(**(facts or {"known_root_cause": True}))[0], 0)
+        self.assertEqual(self.s3("preflight", self.dir)[0], 0)
+
+    def packet_only(self, planner="ran"):
+        self.packet(self.criteria, planner)
+
+
+class ClassificationTests(CapCase):
+    def cats(self, files, text=None, declare=()):
+        out = cfcaps.classify([{"id": "A", "text": text or "do the thing"}], files, declare)
+        return out["categories"]
+
+    def test_backend(self):
+        self.assertEqual(self.cats(["svc/api.py"], "the endpoint returns 404 for unknown ids"), ["backend"])
+
+    def test_frontend_from_files(self):
+        self.assertEqual(self.cats(["site/index.html", "site/app.css"], "page shows the heading"), ["frontend"])
+
+    def test_script_inside_a_ui_directory_is_frontend_not_fullstack(self):
+        self.assertEqual(self.cats(["site/app.js"], "the dashboard updates"), ["frontend"])
+
+    def test_fullstack_needs_both_deliverables(self):
+        self.assertEqual(self.cats(["site/index.html", "api/server.py"], "dashboard shows the api totals"), ["fullstack"])
+        self.assertEqual(self.cats(["api/server.py"], "dashboard shows totals"), ["fullstack"])  # the criteria need a UI too
+
+    def test_documentation_only_when_no_code_deliverable(self):
+        self.assertEqual(self.cats(["README.md", "docs/guide.md"], "the guide explains the flag"), ["documentation"])
+        self.assertNotIn("documentation", self.cats(["a.py", "README.md"], "readme mentions the api"))
+
+    def test_infrastructure_and_multi_label(self):
+        self.assertEqual(self.cats([".github/workflows/ci.yml"], "ci runs the tests"), ["infrastructure"])
+        self.assertEqual(self.cats([".github/workflows/ci.yml", "tool/build.py"], "ci builds the script"), ["backend", "infrastructure"])
+
+    def test_title_words_alone_do_not_classify(self):
+        with self.assertRaises(ValueError):
+            cfcaps.classify([{"id": "A", "text": "Make it better"}], [])
+
+    def test_declared_labels_only_add(self):
+        self.assertEqual(self.cats(["a.py"], "script prints OK", ["infrastructure"]), ["backend", "infrastructure"])
+        with self.assertRaises(ValueError):
+            self.cats(["a.py"], "script prints OK", ["nonsense"])
+
+    def test_classification_is_recorded_recomputed_and_cannot_shrink(self):
+        self.assertEqual(self.classify(["a.py"])[0], 0)
+        rec = jload(self.dir / "classification.json")
+        self.assertEqual((rec["categories"], rec["criteria_sha256"]), (["backend"], jload(self.dir / "baseline.json")["criteria_sha256"]))
+        rec["categories"] = ["documentation"]  # a Worker or Verifier trying to drop the category
+        jdump(self.dir / "classification.json", rec)
+        self.assertIn("does not follow", " ".join(self._next_errors()))
+        jdump(self.dir / "classification.json", dict(rec, categories=["backend"]))
+        self.assertEqual(run("classify", self.dir, "--files", "site/index.html")[0], 0)  # growing is fine
+        self.assertEqual(jload(self.dir / "classification.json")["categories"], ["fullstack"])
+
+    def _next_errors(self):
+        try:
+            cf.load_classification(self.dir)
+        except ValueError as exc:
+            return [str(exc)]
+        return []
+
+
+class AdhdTests(CapCase):
+    TWO = {"question": "queue or cron?", "approaches": ["message queue", "cron poller"], "impact": ["architecture"]}
+
+    def test_trigger_cases(self):
+        self.assertTrue(cfcaps.adhd_decision({"decision_points": [self.TWO]})["trigger"])
+        self.assertTrue(cfcaps.adhd_decision({"decision_points": [dict(self.TWO, impact=["design", "api"])]})["trigger"])
+
+    def test_non_trigger_cases(self):
+        for facts in ({"decision_points": [self.TWO], "owner_specified_approach": True},
+                      {"decision_points": [self.TWO], "known_root_cause": True},
+                      {"decision_points": [self.TWO], "syntax_fix": True},
+                      {"decision_points": [self.TWO], "routine_maintenance": True},
+                      {"decision_points": [dict(self.TWO, approaches=["only one"])]},
+                      {"decision_points": [dict(self.TWO, approaches=["same", "SAME"])]},
+                      {"decision_points": [dict(self.TWO, impact=["naming"])]},
+                      {"decision_points": []}, {}):
+            self.assertFalse(cfcaps.adhd_decision(facts)["trigger"], facts)
+
+    def test_trigger_selects_adhd_planner_bundle_only_when_fired(self):
+        self.ready(facts={"decision_points": [self.TWO]})
+        out = self.s3("resolve", self.dir, "--role", "planner")
+        self.assertEqual(out[0], 0, out[2])
+        b = jload(self.dir / "bundle-planner.json")
+        self.assertEqual((b["agent"], b["preload_manifest"]), ("flow-planner-adhd", ["m-adhd"]))
+        self.adhd_facts(known_root_cause=True)
+        self.s3("resolve", self.dir, "--role", "planner")
+        b = jload(self.dir / "bundle-planner.json")
+        self.assertEqual((b["agent"], b["preload_manifest"]), ("flow-planner", []))
+
+    def test_planner_cannot_run_without_the_trigger_decision(self):
+        self.classify()
+        self.s3("preflight", self.dir)
+        self.assertEqual(self.s3("resolve", self.dir, "--role", "planner")[0], 2)
+
+    def test_parallel_capability_missing_blocks_instead_of_simulating(self):
+        self.ready(facts={"decision_points": [self.TWO]})
+        agent = self.tmp / "agents" / "flow-planner-adhd.md"
+        agent.write_text(agent.read_text(encoding="utf-8").replace("tools: Read, Agent", "tools: Read"), encoding="utf-8")
+        code, out, _ = self.s3("resolve", self.dir, "--role", "planner")
+        self.assertEqual(code, 2)
+        self.assertIn("no Agent tool", out)
+
+    def test_depth_limit_one_blocks_adhd(self):
+        self.ready(facts={"decision_points": [self.TWO]})
+        old = os.environ.get("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH")
+        os.environ["CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"] = "1"
+        try:
+            code, out, _ = self.s3("resolve", self.dir, "--role", "planner")
+        finally:
+            os.environ.pop("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH") if old is None else os.environ.update(CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=old)
+        self.assertEqual(code, 2)
+        self.assertIn("forbids a subagent from spawning", out)
+
+    def test_nested_capability_is_static_evidence_only(self):
+        r = cfcaps.nested_agents_possible(self.tmp / "agents", "flow-planner-adhd", env={})
+        self.assertTrue(r["ok"])
+        self.assertFalse(r["runtime_verified"])
+
+    def test_triggered_task_cannot_complete_without_adhd_result(self):
+        self.start()
+        self.assertEqual(self.classify()[0], 0)
+        self.adhd_facts(decision_points=[self.TWO])
+        self.assertEqual(self.s3("preflight", self.dir)[0], 0)
+        self.assertEqual(self.s3("resolve", self.dir, "--role", "planner")[0], 0)
+        nonce = self._rest(planner="ran")
+        self.verdict_file(1, nonce=nonce)
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 2)
+        self.assertIn("adhd-result.json lacks", err)
+        jdump(self.dir / "adhd-result.json", {"candidates": ["queue", "cron"], "selected": "queue", "rationale": "x",
+                                              "parallel_evidence": ["agent-1", "agent-2"]})
+        self.assertEqual(self.end_verified()[0], 0)
+
+    def _rest(self, planner):
+        jdump(self.dir / "draft.json", self.draft(ti.CRITERIA))
+        self.assertEqual(run("packet", self.dir / "draft.json", "--task-id", "T1", "--dir", self.dir, "--planner", planner)[0], 0)
+        self.assertEqual(self.s3("resolve", self.dir, "--role", "worker")[0], 0)
+        self.report(1)
+        run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", "unverified")
+        run("check", self.dir)
+        self.assertEqual(self.s3("resolve", self.dir, "--role", "verifier")[0], 0)
+        run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1, "--effective", "unverified")
+        return json.loads(run("dispatch", self.dir)[1])["nonce"]
+
+
+class BundleTests(CapCase):
+    def resolve(self, role, files=("a.py",)):
+        self.ready(files)
+        self.packet_only()
+        code, out, err = self.s3("resolve", self.dir, "--role", role)
+        return code, jload(self.dir / f"bundle-{role}-a1.json")
+
+    def test_backend_worker_gets_baseline_bundle_and_agent(self):
+        code, b = self.resolve("worker")
+        self.assertEqual((code, b["agent"], b["preload_manifest"], b["blocked"]), (0, "flow-worker", ["m-base"], False))
+
+    def test_frontend_bundle_activates_frontend_skills_and_agent(self):
+        self.criteria = self.PAGE
+        code, b = self.resolve("worker", ("site/index.html",))
+        self.assertEqual((code, b["agent"], b["preload_manifest"]), (0, "flow-worker-frontend", ["m-base", "m-front"]))
+
+    def test_fullstack_is_the_union_of_backend_and_frontend(self):
+        code, b = self.resolve("worker", ("site/index.html", "api/server.py"))
+        self.assertEqual(b["categories"], ["fullstack"])
+        self.assertEqual((b["agent"], b["preload_manifest"]), ("flow-worker-fullstack", ["m-base", "m-front"]))
+
+    def test_every_capability_state_is_recorded_and_load_is_never_claimed(self):
+        _, b = self.resolve("worker")
+        for c in b["capabilities"]:
+            self.assertEqual((c["evidence"]["available"], c["evidence"]["resolved"], c["evidence"]["configured"]), (True, True, True))
+            self.assertEqual((c["evidence"]["loaded"], c["evidence"]["applied"], c["evidence"]["verified"]), ("unverified",) * 3)
+            self.assertEqual(c["evidence"]["status"], "configured_resolved_runtime_load_unverified")
+
+    def test_worker_report_cannot_claim_skills_were_loaded(self):
+        self.packet_only()
+        for key in ("skills_loaded", "loaded_skills", "capabilities_loaded"):
+            self.report(1, **{key: ["m-base"]})
+            self.assertIn(f"Worker may not self-evaluate ({key})", " ".join(cf.check_report(jload(self.dir / "packet-a1.json"),
+                                                                                           jload(self.dir / "report-a1.json"))))
+
+    def test_documentation_bundle_excludes_implementation_skills_and_blocks_on_unresolved_source(self):
+        self.criteria = self.DOC
+        self.ready(("README.md",))
+        self.packet_only()
+        code, out, _ = self.s3("resolve", self.dir, "--role", "worker")
+        b = jload(self.dir / "bundle-worker-a1.json")
+        self.assertEqual((code, b["agent"]), (2, "flow-worker-documentation"))
+        self.assertNotIn("m-base", [c["id"] for c in b["capabilities"]])
+        self.assertIn("m-missing: unresolved", b["blocked_by"][0])
+        verifier = self.s3("resolve", self.dir, "--role", "verifier")
+        self.assertEqual(verifier[0], 0)  # an unresolved Worker source blocks the Worker, not the Verifier
+
+    def test_unresolved_mandatory_source_blocks_dispatch_and_next_surfaces_it(self):
+        self.criteria = self.DOC
+        self.ready(("README.md",))
+        self.packet_only()
+        self.assertEqual(self.s3("resolve", self.dir, "--role", "worker")[0], 2)
+        a = cf.next_action(self.dir)
+        self.assertEqual((a["action"], a["role"]), ("blocked_capability", "worker"))
+        self.assertIn("m-missing", " ".join(a["errors"]))
+
+    def test_missing_skill_file(self):
+        self.ready()
+        self.packet_only()
+        (self.tmp / "skills" / "m-base" / "SKILL.md").unlink()
+        self.assertIn("SKILL.md not found", " ".join(self.blocked("worker")))
+
+    def blocked(self, role):
+        self.assertEqual(self.s3("resolve", self.dir, "--role", role)[0], 2)
+        return jload(self.dir / f"bundle-{role}-a1.json")["blocked_by"]
+
+    def test_malformed_skill_and_missing_frontmatter(self):
+        self.ready()
+        self.packet_only()
+        path = self.tmp / "skills" / "m-base" / "SKILL.md"
+        for text, needle in (("no frontmatter at all\n", "no frontmatter block"),
+                             ("---\nname: other\ndescription: x\n---\nbody\n", "frontmatter name 'other'"),
+                             ("---\nname: m-base\ndisable-model-invocation: true\n---\nbody\n", "cannot be preloaded")):
+            path.write_text(text, encoding="utf-8")
+            self.assertIn(needle, " ".join(self.blocked("worker")))
+
+    def test_drifted_skill_content_blocks_until_deliberately_repinned(self):
+        self.ready()
+        self.packet_only()
+        path = self.tmp / "skills" / "m-base" / "SKILL.md"
+        path.write_text(path.read_text(encoding="utf-8") + "extra instruction\n", encoding="utf-8")
+        self.assertIn("changed since it was pinned", " ".join(self.blocked("worker")))
+
+    def test_unpinned_skill_blocks(self):
+        self.ready()
+        self.packet_only()
+        self.reg_edit(lambda r: [c.update(pinned_sha256=None) for c in r["capabilities"] if c["id"] == "m-base"])
+        self.assertIn("no pinned_sha256", " ".join(self.blocked("worker")))
+
+    def test_wrong_path_and_listed_but_unavailable(self):
+        self.ready()
+        self.packet_only()
+        self.reg_edit(lambda r: [c["location"].update(path=str(self.tmp / "nowhere" / "SKILL.md")) for c in r["capabilities"] if c["id"] == "m-base"])
+        self.assertIn("not found", " ".join(self.blocked("worker")))
+
+    def test_disabled_plugin_skill_blocks(self):
+        self.ready()
+        self.packet_only()
+        home = self.tmp
+        src = self.tmp / "skills" / "m-base" / "SKILL.md"
+        plugin_root = self.tmp / "cache" / "p"
+        (plugin_root / "skills" / "m-base").mkdir(parents=True)
+        (plugin_root / "skills" / "m-base" / "SKILL.md").write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+        (home / "plugins").mkdir(exist_ok=True)
+        jdump(home / "plugins" / "installed_plugins.json", {"plugins": {"p@m": [{"installPath": str(plugin_root)}]}})
+        self.reg_edit(lambda r: [c.update(location={"kind": "plugin_skill", "plugin": "p@m", "skill": "m-base"}) for c in r["capabilities"] if c["id"] == "m-base"])
+        self.assertEqual(self.s3("resolve", self.dir, "--role", "worker")[0], 2)  # the registry changed, so the old preflight is stale
+        self.assertEqual(self.s3("preflight", self.dir)[0], 0)
+        self.assertEqual(self.s3("resolve", self.dir, "--role", "worker")[0], 0)  # enabled by default
+        jdump(home / "settings.json", {"enabledPlugins": {"p@m": False}})
+        self.assertIn("is disabled", " ".join(self.blocked("worker")))
+
+    def test_incorrect_preload_manifest_blocks(self):
+        self.ready()
+        self.packet_only()
+        agent = self.tmp / "agents" / "flow-worker.md"
+        agent.write_text(agent.read_text(encoding="utf-8").replace("  - m-base\n", ""), encoding="utf-8")
+        self.assertIn("preload manifest [] != required bundle ['m-base']", " ".join(self.blocked("worker")))
+
+    def test_extra_unrequired_skill_in_the_manifest_also_blocks(self):
+        self.ready()
+        self.packet_only()
+        agent = self.tmp / "agents" / "flow-worker.md"
+        agent.write_text(agent.read_text(encoding="utf-8").replace("  - m-base\n", "  - m-base\n  - m-front\n"), encoding="utf-8")
+        self.assertIn("preload manifest", " ".join(self.blocked("worker")))
+
+    def test_more_than_32_skills_is_flagged(self):
+        reg = cfcaps.load_registry(self.reg)
+        bundle = cfcaps.required_bundle(reg, "worker", ["backend"])
+        agent = self.tmp / "agents" / "flow-worker.md"
+        names = "\n".join(f"  - s{i}" for i in range(33))
+        agent.write_text(f"---\nname: flow-worker\nskills:\n{names}\n---\nx\n", encoding="utf-8")
+        self.assertTrue(any("first 32" in e for e in cfcaps.check_agent_file(self.tmp / "agents", "flow-worker", bundle)))
+
+    def test_planner_skipped_still_requires_worker_and_verifier_bundles(self):
+        nonce = self.to_verifier(ti.CRITERIA, planner="skipped")
+        self.assertTrue(jload(self.dir / "planner-gate.json")["skipped"])
+        self.verdict_file(1, nonce=nonce)
+        self.assertEqual(self.end_verified()[0], 0)
+        for role in ("worker", "verifier"):
+            f = self.dir / f"bundle-{role}-a1.json"
+            keep = f.read_text(encoding="utf-8")
+            f.unlink()
+            code, _, err = self.end_verified()
+            self.assertEqual(code, 2)
+            self.assertIn(f"no bundle-{role}-a1.json", err)
+            f.write_text(keep, encoding="utf-8")
+            b = jload(f)
+            jdump(f, dict(b, blocked=True))
+            self.assertEqual(self.end_verified()[0], 2)
+            f.write_text(keep, encoding="utf-8")
+        self.assertEqual(self.end_verified()[0], 0)
+
+    def test_planner_skip_is_refused_unless_the_size_gate_holds(self):
+        self.ready()
+        d = self.draft()
+        d["files"] = ["a.py", "b.py", "c.py", "d.py"]
+        jdump(self.dir / "draft.json", d)
+        code, _, err = run("packet", self.dir / "draft.json", "--task-id", "T1", "--dir", self.dir, "--planner", "skipped")
+        self.assertEqual(code, 2)
+        self.assertIn("at most 3 files", err)
+        self.assertFalse((self.dir / "planner-gate.json").exists())
+        d["files"] = ["a.py"]
+        jdump(self.dir / "draft.json", d)
+        self.assertEqual(run("packet", self.dir / "draft.json", "--task-id", "T1", "--dir", self.dir, "--planner", "skipped")[0], 0)
+
+    def test_planner_skip_is_refused_for_prose_criteria(self):
+        d = self.tmp / "P"
+        cfile = self.tmp / "prose.json"
+        jdump(cfile, ti.PROSE)
+        run("start", "P", "--runs", self.log, "--criteria", cfile)
+        jdump(d / "draft.json", self.draft(ti.PROSE))
+        code, _, err = run("packet", d / "draft.json", "--task-id", "P", "--dir", d, "--planner", "skipped")
+        self.assertEqual(code, 2)
+        self.assertIn("every criterion has a command", err)
+
+    def test_ran_planner_requires_its_own_bundle(self):
+        nonce = self.to_verifier(ti.CRITERIA, planner="ran")
+        self.verdict_file(1, nonce=nonce)
+        (self.dir / "bundle-planner.json").unlink()
+        self.assertIn("planner gate evidence", self.end_verified()[2])
+
+    def test_verifier_bundle_requirements_and_rendered_evidence(self):
+        self.reg_edit(lambda r: r["capabilities"].append({
+            "id": "m-browser", "name": "m-browser", "type": "methodology", "kind": "requirement", "mandatory": True, "status": "resolved",
+            "roles": ["verifier"], "categories": ["backend"], "requirement": "rendered_evidence", "limitations": "test"}))
+        nonce = self.to_verifier()
+        self.verdict_file(1, nonce=nonce)
+        self.assertIn("rendered_evidence", self.end_verified()[2])
+        v = jload(self.dir / "verdict-a1.json")
+        v["rendered_evidence"] = ["opened /, saw the heading, console clean"]
+        jdump(self.dir / "verdict-a1.json", v)
+        self.assertEqual(self.end_verified()[0], 0)
+
+    def test_stale_bundle_for_another_registry_is_rejected(self):
+        nonce = self.to_verifier()
+        self.verdict_file(1, nonce=nonce)
+        self.reg_edit(lambda r: r.setdefault("note", "edited after the bundles were resolved"))
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 2)
+        self.assertIn("stale", err + " ")
+
+
+class InfrastructureTests(CapCase):
+    def test_failed_probe_blocks_preflight_and_every_later_dispatch(self):
+        self.reg_edit(lambda r: r["capabilities"][0]["probes"][0].update(argv=[sys.executable, "-c", "import sys; sys.exit(1)"]))
+        self.classify()
+        code, out, _ = self.s3("preflight", self.dir)
+        self.assertEqual(code, 2)
+        self.assertIn("infra: up", out)
+        self.adhd_facts(known_root_cause=True)
+        self.packet_only()
+        self.assertEqual(self.s3("resolve", self.dir, "--role", "worker")[0], 2)
+        self.assertIn("preflight did not pass", " ".join(jload(self.dir / "bundle-worker-a1.json")["blocked_by"]))
+
+    def test_unexpected_probe_output_fails(self):
+        self.reg_edit(lambda r: r["capabilities"][0]["probes"][0].update(expect="^nope"))
+        self.classify()
+        self.assertEqual(self.s3("preflight", self.dir)[0], 2)
+
+    def test_optional_probe_failure_is_reported_but_does_not_block(self):
+        self.reg_edit(lambda r: r["capabilities"][0]["probes"].append(
+            {"name": "optional", "kind": "command", "argv": [sys.executable, "-c", "import sys; sys.exit(1)"], "required": False}))
+        self.classify()
+        self.assertEqual(self.s3("preflight", self.dir)[0], 0)
+        rows = jload(self.dir / "preflight.json")["results"][0]["probes"]
+        self.assertEqual([(r["name"], r["ok"]) for r in rows], [("up", True), ("optional", False)])
+
+    def test_unknown_probe_kind_and_crashing_probe_fail_closed(self):
+        self.assertFalse(cfcaps.probe({"kind": "telepathy"}, {})["ok"])
+        self.assertFalse(cfcaps.probe({"kind": "command", "argv": ["definitely-not-a-program-xyz"]}, {})["ok"])
+
+    def test_applicability_is_a_recorded_rule(self):
+        self.criteria = self.DOC
+        self.reg_edit(lambda r: r["capabilities"][0].update(categories=["backend"]))
+        self.assertEqual(self.classify(["README.md"])[0], 0)
+        self.s3("preflight", self.dir)
+        row = jload(self.dir / "preflight.json")["results"][0]
+        self.assertFalse(row["applicable"])
+        self.assertIn("registry rule", row["reason"])
+
+    def test_preflight_requires_a_classification(self):
+        with self.assertRaises(ValueError):
+            cf.preflight_run(self.dir, self.reg)
+
+    def test_stale_preflight_after_classification_grows_blocks_resolve(self):
+        self.ready()
+        self.packet_only()
+        run("classify", self.dir, "--files", "site/index.html")
+        code, out, _ = self.s3("resolve", self.dir, "--role", "worker")
+        self.assertEqual(code, 2)
+        self.assertIn("preflight.json is stale", out)
+
+    MCP = "headroom: headroom mcp serve - ✔ Connected\nplugin:codebase-memory:codebase-memory-mcp: npx x - ✔ Connected\nbroken: y - ✗ Failed to connect\nfirecrawl: z - ! Needs authentication\n"
+
+    def test_mcp_connected_versus_configured_but_disconnected(self):
+        ctx = {"mcp_list": self.MCP}
+        self.assertTrue(cfcaps.probe({"kind": "mcp_server", "server": "headroom"}, ctx)["ok"])
+        self.assertFalse(cfcaps.probe({"kind": "mcp_server", "server": "broken"}, ctx)["ok"])
+        self.assertFalse(cfcaps.probe({"kind": "mcp_server", "server": "firecrawl"}, ctx)["ok"])
+        self.assertFalse(cfcaps.probe({"kind": "mcp_server", "server": "absent"}, ctx)["ok"])
+
+    def test_headroom_proxy_inactive_is_visible_not_silent(self):
+        r = cfcaps.probe({"name": "proxy", "kind": "http", "url": "http://127.0.0.1:9/health", "timeout": 1, "required": False}, {})
+        self.assertEqual((r["ok"], r["required"]), (False, False))
+        self.assertIn("unreachable", r["detail"])
+
+    def test_http_probe_against_a_real_local_server(self):
+        import http.server
+        import threading
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        self.assertTrue(cfcaps.probe({"kind": "http", "url": f"http://127.0.0.1:{srv.server_port}/health"}, {})["ok"])
+
+
+class MemoryProbeTests(CapCase):
+    """Connected, indexed and fresh are different facts; the probe judges index_status against git."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        git = lambda *a: subprocess.run(["git", "-C", str(self.repo), *a], check=True, capture_output=True, text=True,
+                                        env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
+        git("init", "-q")
+        (self.repo / "m.py").write_text("x = 1\n", encoding="utf-8")
+        git("add", ".")
+        git("commit", "-q", "-m", "init")
+        self.git = git
+
+    def status(self, **kw):
+        import time as _t
+        st = {"status": "ready", "root_path": str(self.repo), "last_scan_at": _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime(_t.time() + 5))}
+        st.update(kw)
+        f = self.tmp / "status.json"
+        jdump(f, st)
+        return f
+
+    def probe(self, f):
+        return cfcaps.memory_probe({}, {"memory_status": f, "repo_root": self.repo})
+
+    def test_ready_fresh_and_rooted_here(self):
+        self.assertTrue(self.probe(self.status())["ok"], self.probe(self.status()))
+
+    def test_real_index_status_shape_with_nested_watch_timestamp_and_utc(self):
+        import time as _t
+        future = _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime(_t.time() + 5))
+        f = self.tmp / "real-shape.json"
+        jdump(f, {"project": "p", "status": "ready", "root_path": str(self.repo).replace(chr(92), "/"), "indexed_at": "2000-01-01T00:00:00Z",
+                  "watch": {"watched": True, "last_scan_at": future}})
+        self.assertTrue(self.probe(f)["ok"], self.probe(f))  # the nested scan time, in UTC, is what counts
+        jdump(f, {"status": "ready", "root_path": str(self.repo), "indexed_at": "2000-01-01T00:00:00Z", "watch": {"last_scan_at": "2000-01-01T00:00:00Z"}})
+        self.assertIn("older than the latest commit", self.probe(f)["detail"])
+
+    def test_missing_evidence_fails(self):
+        r = cfcaps.memory_probe({}, {"memory_status": None, "repo_root": self.repo})
+        self.assertFalse(r["ok"])
+        self.assertIn("no index_status evidence", r["detail"])
+
+    def test_not_ready_or_wrong_root(self):
+        self.assertIn("not ready", self.probe(self.status(status="indexing"))["detail"])
+        self.assertIn("!= repo root", self.probe(self.status(root_path=str(self.tmp / "elsewhere")))["detail"])
+
+    def test_stale_index_older_than_the_latest_commit(self):
+        old = self.status(last_scan_at="2000-01-01T00:00:00Z")
+        r = self.probe(old)
+        self.assertFalse(r["ok"])
+        self.assertIn("older than the latest commit", r["detail"])
+
+    def test_files_changed_after_the_last_scan(self):
+        import time as _t
+        f = self.status(last_scan_at=_t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime(_t.time() + 5)))
+        (self.repo / "m.py").write_text("x = 2\n", encoding="utf-8")
+        future = _t.time() + 3600
+        os.utime(self.repo / "m.py", (future, future))
+        r = self.probe(f)
+        self.assertFalse(r["ok"])
+        self.assertIn("changed after the last index scan", r["detail"])
+
+    def test_preflight_blocks_when_the_memory_probe_fails(self):
+        self.reg_edit(lambda r: r["capabilities"].append(
+            {"id": "mem", "name": "mem", "type": "infrastructure", "mandatory": True, "status": "resolved", "categories": ["backend"],
+             "roles": ["worker"], "probes": [{"name": "fresh", "kind": "memory_status_file"}], "limitations": "t"}))
+        self.classify()
+        code, out, _ = self.s3("preflight", self.dir, "--repo-root", self.repo)
+        self.assertEqual(code, 2)
+        self.assertIn("no index_status evidence", out)
+        code, out, _ = self.s3("preflight", self.dir, "--repo-root", self.repo, "--memory-status", self.status())
+        self.assertEqual(code, 0, out)
+
+
+class ModelEvidenceTests(CapCase):
+    def test_match_mismatch_and_unverified_are_distinct(self):
+        self.to_verifier()
+        tier = jload(self.dir / "packet-a1.json")["worker"]["model"]
+        for eff, status in ((tier, "match"), ("opus" if tier == "sonnet" else "sonnet", "mismatch"), ("unverified", "unverified")):
+            code, out, _ = run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", eff, "--source", "transcript:x")
+            self.assertEqual((json.loads(out)["status"], code), (status, 2 if status == "mismatch" else 0))
+
+    def test_mismatch_invalidates_the_dispatch_and_blocks_completion(self):
+        nonce = self.to_verifier()
+        self.verdict_file(1, nonce=nonce)
+        run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1, "--effective", "haiku")
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 2)
+        self.assertIn("verifier ran on a different model than intended", err)
+
+    def test_absent_evidence_blocks_but_unverified_is_allowed_and_reported(self):
+        nonce = self.to_verifier()
+        self.verdict_file(1, nonce=nonce)
+        (self.dir / "model-worker-a1.json").unlink()
+        self.assertIn("no model-worker-a1.json", self.end_verified()[2])
+        run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", "unverified")
+        self.assertEqual(self.end_verified()[0], 0)
+        self.assertEqual(jload(self.dir / "model-worker-a1.json")["status"], "unverified")
+
+    def test_router_fields_are_recorded_beside_the_effective_model(self):
+        self.to_verifier()
+        rec = json.loads(run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", "sonnet")[1])
+        self.assertEqual((rec["router_engine"], rec["router_route"]), ("aurelio-labs/semantic-router", "simple_change"))
+
+
+class RouterTests(unittest.TestCase):
+    """Real Aurelio semantic-router with the cached local encoder; skipped only when the package is absent."""
+
+    @classmethod
+    def setUpClass(cls):
+        if importlib.util.find_spec("semantic_router") is None or importlib.util.find_spec("fastembed") is None:
+            raise unittest.SkipTest("aurelio-labs/semantic-router or fastembed not installed")
+
+    def test_expected_routes(self):
+        for tags, want in (("small bug fix", "simple_change"), ("multi file feature", "standard_feature"),
+                           ("security sensitive change", "high_risk"), ("difficult algorithm", "hard_reasoning")):
+            r = cf.route(tags)
+            self.assertEqual((r["engine"], r["status"], r["route"], r["fallback"]), ("aurelio-labs/semantic-router", "MATCHED", want, False), tags)
+            self.assertTrue(r["worker_floor"] and r["verifier"])
+
+    def test_unexpected_route_is_detected_by_the_canary(self):
+        probe = {"version": "1.3.1", "canary": "security sensitive change", "canary_route": "simple_change", "confidence_threshold": 0.70}
+        self.assertFalse(cfcaps.aurelio_probe(probe)["ok"])
+
+    def test_missing_route_off_vocabulary_input(self):
+        r = cf.route("qwerty zzz plugh")
+        self.assertEqual((r["status"], r["route"], r["worker_floor"]), ("NO_MATCH", None, None))
+
+    def test_router_unavailable_or_wrong_version_fails_the_probe(self):
+        self.assertFalse(cfcaps.probe({"kind": "aurelio_router", "version": "0.0.1", "canary": "small bug fix", "canary_route": "simple_change"}, {})["ok"])
+
+    def test_invalid_configuration_fails_closed(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            bad = Path(t) / "routes.json"
+            bad.write_text("{not json", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                cfcaps.route_aurelio("small bug fix", {}, bad)
+
+    def test_fallback_to_the_v1_router_is_explicit_and_recorded(self):
+        r = cf.route("small bug fix", engine="v1-lexical")
+        self.assertEqual((r["engine"], r["fallback"], r["route"]), ("v1-lexical", True, "simple_change"))
+        with self.assertRaises(ValueError):
+            cf.route("small bug fix", engine="telepathy")
+
+
+
+class RouteEvidenceTests(CapCase):
+    def test_a_packet_not_routed_by_aurelio_and_not_flagged_cannot_complete(self):
+        nonce = self.to_verifier()
+        self.verdict_file(1, nonce=nonce)
+        packet, verdict = jload(self.dir / "packet-a1.json"), jload(self.dir / "verdict-a1.json")
+        self.assertEqual(cf.stage3_errors(self.dir, 1, packet, verdict, self.reg), [])
+        packet["route"] = {"engine": "something-else"}
+        self.assertIn("not decided by the Aurelio router", " ".join(cf.stage3_errors(self.dir, 1, packet, verdict, self.reg)))
+        packet["route"] = {"engine": "v1-lexical", "fallback": True}
+        self.assertEqual(cf.stage3_errors(self.dir, 1, packet, verdict, self.reg), [])  # explicit fallback is allowed, and visible
+
+    def test_completion_evidence_names_the_router_engine_and_fallback(self):
+        nonce = self.to_verifier()
+        self.verdict_file(1, nonce=nonce)
+        self.assertEqual(self.end_verified()[0], 0)
+        ev = json.loads(self.log.read_text(encoding="utf-8").splitlines()[-1])["evidence"]
+        self.assertEqual(ev["route"], {"engine": "aurelio-labs/semantic-router", "fallback": False})
+
+
+class HostEvidenceTests(CapCase):
+    """Claude Code's own debug log is the only host-side proof that a skill was preloaded and which model ran."""
+    LOG = (ROOT / "tests/fixtures/claude-debug-subagent-excerpt.log").read_text(encoding="utf-8")
+
+    def test_real_log_excerpt_parses_into_agent_skills_and_model(self):
+        runs = cfcaps.parse_host_log(self.LOG)
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(runs[0]["agent"], "councilflow:flow-worker")
+        self.assertEqual(sorted(runs[0]["skills"]), ["andrej-karpathy-skills:karpathy-guidelines", "antislop:antislop",
+                                                      "antislop:antislop-code", "ponytail:ponytail"])
+        self.assertEqual(runs[0]["model"], "claude-sonnet-5-5")
+
+    def test_two_dispatches_are_separate_runs_in_order(self):
+        second = self.LOG.replace("claude-sonnet-5-5", "claude-opus-5-5").replace("Preloaded skill 'ponytail:ponytail'", "Preloaded skill 'other'")
+        runs = cfcaps.parse_host_log(self.LOG + "2026-12-01T07:09:00.000Z [DEBUG] unrelated line" + chr(10) + second)
+        self.assertEqual([r["model"] for r in runs], ["claude-sonnet-5-5", "claude-opus-5-5"])
+        self.assertIn("other", runs[1]["skills"])
+
+    def test_later_turns_of_one_subagent_are_not_new_dispatches(self):
+        req = [l for l in self.LOG.splitlines() if "API REQUEST" in l][0]
+        done = "2026-12-01T07:14:07.036Z [INFO] [Stall] agent_completion agentId=aa47fa53fbc23c000 agentType=councilflow:flow-worker exitPath=completed"
+        runs = cfcaps.parse_host_log(self.LOG + req + chr(10) + req + chr(10) + done + chr(10))
+        self.assertEqual(len(runs), 1)
+        self.assertEqual((runs[0]["requests"], runs[0]["agent_id"]), (3, "aa47fa53fbc23c000"))
+
+    def test_the_same_worker_agent_on_two_attempts_blocks_completion(self):
+        nonce = self.to_verifier()
+        self.verdict_file(1, nonce=nonce)
+        packet, verdict = jload(self.dir / "packet-a1.json"), jload(self.dir / "verdict-a1.json")
+        for n in (1, 2):
+            jdump(self.dir / f"host-evidence-worker-a{n}.json", {"agent_id": "same"})
+        self.assertIn("fresh Worker", " ".join(cf.stage3_errors(self.dir, 1, packet, verdict, self.reg)))
+        jdump(self.dir / "host-evidence-worker-a2.json", {"agent_id": "other"})
+        self.assertEqual(cf.stage3_errors(self.dir, 1, packet, verdict, self.reg), [])
+
+    def bundle_for(self, agent, manifest):
+        self.start()
+        jdump(self.dir / "bundle-worker-a1.json", {"task_id": "T1", "role": "worker", "attempt": 1, "agent": agent, "preload_manifest": manifest,
+                                                   "capabilities": [{"id": m, "kind": "skill", "preload_name": m, "evidence": {"loaded": "unverified"}} for m in manifest]})
+        jdump(self.dir / "packet-a1.json", dict(ti.CRITERIA and {"task_id": "T1", "attempt": 1, "worker": {"model": "sonnet", "effort": "medium"}}))
+
+    def test_matching_preload_marks_loaded_by_host_and_records_the_effective_model(self):
+        self.bundle_for("flow-worker", sorted(["andrej-karpathy-skills:karpathy-guidelines", "antislop:antislop", "antislop:antislop-code", "ponytail:ponytail"]))
+        log = self.tmp / "debug.log"
+        log.write_text(self.LOG, encoding="utf-8")
+        code, out, _ = run("host-evidence", self.dir, "--role", "worker", "--attempt", 1, "--debug-log", log)
+        self.assertEqual(code, 0, out)
+        b = jload(self.dir / "bundle-worker-a1.json")
+        self.assertEqual({c["evidence"]["loaded"] for c in b["capabilities"]}, {"observed_in_host_debug_log"})
+        m = jload(self.dir / "model-worker-a1.json")
+        self.assertEqual((m["effective"], m["intended"], m["status"]), ("claude-sonnet-5-5", "sonnet", "match"))  # alias `sonnet` is satisfied by the full id
+
+    def test_a_skill_the_host_did_not_preload_is_reported_missing(self):
+        self.bundle_for("flow-worker", ["andrej-karpathy-skills:karpathy-guidelines", "never-preloaded"])
+        log = self.tmp / "debug.log"
+        log.write_text(self.LOG, encoding="utf-8")
+        code, out, _ = run("host-evidence", self.dir, "--role", "worker", "--attempt", 1, "--debug-log", log)
+        rec = jload(self.dir / "host-evidence-worker-a1.json")
+        self.assertEqual((code, rec["missing"], rec["preload_ok"]), (2, ["never-preloaded"], False))
+        self.assertEqual(sorted(rec["unexpected"]), ["antislop:antislop", "antislop:antislop-code", "ponytail:ponytail"])
+        loaded = {c["id"]: c["evidence"]["loaded"] for c in jload(self.dir / "bundle-worker-a1.json")["capabilities"]}
+        self.assertEqual(loaded["never-preloaded"], "not_observed")
+
+    def test_no_dispatch_of_that_agent_in_the_log_is_an_error_not_a_pass(self):
+        self.bundle_for("flow-worker-frontend", ["x"])
+        log = self.tmp / "debug.log"
+        log.write_text(self.LOG, encoding="utf-8")
+        code, _, err = run("host-evidence", self.dir, "--role", "worker", "--attempt", 1, "--debug-log", log)
+        self.assertEqual(code, 2)
+        self.assertIn("no dispatch of councilflow:flow-worker-frontend", err)
+
+
+class GeneratedAgentTests(unittest.TestCase):
+    def test_committed_agent_files_equal_the_registry_rendering(self):
+        reg = cfcaps.load_registry()
+        for name, text in cfcaps.render_all(reg).items():
+            self.assertEqual((ti.ROOT / "plugins/councilflow/agents" / name).read_text(encoding="utf-8"), text, name)
+
+    def test_every_role_category_has_an_agent_and_manifests_cover_only_resolved_skills(self):
+        reg = cfcaps.load_registry()
+        for role in ("worker", "verifier"):
+            for cat in cfcaps.CATEGORIES:
+                bundle = cfcaps.required_bundle(reg, role, [cat])
+                name = cfcaps.agent_for(role, [cat])
+                self.assertEqual(cfcaps.check_agent_file(ti.ROOT / "plugins/councilflow/agents", name, bundle), [], (role, cat))
+
+    def test_registry_is_the_only_list_of_skills(self):
+        reg = cfcaps.load_registry()
+        known = {c["preload_name"] for c in reg["capabilities"] if c.get("preload_name")}
+        for f in (ti.ROOT / "plugins/councilflow/agents").glob("flow-*.md"):
+            for s in cfcaps.parse_frontmatter(f.read_text(encoding="utf-8")).get("skills", []):
+                self.assertIn(s, known, f.name)
+
+    def test_adhd_is_only_in_the_planner_and_never_in_a_verifier(self):
+        reg = cfcaps.load_registry()
+        self.assertEqual(cfcaps.by_id(reg, "adhd")["roles"], ["planner"])
+        for f in (ti.ROOT / "plugins/councilflow/agents").glob("flow-verifier*.md"):
+            self.assertNotIn("adhd", cfcaps.parse_frontmatter(f.read_text(encoding="utf-8")).get("skills", []))
+
+    def test_registry_sources_are_the_owner_named_projects(self):
+        reg = cfcaps.load_registry()
+        self.assertEqual(cfcaps.by_id(reg, "semantic-router")["source"], "https://github.com/aurelio-labs/semantic-router")
+        self.assertEqual(cfcaps.by_id(reg, "headroom")["source"], "https://github.com/headroomlabs-ai/headroom")
+        self.assertIn("DeusData/codebase-memory-mcp", cfcaps.by_id(reg, "codebase-memory")["source"])
+        self.assertNotIn("vllm", json.dumps(reg).lower())
+
+    def test_registry_validation_rejects_bad_entries(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            f = Path(t) / "r.json"
+            for bad in ({"schema": "x", "capabilities": [{}]},
+                        {"schema": "cf-capabilities-1", "capabilities": [{"id": "a", "type": "methodology", "mandatory": True, "status": "unresolved"}]},
+                        {"schema": "cf-capabilities-1", "capabilities": [{"id": "a", "type": "methodology", "mandatory": True, "status": "resolved", "kind": "skill"}]}):
+                f.write_text(json.dumps(bad), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    cfcaps.load_registry(f)
+
+
+class RealEnvironmentTests(unittest.TestCase):
+    """The shipped registry against this machine. Passing means the enforcement is coherent, not that every source is resolved."""
+
+    def test_a_bundle_is_blocked_exactly_when_a_mandatory_member_is_unavailable(self):
+        reg = cfcaps.load_registry()
+        for role in ("worker", "verifier"):
+            for cat in cfcaps.CATEGORIES:
+                states = [cfcaps.check_skill(c)["state"] for c in cfcaps.required_bundle(reg, role, [cat]) if c.get("kind") == "skill"]
+                blocked = any(s != "resolved" for s in states)
+                if any(c["status"] == "unresolved" for c in cfcaps.required_bundle(reg, role, [cat])):
+                    self.assertTrue(blocked, (role, cat))
+
+    def test_unresolved_sources_are_listed_with_reasons_and_never_substituted(self):
+        reg = cfcaps.load_registry()
+        unresolved = {c["id"]: c for c in reg["capabilities"] if c["status"] == "unresolved"}
+        for cid in ("tailwind", "antislop-pixel", "accessibility-ux-review"):
+            self.assertIn(cid, unresolved)  # still open: no owner-named source, or not installed
+        for c in unresolved.values():
+            self.assertTrue(c["mandatory"])  # never silently downgraded to optional
+            self.assertNotIn("location", c)  # nothing was substituted
+            self.assertTrue(c["unresolved_reason"].strip())
+
+    def test_owner_decisions_are_recorded_in_the_registry(self):
+        reg = cfcaps.load_registry()
+        engineering = cfcaps.by_id(reg, "antislop")
+        self.assertIn("owner designated", engineering["owner_decision"])
+        self.assertEqual(engineering["roles"], ["worker", "verifier"])
+        self.assertNotIn("anti-slop-engineering", {c["id"] for c in reg["capabilities"]})
+        karpathy = cfcaps.by_id(reg, "karpathy-guidelines")
+        self.assertEqual((karpathy["status"], karpathy["location"]["skill"]), ("resolved", "karpathy-guidelines"))
+        self.assertIn("2c606141936f1eeef17fa3043a72095b4765b9c2", karpathy["installed"])
+
+    def test_antislop_plugin_matches_what_is_installed(self):
+        reg = cfcaps.load_registry()
+        for c in reg["capabilities"]:
+            if c["id"].startswith("antislop") and c["status"] == "resolved":
+                r = cfcaps.check_skill(c)
+                if r["state"] == "missing":
+                    self.skipTest("antislop plugin not installed on this machine")
+                self.assertEqual(r["state"], "resolved", (c["id"], r["errors"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

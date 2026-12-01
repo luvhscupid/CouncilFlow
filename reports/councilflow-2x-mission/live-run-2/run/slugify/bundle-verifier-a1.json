@@ -1,0 +1,60 @@
+{
+  "schema": "cf-bundle-1",
+  "task_id": "slugify",
+  "role": "verifier",
+  "attempt": 1,
+  "categories": [
+    "backend"
+  ],
+  "registry_sha256": "784e94f8defc3890d27d551bd24d2a8d42e14aabb0f5a2de218fb0a347415140",
+  "agent": "flow-verifier",
+  "preload_manifest": [
+    "antislop:antislop"
+  ],
+  "requirements": [],
+  "capabilities": [
+    {
+      "id": "independent-verification",
+      "name": "Independent verification methodology",
+      "kind": "builtin",
+      "preload_name": null,
+      "mandatory": true,
+      "limitations": "In-repo instructions inside the Verifier agent files, enforced by the nonce-bound verdict gate. Not an external skill.",
+      "state": "resolved",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": false,
+        "loaded": "unverified",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "not_configured"
+      }
+    },
+    {
+      "id": "antislop",
+      "name": "Anti-Slop Engineering (antislop core)",
+      "kind": "skill",
+      "preload_name": "antislop:antislop",
+      "mandatory": true,
+      "limitations": "Owner-designated source for Anti-Slop Engineering; the separate specialist antislop-* skills remain distinct entries.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\plugins\\cache\\anti-slop\\antislop\\3.2.32\\skills\\antislop\\SKILL.md",
+      "sha256": "4b34211bd7b4445a3f9908cd13e03e61486ec29a7b3ead45e4c043591ce2e36a",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    }
+  ],
+  "blocked": false,
+  "blocked_by": [],
+  "ts": 1796109775.55
+}

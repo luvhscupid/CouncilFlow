@@ -1,0 +1,41 @@
+{
+  "schema": "cf-check-1",
+  "task_id": "slugify",
+  "attempt": 1,
+  "kind": "command_check",
+  "verified_by": "cf.py check",
+  "independent": false,
+  "result": "FAIL",
+  "criteria": [
+    {
+      "id": "AC1",
+      "command": "python -c \"from textutil import slugify; assert slugify('Hello, World!')=='hello-world'\"",
+      "exit": 0,
+      "result": "pass",
+      "evidence": "exit 0: "
+    },
+    {
+      "id": "AC2",
+      "command": "python -c \"from textutil import slugify; assert slugify('  a__b   c ')=='a-b-c'\"",
+      "exit": 0,
+      "result": "pass",
+      "evidence": "exit 0: "
+    },
+    {
+      "id": "AC3",
+      "command": "python -c \"from textutil import slugify; assert slugify('Cr\\u00e8me Br\\u00fbl\\u00e9e')=='creme-brulee'\"",
+      "exit": 1,
+      "result": "fail",
+      "evidence": "exit 1: Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\nAssertionError"
+    }
+  ],
+  "corrections": [
+    {
+      "criterion": "AC3",
+      "command": "python -c \"from textutil import slugify; assert slugify('Cr\\u00e8me Br\\u00fbl\\u00e9e')=='creme-brulee'\"",
+      "output": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\nAssertionError"
+    }
+  ],
+  "packet_sha256": "8a255903130db786b1099babfab544e49c37ac41556b94958c5426d609f1723d",
+  "report_sha256": "dcbc99176879c023bbeef3296077df0ab37e220add1a4d5655880f8a07eae57b"
+}

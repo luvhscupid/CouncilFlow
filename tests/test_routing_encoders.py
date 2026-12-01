@@ -63,7 +63,12 @@ class RoutingEncoderTests(unittest.TestCase):
         self.assertIn("encoder_failed", decision.reason_codes)
 
     def test_fastembed_is_not_imported_by_default(self):
-        self.assertNotIn("fastembed", sys.modules)
+        # a fresh interpreter: other tests in this process (2.x's Aurelio router) may legitimately load fastembed
+        import subprocess
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import routing.contract, routing.core, routing.encoders; "
+                "sys.exit(1 if 'fastembed' in sys.modules else 0)")
+        scripts = str(ROOT / ".agents" / "skills" / "council-flow" / "scripts")
+        self.assertEqual(subprocess.run([sys.executable, "-c", code, scripts]).returncode, 0)
 
     def test_optional_fastembed_missing_is_explicit(self):
         with patch.dict(sys.modules, {"fastembed": None}):

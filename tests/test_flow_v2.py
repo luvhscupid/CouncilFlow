@@ -65,19 +65,33 @@ def write(path, data):
     return str(path)
 
 
-def verdict(attempt, v, corrections=None, **extra):
+def verdict(attempt, v, corrections=None, nonce=None, **extra):
     res = "pass" if v == "PASS" else "fail"
     return {"task_id": "T1", "attempt": attempt, "verdict": v, "corrections": corrections or [],
-            "criteria": [{"id": c["id"], "result": res, "evidence": "pytest exit 0"} for c in PACKET["criteria"]], **extra}
+            "criteria": [{"id": c["id"], "result": res, "evidence": "pytest exit 0"} for c in PACKET["criteria"]],
+            **({"nonce": nonce} if nonce else {}), **extra}
 
 
 def report(attempt, **extra):
     return {"task_id": "T1", "attempt": attempt, "status": "done", "changed_files": ["receipt.py"], "commands": [], **extra}
 
 
+def pin(d, criteria=None, task="T1"):
+    """Pin the run's baseline exactly as `cf.py start --criteria` does (the directory must be named after the task)."""
+    base, _ = cf.write_baseline(Path(d), task, PACKET["criteria"] if criteria is None else criteria)
+    cf._append_event(Path(d).parent / "runs.jsonl", {"task_id": task, "event": "start", "criteria_sha256": base["criteria_sha256"]})
+    return base
+
+
+def dispatch(d):
+    """Record the Verifier dispatch through the real code path and return its nonce."""
+    rec, errors = cf.issue_dispatch(d)
+    assert not errors, errors
+    return rec["nonce"]
+
+
 def frontmatter(path):
-    m = re.match(r"---\n(.*?)\n---\n", path.read_text(encoding="utf-8"), re.S)
-    return dict(line.split(": ", 1) for line in m.group(1).splitlines())
+    return cf.cfcaps.parse_frontmatter(path.read_text(encoding="utf-8"))
 
 
 class PacketTests(unittest.TestCase):
@@ -184,7 +198,7 @@ class RouteAndMetricsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             log = Path(d) / "runs.jsonl"
             for e in events:
-                self.assertEqual(cf.main(["log", str(log), json.dumps(e)]), 0)
+                self.assertTrue(cf._append_event(log, dict(e)))
             m = cf.metrics(log)
         self.assertEqual((m["completion_rate"], m["first_pass_rate"], m["retries_per_task"]), (1.0, 0.5, 0.5))
         self.assertEqual((m["seconds_per_verified_result"], m["tokens_per_verified_result"]), (200.0, 8000.0))
@@ -194,23 +208,39 @@ class TmpDirCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.d = Path(tmp.name)
+        self.root = Path(tmp.name)
+        self.d = self.root
 
 
-class PacketRetryTests(TmpDirCase):
+class RunDirCase(TmpDirCase):
+    """self.d is a run directory named after its task, with the baseline pinned from PACKET's criteria."""
+    def setUp(self):
+        super().setUp()
+        self.d = self.root / "T1"
+        self.d.mkdir()
+        pin(self.d)
+
+    def fail_attempt(self, n, packet=None):
+        """Drive attempt n to a recorded FAIL through the real dispatch path (report, dispatch record, nonce)."""
+        write(self.d / f"report-a{n}.json", report(n))
+        nonce = dispatch(self.d)
+        write(self.d / f"verdict-a{n}.json", verdict(n, "FAIL", FIX, nonce=nonce))
+
+
+class PacketRetryTests(RunDirCase):
     def build(self, draft=DRAFT):
-        return run("packet", write(self.d / "draft.json", draft), "--task-id", "T1", "--dir", self.d / "run")
+        return run("packet", write(self.root / "draft.json", draft), "--task-id", "T1", "--dir", self.d)
 
     def test_packet_builds_valid_a1(self):
         code, out, _ = self.build()
         info = json.loads(out)
-        packet = json.loads((self.d / "run/packet-a1.json").read_text(encoding="utf-8"))
+        packet = json.loads((self.d / "packet-a1.json").read_text(encoding="utf-8"))
         self.assertEqual(code, 0)
         self.assertEqual((packet["task_id"], packet["attempt"], packet["route"]["route"]), ("T1", 1, "simple_change"))
         for dropped in ("risks", "route_tags", "questions"):
             self.assertNotIn(dropped, packet)
-        self.assertEqual(json.loads((self.d / "run/risks.json").read_text(encoding="utf-8")), DRAFT["risks"])
-        self.assertEqual(run("check-packet", self.d / "run/packet-a1.json")[0], 0)
+        self.assertEqual(json.loads((self.d / "risks.json").read_text(encoding="utf-8")), DRAFT["risks"])
+        self.assertEqual(run("check-packet", self.d / "packet-a1.json")[0], 0)
         self.assertEqual((info["worker"], info["verifier"]), ({"model": "sonnet", "effort": "medium"}, {"model": "sonnet", "effort": "medium"}))
         self.assertEqual((info["questions"], info["criteria_ids"], info["raised_to_floor"]), (DRAFT["questions"], ["AC1", "AC2"], False))
 
@@ -225,11 +255,13 @@ class PacketRetryTests(TmpDirCase):
         code, _, err = self.build({k: v for k, v in DRAFT.items() if k != "criteria"})
         self.assertEqual(code, 2)
         self.assertIn("missing field: criteria", err)
-        self.assertFalse((self.d / "run").exists())
+        self.assertFalse((self.d / "packet-a1.json").exists())
+        self.assertFalse((self.d / "risks.json").exists())
 
     def test_retry_writes_next_packet(self):
         pf = write(self.d / "packet-a1.json", PACKET)
-        code, out, _ = run("retry", pf, write(self.d / "verdict-a1.json", verdict(1, "FAIL", FIX)))
+        self.fail_attempt(1)
+        code, out, _ = run("retry", pf, self.d / "verdict-a1.json")
         new = json.loads((self.d / "packet-a2.json").read_text(encoding="utf-8"))
         self.assertEqual((code, json.loads(out)["attempt"]), (0, 2))
         self.assertEqual((new["attempt"], new["prior_failure"], new["criteria"]), (2, FIX, PACKET["criteria"]))
@@ -237,12 +269,18 @@ class PacketRetryTests(TmpDirCase):
 
     def test_retry_refuses_pass_and_escalates_at_max(self):
         pf = write(self.d / "packet-a1.json", PACKET)
-        self.assertEqual(run("retry", pf, write(self.d / "v.json", verdict(1, "PASS")))[0], 2)
-        p3 = write(self.d / "packet-a3.json", dict(PACKET, attempt=3, prior_failure=FIX))
-        code, out, _ = run("retry", p3, write(self.d / "v3.json", verdict(3, "FAIL", FIX)))
+        write(self.d / "report-a1.json", report(1))
+        write(self.d / "verdict-a1.json", verdict(1, "PASS", nonce=dispatch(self.d)))
+        self.assertEqual(run("retry", pf, self.d / "verdict-a1.json")[0], 2)
+        (self.d / "verdict-a1.json").unlink()
+        write(self.d / "verdict-a1.json", verdict(1, "FAIL", FIX, nonce=json.loads((self.d / "dispatch-a1.json").read_text())["nonce"]))
+        self.assertEqual(run("retry", pf, self.d / "verdict-a1.json")[0], 0)
+        self.fail_attempt(2)
+        self.assertEqual(run("retry", self.d / "packet-a2.json", self.d / "verdict-a2.json")[0], 0)
+        self.fail_attempt(3)
+        code, out, _ = run("retry", self.d / "packet-a3.json", self.d / "verdict-a3.json")
         self.assertEqual((code, json.loads(out)), (2, {"next": "escalate"}))
         self.assertFalse((self.d / "packet-a4.json").exists())
-        self.assertFalse((self.d / "packet-a2.json").exists())
 
     def test_retry_from_blocked_report(self):
         pf = write(self.d / "packet-a1.json", PACKET)
@@ -250,10 +288,11 @@ class PacketRetryTests(TmpDirCase):
         self.assertEqual(run("retry", pf, rp, "--note", "use ISO symbols")[0], 0)
         new = json.loads((self.d / "packet-a2.json").read_text(encoding="utf-8"))
         self.assertEqual((new["prior_failure"], new["decisions"]), ([{"blocker": "symbol table missing"}], ["use ISO symbols"]))
-        self.assertEqual(run("retry", pf, write(self.d / "r.json", report(1)))[0], 2)  # a done report is not a retry reason
+        write(self.d / "report-a1.json", report(1))
+        self.assertEqual(run("retry", pf, rp)[0], 2)  # a done report is not a retry reason
 
 
-class NextTests(TmpDirCase):
+class NextTests(RunDirCase):
     def nxt(self):
         code, out, _ = run("next", self.d)
         self.assertEqual(code, 0)
@@ -274,19 +313,21 @@ class NextTests(TmpDirCase):
         write(self.d / "risks.json", ["r"])
         a = self.nxt()
         self.assertEqual((a["action"], a["risks"], a["report"]), ("dispatch_verifier", str(self.d / "risks.json"), str(self.d / "report-a1.json")))
-        write(self.d / "verdict-a1.json", dict(verdict(1, "PASS"), verdict="MAYBE"))
+        self.assertIn("cf.py dispatch", a["prepare"])
+        nonce = dispatch(self.d)
+        write(self.d / "verdict-a1.json", dict(verdict(1, "PASS", nonce=nonce), verdict="MAYBE"))
         self.assertEqual(self.nxt()["action"], "fix_invalid")
-        write(self.d / "verdict-a1.json", verdict(1, "PASS"))
+        write(self.d / "verdict-a1.json", verdict(1, "PASS", nonce=nonce))
         self.assertEqual(self.nxt(), {"action": "done", "attempt": 1})
-        write(self.d / "verdict-a1.json", verdict(1, "FAIL", FIX))
+        write(self.d / "verdict-a1.json", verdict(1, "FAIL", FIX, nonce=nonce))
         a = self.nxt()
         self.assertEqual((a["action"], a["verdict"]), ("retry", str(self.d / "verdict-a1.json")))
         write(self.d / "packet-a2.json", dict(PACKET, attempt=2, prior_failure=FIX))
         a = self.nxt()
         self.assertEqual((a["action"], a["attempt"]), ("dispatch_worker", 2))
+        self.fail_attempt(2)
         write(self.d / "packet-a3.json", dict(PACKET, attempt=3, prior_failure=FIX))
-        write(self.d / "report-a3.json", report(3))
-        write(self.d / "verdict-a3.json", verdict(3, "FAIL", FIX))
+        self.fail_attempt(3)
         self.assertEqual(self.nxt()["action"], "escalate")
 
     def test_verifier_tier_comes_from_route_and_missing_risks_is_null(self):
@@ -297,7 +338,8 @@ class NextTests(TmpDirCase):
 
     def test_unreadable_packet_and_missing_dir(self):
         (self.d / "packet-a1.json").write_text("{not json", encoding="utf-8")
-        self.assertEqual(self.nxt()["action"], "fix_invalid")
+        a = self.nxt()
+        self.assertEqual((a["action"], a["file"]), ("fix_invalid", str(self.d / "packet-a1.json")))
         self.assertEqual(run("next", self.d / "nope")[0], 2)
 
     def test_read_only(self):
@@ -325,18 +367,19 @@ class RunLogTests(TmpDirCase):
         self.assertEqual(len(self.lines()), 2)
 
     def test_start_and_end_compute_seconds(self):
-        code, out, _ = run("start", "A", "--runs", self.log)
+        crit = write(self.d / "criteria.json", PACKET["criteria"])
+        code, out, _ = run("start", "A", "--runs", self.log, "--criteria", crit)
         self.assertEqual(code, 0)
         self.assertTrue(Path(json.loads(out)["dir"]).is_dir())
-        run("start", "A", "--runs", self.log)
+        run("start", "A", "--runs", self.log, "--criteria", crit)
         self.assertEqual(len(self.lines()), 1)
         start = json.loads(self.lines()[0])
         start["ts"] = round(time.time() - 100, 3)
         self.log.write_text(json.dumps(start) + "\n", encoding="utf-8")
         self.assertEqual(run("end", "A", "bogus", "--runs", self.log)[0], 2)
-        self.assertEqual(run("end", "A", "verified", "--runs", self.log)[0], 0)
+        self.assertEqual(run("end", "A", "abandoned", "--runs", self.log)[0], 0)
         end = json.loads(self.lines()[-1])
-        self.assertEqual((end["event"], end["outcome"], end["regressions"]), ("end", "verified", []))
+        self.assertEqual((end["event"], end["outcome"], end["regressions"]), ("end", "abandoned", []))
         self.assertTrue(100 <= end["seconds"] < 110)
 
     def test_end_without_start_warns(self):
@@ -353,61 +396,110 @@ class RunLogTests(TmpDirCase):
         self.assertEqual(m["avg_packet_chars_by_role"]["worker"], round((19109 + 20367) / 2))
 
 
-class CheckTests(TmpDirCase):
+class CheckTests(RunDirCase):
+    """`check` is Result A, a command check. It is never a verdict and never completes a task by itself."""
     OK = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
     BAD = f'"{sys.executable}" -c "import sys; sys.exit(3)"'
 
-    def setup_run(self, cmds, attempt=1, rep=None):
+    def repin(self, crit):
+        (self.d / "baseline.json").unlink()
+        (self.root / "runs.jsonl").unlink()
+        pin(self.d, crit)
+
+    def setup_run(self, cmds, attempt=1, rep=None, base=True):
         crit = [{"id": f"C{i}", "text": "t", **({"command": c} if c else {})} for i, c in enumerate(cmds, 1)]
-        packet = dict(PACKET, attempt=attempt, criteria=crit)
+        if base:
+            self.repin(crit)
+        packet = dict(PACKET, attempt=attempt, criteria=crit, **({"prior_failure": FIX} if attempt > 1 else {}))
         write(self.d / f"packet-a{attempt}.json", packet)
         write(self.d / f"report-a{attempt}.json", rep or report(attempt))
         return packet
 
-    def verdict_file(self, n=1):
-        return json.loads((self.d / f"verdict-a{n}.json").read_text(encoding="utf-8"))
+    def check_file(self, n=1):
+        return json.loads((self.d / f"check-a{n}.json").read_text(encoding="utf-8"))
 
-    def test_check_command_all_pass_writes_pass_verdict(self):
+    def test_check_all_pass_writes_a_check_result_not_a_verdict(self):
         packet = self.setup_run([self.OK, self.OK])
-        code, _, _ = run("check", self.d)
-        v = self.verdict_file()
-        self.assertEqual((code, v["verdict"], v["verified_by"]), (0, "PASS", "cf.py check"))
-        self.assertEqual(cf.check_verdict(packet, v)[0], [])
+        code, out, _ = run("check", self.d)
+        c = self.check_file()
+        self.assertEqual((code, c["result"], c["verified_by"], c["independent"]), (0, "PASS", "cf.py check", False))
+        self.assertFalse(json.loads(out)["independent"])
+        self.assertFalse((self.d / "verdict-a1.json").exists())
+        self.assertIn("not a Verifier verdict", " ".join(cf.check_verdict(packet, c)[0]))
+        self.assertEqual(cf.next_action(self.d)["action"], "dispatch_verifier")
 
-    def test_check_command_failure_writes_fail_with_corrections(self):
-        packet = self.setup_run([self.OK, self.BAD])
+    def fail_verdict(self, n, ids):
+        nonce = dispatch(self.d)
+        write(self.d / f"verdict-a{n}.json", {"task_id": "T1", "attempt": n, "verdict": "FAIL", "nonce": nonce, "corrections": FIX,
+                                             "criteria": [{"id": i, "result": "fail", "evidence": "check exit 3, confirmed"} for i in ids]})
+
+    def test_check_failure_still_goes_to_the_verifier_then_retries(self):
+        self.setup_run([self.OK, self.BAD])
         self.assertEqual(run("check", self.d)[0], 0)
-        v = self.verdict_file()
-        self.assertEqual(v["verdict"], "FAIL")
-        self.assertEqual([(c["criterion"], c["command"]) for c in v["corrections"]], [("C2", self.BAD)])
-        self.assertTrue(v["criteria"][1]["evidence"].startswith("exit 3"))
-        self.assertEqual(cf.check_verdict(packet, v)[0], [])
-        self.assertEqual(cf.next_action(self.d)["action"], "retry")
+        c = self.check_file()
+        self.assertEqual(c["result"], "FAIL")
+        self.assertEqual([(x["criterion"], x["command"]) for x in c["corrections"]], [("C2", self.BAD)])
+        self.assertTrue(c["criteria"][1]["evidence"].startswith("exit 3"))
+        self.assertEqual(cf.next_action(self.d)["action"], "dispatch_verifier")  # was a direct retry before
+        nonce = dispatch(self.d)
+        crit = [{"id": i, "result": "pass", "evidence": "x"} for i in ("C1", "C2")]
+        write(self.d / "verdict-a1.json", {"task_id": "T1", "attempt": 1, "verdict": "PASS", "nonce": nonce, "criteria": crit,
+                                           "command_assessments": [{"id": i, "meaningful": True, "reason": "r"} for i in ("C1", "C2")]})
+        a = cf.next_action(self.d)
+        self.assertEqual(a["action"], "fix_invalid")
+        self.assertIn("cannot stand against a failing command check", " ".join(a["errors"]))
+        self.assertEqual(run("dispatch", self.d)[0], 0)  # the contradicting verdict is set aside and the Verifier re-dispatched
+        self.fail_verdict_with_current_nonce(["C1", "C2"])
+        a = cf.next_action(self.d)
+        self.assertEqual((a["action"], a["verdict"]), ("retry", str(self.d / "verdict-a1.json")))
+        self.assertEqual(run("retry", self.d / "packet-a1.json", self.d / "verdict-a1.json")[0], 0)
 
-    def test_check_command_invalid_report_exits_2(self):
+    def fail_verdict_with_current_nonce(self, ids, n=1):
+        nonce = json.loads((self.d / f"dispatch-a{n}.json").read_text(encoding="utf-8"))["nonce"]
+        write(self.d / f"verdict-a{n}.json", {"task_id": "T1", "attempt": n, "verdict": "FAIL", "nonce": nonce, "corrections": FIX,
+                                             "criteria": [{"id": i, "result": "fail", "evidence": "check exit 3, confirmed"} for i in ids]})
+
+    def test_check_is_not_rerunnable_so_a_failure_cannot_be_laundered(self):
+        self.setup_run([self.BAD])
+        self.assertEqual(run("check", self.d)[0], 0)
+        before = (self.d / "check-a1.json").read_bytes()
+        self.assertEqual(run("check", self.d)[0], 2)
+        self.assertEqual((self.d / "check-a1.json").read_bytes(), before)
+
+    def test_check_invalid_report_exits_2(self):
+        self.repin([{"id": "C1", "text": "t", "command": self.OK}])
         write(self.d / "packet-a1.json", dict(PACKET, criteria=[{"id": "C1", "text": "t", "command": self.OK}]))
         self.assertEqual(run("check", self.d)[0], 2)
         write(self.d / "report-a1.json", report(1, status="blocked", blocker="stuck"))
         self.assertEqual(run("check", self.d)[0], 2)
-        self.assertFalse((self.d / "verdict-a1.json").exists())
+        self.assertFalse((self.d / "check-a1.json").exists())
 
-    def test_check_command_uses_latest_attempt(self):
-        self.setup_run([self.OK])
-        self.setup_run([self.OK], attempt=2)
+    def test_check_uses_latest_attempt(self):
+        marker = self.root / "marker"
+        cmd = f'"{sys.executable}" -c "import sys, pathlib; sys.exit(0 if pathlib.Path(r\'{marker}\').exists() else 3)"'
+        self.setup_run([cmd])
         self.assertEqual(run("check", self.d)[0], 0)
-        self.assertTrue((self.d / "verdict-a2.json").exists())
-        self.assertFalse((self.d / "verdict-a1.json").exists())
+        self.assertEqual(self.check_file()["result"], "FAIL")
+        self.fail_verdict(1, ["C1"])
+        self.assertEqual(run("retry", self.d / "packet-a1.json", self.d / "verdict-a1.json")[0], 0)
+        marker.write_text("fixed", encoding="utf-8")
+        write(self.d / "report-a2.json", report(2))
+        self.assertEqual(run("check", self.d)[0], 0)
+        self.assertEqual(self.check_file(2)["result"], "PASS")
+        self.assertEqual(self.check_file(1)["result"], "FAIL")
 
     def test_check_needs_verifier_when_a_criterion_lacks_command(self):
         self.setup_run([self.OK, None])
         code, out, _ = run("check", self.d)
         self.assertEqual((code, json.loads(out)), (0, {"needs_verifier": True, "criteria": ["C2"]}))
-        self.assertFalse((self.d / "verdict-a1.json").exists())
+        self.assertFalse((self.d / "check-a1.json").exists())
 
-    def test_next_action_run_check_only_for_all_command_packets(self):
+    def test_prose_packet_goes_straight_to_the_verifier(self):
         write(self.d / "packet-a1.json", PACKET)
         write(self.d / "report-a1.json", report(1))
         self.assertEqual(cf.next_action(self.d)["action"], "dispatch_verifier")
+
+    def test_all_command_packet_runs_check_then_still_needs_the_verifier(self):
         self.setup_run([self.OK])
         snap = lambda: {p.name: p.read_bytes() for p in self.d.iterdir()}
         before = snap()
@@ -415,7 +507,9 @@ class CheckTests(TmpDirCase):
         self.assertEqual((a["action"], before), ("run_check", snap()))
         self.assertIn("cf.py check", a["command"])
         run("check", self.d)
-        self.assertEqual(cf.next_action(self.d)["action"], "done")
+        a = cf.next_action(self.d)
+        self.assertEqual(a["action"], "dispatch_verifier")  # was `done` before 2.x verification integrity
+        self.assertEqual(a["check"], str(self.d / "check-a1.json"))
 
     def test_check_packet_rejects_non_string_command(self):
         for bad in (5, "", "  "):
@@ -430,7 +524,7 @@ class CostTests(TmpDirCase):
 
     def end(self, events):
         self.log.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
-        code, out, _ = run("end", "cfdash-tui", "verified", "--runs", self.log)
+        code, out, _ = run("end", "cfdash-tui", "abandoned", "--runs", self.log)
         self.assertEqual(code, 0)
         return json.loads(out)
 
@@ -483,8 +577,8 @@ class DoctorTests(TmpDirCase):
         super().setUp()
         self.agents = self.d / "agents"
         self.agents.mkdir()
-        for role in ("planner", "worker", "verifier"):
-            (self.agents / f"flow-{role}.md").write_text((AGENTS / f"flow-{role}.md").read_text(encoding="utf-8"), encoding="utf-8")
+        for f in AGENTS.glob("flow-*.md"):
+            (self.agents / f.name).write_text(f.read_text(encoding="utf-8"), encoding="utf-8")
 
     def doctor(self, config=FLOW / "routes.json"):
         return run("doctor", "--agents", self.agents, "--config", config)[0]
@@ -529,6 +623,13 @@ class AgentFileTests(unittest.TestCase):
         self.assertNotIn("Bash", tools["planner"])
         self.assertIn("Bash", tools["verifier"])  # it must rerun tests itself
         self.assertTrue(any("codebase-memory" in t for t in tools["planner"]))
+
+    def test_every_category_agent_keeps_the_role_boundaries(self):
+        for f in sorted(AGENTS.glob("flow-*.md")):
+            ts = {t.strip() for t in frontmatter(f)["tools"].split(",")}
+            role = f.stem.split("-")[1]
+            self.assertEqual("Edit" in ts or "Write" in ts, role == "worker", f.name)
+            self.assertEqual("Agent" in ts, f.stem == "flow-planner-adhd", f.name)  # only ADHD's Planner spawns branches
 
 
 if __name__ == "__main__":

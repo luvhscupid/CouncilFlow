@@ -1,0 +1,66 @@
+{
+  "task_id": "slugify",
+  "attempt": 2,
+  "nonce": "fd6432fa2c79ef11fc59222aa620a5df",
+  "verdict": "PASS",
+  "criteria": [
+    {
+      "id": "AC1",
+      "result": "pass",
+      "evidence": "python -c assert slugify('Hello, World!')=='hello-world' -> exit 0; textutil.py slugify lowercases and collapses [\\W_]+ to '-'"
+    },
+    {
+      "id": "AC2",
+      "result": "pass",
+      "evidence": "assert slugify('  a__b   c ')=='a-b-c' -> exit 0; strip('-') trims ends, _ is included in the collapse class"
+    },
+    {
+      "id": "AC3",
+      "result": "pass",
+      "evidence": "assert slugify('Crème Brûlée')=='creme-brulee' -> exit 0; NFKD + ascii ignore at textutil.py:19"
+    }
+  ],
+  "command_assessments": [
+    {
+      "id": "AC1",
+      "meaningful": true,
+      "reason": "Asserts the exact expected output. It would fail on a wrong slug or a missing function."
+    },
+    {
+      "id": "AC2",
+      "meaningful": true,
+      "reason": "Input has double underscores, multiple spaces and leading/trailing space. Without collapse or trim the assert fails."
+    },
+    {
+      "id": "AC3",
+      "meaningful": true,
+      "reason": "Input has accented letters. Without transliteration the accents would be dropped or kept, so the result would not equal 'creme-brulee'."
+    }
+  ],
+  "commands": [
+    {
+      "cmd": "python -m unittest discover -s tests",
+      "exit": 0
+    },
+    {
+      "cmd": "python -c \"from textutil import slugify; assert slugify('Hello, World!')=='hello-world'\"",
+      "exit": 0
+    },
+    {
+      "cmd": "python -c \"from textutil import slugify; assert slugify('  a__b   c ')=='a-b-c'\"",
+      "exit": 0
+    },
+    {
+      "cmd": "python -c \"from textutil import slugify; assert slugify('Crème Brûlée')=='creme-brulee'\"",
+      "exit": 0
+    }
+  ],
+  "regressions": [],
+  "corrections": [],
+  "optional": [
+    "__all__ still excludes slugify, so 'from textutil import *' will not export it. The packet did not require it.",
+    "ascii-ignore drops non-Latin characters silently, so a CJK-only input gives ''. The Worker disclosed this as a known limit. There is no shortcut: comment in the code.",
+    "No unit test for slugify was added to tests/. The criteria rely on the CLI commands only.",
+    "The diff touches only textutil.py. title_case and _clean are unchanged, and the existing 2 unit tests pass."
+  ]
+}

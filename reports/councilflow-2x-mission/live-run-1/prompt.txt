@@ -1,0 +1,11 @@
+/councilflow:flow In this repository add a `slugify(text)` function to textutil.py.
+
+Owner-fixed acceptance criteria (use exactly these ids, texts and commands; each command runs from the repo root):
+AC1 text: slugify('Hello, World!') returns 'hello-world'. command: python -c "from textutil import slugify; assert slugify('Hello, World!')=='hello-world'"
+AC2 text: runs of whitespace and underscores collapse to one hyphen and the ends are trimmed. command: python -c "from textutil import slugify; assert slugify('  a__b   c ')=='a-b-c'"
+AC3 text: accented Latin letters are transliterated to ASCII. command: python -c "from textutil import slugify; assert slugify('Cr\u00e8me Br\u00fbl\u00e9e')=='creme-brulee'"
+
+Owner-specified approach (already decided, so there is nothing to ideate on): reuse the existing _clean() helper and extend it in place so it also turns underscores into spaces and drops punctuation, then build slugify on top of it. Do not add a second helper. The Worker's own test commands are just the three criterion commands above.
+Known risk for the Verifier to check independently (put it in the draft's risks): the existing title_case() must keep behaving as before; run `python -m unittest discover -s tests` and compare.
+Only textutil.py (and tests/ if you add tests) may change. The Planner is skipped by the size gate, so write the draft yourself.
+Host evidence: this session writes a Claude Code debug log to <live>/run-debug.log. After each Worker and Verifier dispatch, run host-evidence with that path (and the right --occurrence if the same agent ran before). Do not fix code yourself, do not edit verdicts, and report blockers instead of working around them.

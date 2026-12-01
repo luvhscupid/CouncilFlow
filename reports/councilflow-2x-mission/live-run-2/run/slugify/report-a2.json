@@ -1,0 +1,27 @@
+{
+  "task_id": "slugify",
+  "attempt": 2,
+  "status": "done",
+  "changed_files": [
+    "<live>/proj2/textutil.py"
+  ],
+  "commands": [
+    {
+      "cmd": "python -m unittest discover -s tests",
+      "exit": 0
+    },
+    {
+      "cmd": "python -c \"from textutil import slugify; assert slugify('Hello, World!')=='hello-world'\"",
+      "exit": 0
+    },
+    {
+      "cmd": "python -c \"from textutil import slugify; assert slugify('  a__b   c ')=='a-b-c'\"",
+      "exit": 0
+    },
+    {
+      "cmd": "python -c \"from textutil import slugify; assert slugify('Crème Brûlée')=='creme-brulee'\"",
+      "exit": 0
+    }
+  ],
+  "notes": "Added import unicodedata and one NFKD->ascii-ignore line at the top of slugify; title_case/_clean untouched. Non-Latin characters are dropped by the ascii-ignore step (known limit of the suggested fix). __all__ left unchanged (still excludes slugify) since the packet did not ask for it."
+}

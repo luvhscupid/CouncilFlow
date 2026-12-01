@@ -1,0 +1,27 @@
+{
+  "schema": "cf-host-evidence-1",
+  "task_id": "slugify-2",
+  "role": "worker",
+  "attempt": 1,
+  "agent": "councilflow:flow-worker",
+  "dispatches_seen": 5,
+  "occurrence": 1,
+  "log_line": 669,
+  "expected_preload": [
+    "andrej-karpathy-skills:karpathy-guidelines",
+    "antislop:antislop",
+    "antislop:antislop-code",
+    "ponytail:ponytail"
+  ],
+  "preloaded_by_host": [
+    "andrej-karpathy-skills:karpathy-guidelines",
+    "antislop:antislop",
+    "antislop:antislop-code",
+    "ponytail:ponytail"
+  ],
+  "missing": [],
+  "unexpected": [],
+  "effective_model": "claude-sonnet-5-5",
+  "source": "claude --debug-file: '[Agent: ...] Preloaded skill' and 'dispatching to ... model='",
+  "preload_ok": true
+}

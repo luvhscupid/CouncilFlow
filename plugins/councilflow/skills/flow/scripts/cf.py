@@ -1,11 +1,21 @@
 """CouncilFlow 2.1 helper: build packets, drive the run, check handoffs, log runs. Standard library only.
 
-  cf.py start TASK_ID --runs RUNS.jsonl              log the start, create the run dir next to RUNS.jsonl
+  cf.py start TASK_ID --runs RUNS.jsonl --criteria FILE   pin the criteria (baseline.json + hash in the log), create the run dir
   cf.py packet DRAFT --task-id ID --dir RUNDIR       Planner draft -> RUNDIR/packet-a1.json (+ risks.json)
   cf.py next RUNDIR [--max-attempts N]               read-only: the one next action for the Lead
   cf.py retry PACKET VERDICT_OR_REPORT [--max-attempts N] [--note TEXT]   write packet-a<N+1>.json
-  cf.py check RUNDIR                                 run every criterion `command`, write verdict-a<N>.json (no model Verifier)
-  cf.py end TASK_ID OUTCOME --runs RUNS.jsonl        log the end (verified|escalated|abandoned) with seconds; prints per-role cost
+  cf.py check RUNDIR                                 run every criterion `command`, write check-a<N>.json (a command check, NOT a verdict)
+  cf.py dispatch RUNDIR                              record the Verifier dispatch (dispatch-a<N>.json) and print its nonce
+  cf.py classify RUNDIR [--files F...] [--declare CAT...]   deterministic task categories -> classification.json
+  cf.py adhd RUNDIR --facts FILE                     apply ADHD's fixed trigger rule -> adhd.json
+  cf.py preflight RUNDIR [--memory-status FILE]      probe the mandatory infrastructure -> preflight.json (exit 2 = blocked)
+  cf.py resolve RUNDIR --role planner|worker|verifier   resolve + validate the role's mandatory bundle -> bundle-*.json (exit 2 = blocked)
+  cf.py model-evidence RUNDIR --role R --attempt N --effective MODEL [--source TEXT]   record the model that really ran
+  cf.py gen-agents [--check]                         (re)generate every role/category agent file from the registry
+  cf.py host-evidence RUNDIR --role R --attempt N --debug-log FILE [--occurrence K]   what the host's debug log says was preloaded and which model ran
+  cf.py save-json SRC DEST                          save a role's JSON answer verbatim (repairs lone backslashes only); never overwrites
+  cf.py capabilities [--pin]                         show every registry capability's real state (--pin re-pins skill hashes)
+  cf.py end TASK_ID OUTCOME --runs RUNS.jsonl        log the end; `verified` is refused unless the run directory proves completion
   cf.py doctor [--agents DIR] [--config FILE]        setup health check
   cf.py route "<planner route tags>"                 Worker floor + Verifier tier (semantic router)
   cf.py check-packet PACKET [--original FIRST]       Lead -> Worker packet; retries keep criteria identical
@@ -19,9 +29,12 @@ Exit 0 = valid, 2 = invalid (errors on stderr as JSON). Checks are structural; t
 from __future__ import annotations
 
 import copy
+import hashlib
+import hmac
 import json
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import sys
 import time
@@ -30,14 +43,79 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 # Reuse v1's semantic router (plugins/councilflow/skills/run/scripts/routing) instead of copying it.
 sys.path.insert(0, str(HERE.parents[1] / "run" / "scripts"))
+sys.path.insert(0, str(HERE))
+import cfcaps  # noqa: E402  (registry, classification, bundles, probes)
 
 WORKER_TIERS = {("opus", "high"), ("opus", "medium"), ("sonnet", "high"), ("sonnet", "medium")}
 TIER_RANK = {("sonnet", "medium"): 0, ("sonnet", "high"): 1, ("opus", "medium"): 2, ("opus", "high"): 3}
 # Headroom leaves markers like "[N items compressed ... hash=abc]"; criteria must never be compressed.
-COMPRESSED = re.compile(r"compressed[^\]\n]*hash=|hash=[0-9a-f]{8,}", re.I)
+# headroom-ai 0.45 writes `<<ccr:<hex>,<type>,<size>>>`; older builds wrote "[N items compressed ... hash=abc]"
+COMPRESSED = re.compile(r"compressed[^\]\n]*hash=|hash=[0-9a-f]{8,}|<<ccr:[0-9a-f]{6,}", re.I)
 PACKET_FIELDS = ("task_id", "attempt", "objective", "context", "instructions", "files", "constraints",
                  "criteria", "expected_output", "tests", "decisions", "worker")
 VERBATIM = ("objective", "instructions", "files", "constraints", "criteria", "tests")
+CRITERION_KEYS = {"id", "text", "command", "check"}  # `check` is advisory prose from the Planner and is not pinned
+TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def file_sha(path) -> str:
+    return _sha(Path(path).read_bytes())
+
+
+def pin_criteria(criteria) -> list[dict]:
+    """Project criteria onto the fields that define acceptance (id, text, command), in order. Raises ValueError."""
+    if not isinstance(criteria, list) or not criteria:
+        raise ValueError("criteria must be a nonempty list")
+    out = []
+    for c in criteria:
+        if not isinstance(c, dict):
+            raise ValueError("every criterion must be an object")
+        extra = sorted(set(c) - CRITERION_KEYS)
+        if extra:
+            raise ValueError(f"criterion has unsupported keys {extra}; allowed: {sorted(CRITERION_KEYS)}")
+        if not isinstance(c.get("id"), str) or not c["id"].strip():
+            raise ValueError("every criterion needs a nonempty string id")
+        if not isinstance(c.get("text"), str) or not c["text"].strip():
+            raise ValueError(f"criterion {c['id']} needs nonempty text")
+        item = {"id": c["id"], "text": c["text"]}
+        if "command" in c:
+            if not isinstance(c["command"], str) or not c["command"].strip():
+                raise ValueError(f"criterion {c['id']} command must be a non-empty string")
+            item["command"] = c["command"]
+        out.append(item)
+    ids = [i["id"] for i in out]
+    if len(set(ids)) != len(ids):
+        raise ValueError("duplicate criterion id")
+    return out
+
+
+def canonical_criteria(pinned: list[dict]) -> bytes:
+    """Canonical form: UTF-8 JSON of the pinned list, list order kept, keys sorted, no whitespace, no ASCII escaping."""
+    return json.dumps(pinned, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def criteria_sha256(criteria) -> str:
+    return _sha(canonical_criteria(pin_criteria(criteria)))
+
+
+def criteria_diff(baseline: list[dict], got: list[dict]) -> str:
+    bi, gi = [c["id"] for c in baseline], [c["id"] for c in got]
+    parts = []
+    if [i for i in bi if i not in gi]:
+        parts.append(f"missing {[i for i in bi if i not in gi]}")
+    if [i for i in gi if i not in bi]:
+        parts.append(f"added {[i for i in gi if i not in bi]}")
+    bmap, gmap = {c["id"]: c for c in baseline}, {c["id"]: c for c in got}
+    changed = [i for i in bi if i in gmap and gmap[i] != bmap[i]]
+    if changed:
+        parts.append(f"modified {changed}")
+    if not parts and bi != gi:
+        parts.append("reordered")
+    return "criteria differ from the pinned baseline: " + "; ".join(parts or ["unknown difference"])
 
 
 def _load(path) -> dict:
@@ -51,12 +129,27 @@ def _strings(value) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) and v.strip() for v in value)
 
 
-def route(tags: str, config_path: Path = HERE.parent / "routes.json") -> dict:
+def route(tags: str, config_path: Path = HERE.parent / "routes.json", engine: str = "aurelio") -> dict:
+    """Route tags to tiers. The Aurelio engine is the default; v1's lexical router only runs when asked for by name,
+    and the result says so (`fallback`)."""
+    if engine == "aurelio":
+        reg_cap = cfcaps.by_id(cfcaps.load_registry(), "semantic-router")
+        r = cfcaps.route_aurelio(tags, reg_cap, Path(config_path))
+        out = {"engine": r["engine"], "fallback": False, "status": r["status"], "route": r["route"], "confidence": r["confidence"],
+               "route_config_sha256": file_sha(config_path), "input_sha256": _sha(tags.encode("utf-8")),
+               "worker_floor": None, "verifier": None}
+        if r["status"] == "MATCHED":
+            m = r["metadata"]
+            out["worker_floor"] = {"model": m["worker_model"], "effort": m["worker_effort"]}
+            out["verifier"] = {"model": m["verifier_model"], "effort": m["verifier_effort"]}
+        return out
+    if engine != "v1-lexical":
+        raise ValueError(f"unknown routing engine {engine!r}")
     from routing.contract import validate_route_config
     from routing.core import LexicalRouter
     config = validate_route_config(json.loads(config_path.read_text(encoding="utf-8")))
     d = LexicalRouter(config).classify(tags)
-    out = {"status": d.status.value, "route": d.route, "confidence": round(d.confidence, 4),
+    out = {"engine": "v1-lexical", "fallback": True, "status": d.status.value, "route": d.route, "confidence": round(d.confidence, 4),
            "route_config_sha256": d.route_config_sha256, "input_sha256": d.input_sha256,
            "worker_floor": None, "verifier": None}
     if d.status.value == "MATCHED":
@@ -66,11 +159,11 @@ def route(tags: str, config_path: Path = HERE.parent / "routes.json") -> dict:
     return out
 
 
-def check_packet(packet: dict, original: dict | None = None) -> list[str]:
+def check_packet(packet: dict, original: dict | None = None, baseline: dict | None = None) -> list[str]:
     errors = [f"missing field: {f}" for f in PACKET_FIELDS if f not in packet]
     if errors:
         return errors
-    if not isinstance(packet["attempt"], int) or packet["attempt"] < 1:
+    if not isinstance(packet["attempt"], int) or isinstance(packet["attempt"], bool) or packet["attempt"] < 1:
         errors.append("attempt must be an integer >= 1")
     for f in ("instructions", "files", "constraints", "tests", "decisions"):
         if not isinstance(packet[f], list) or (packet[f] and not _strings(packet[f])):
@@ -86,6 +179,8 @@ def check_packet(packet: dict, original: dict | None = None) -> list[str]:
             errors.append("every criterion needs text")
         errors += [f"criterion {c['id']} command must be a non-empty string" for c in crit
                    if isinstance(c, dict) and "command" in c and not (isinstance(c["command"], str) and c["command"].strip())]
+        errors += [f"criterion {c.get('id')} has unsupported keys {sorted(set(c) - CRITERION_KEYS)}" for c in crit
+                   if isinstance(c, dict) and set(c) - CRITERION_KEYS]
     for f in VERBATIM:
         if COMPRESSED.search(json.dumps(packet[f])):
             errors.append(f"{f} contains a compression marker; only 'context' may be compressed")
@@ -99,6 +194,16 @@ def check_packet(packet: dict, original: dict | None = None) -> list[str]:
         below = floor and TIER_RANK[(w["model"], w["effort"])] < TIER_RANK.get((floor["model"], floor["effort"]), 0)
         if below and not str(w.get("override_reason", "")).strip():
             errors.append("worker tier is below the router floor; raise it or give worker.override_reason")
+    if baseline is not None:
+        if packet.get("task_id") != baseline.get("task_id"):
+            errors.append("packet task_id differs from the pinned baseline")
+        try:
+            got = pin_criteria(packet["criteria"])
+        except ValueError as exc:
+            errors.append(f"criteria cannot be compared with the pinned baseline: {exc}")
+        else:
+            if got != baseline["criteria"]:
+                errors.append(criteria_diff(baseline["criteria"], got))
     if original is not None:
         if packet["criteria"] != original.get("criteria"):
             errors.append("retry changed the acceptance criteria; criteria are fixed for the task")
@@ -125,33 +230,54 @@ def check_report(packet: dict, report: dict) -> list[str]:
     cmds = report.get("commands")
     if not isinstance(cmds, list) or any(not isinstance(c, dict) or "cmd" not in c or not isinstance(c.get("exit"), int) for c in cmds):
         errors.append("commands must be a list of {cmd, exit:int}")
-    for banned in ("verdict", "approved", "self_review"):
+    for banned in ("verdict", "approved", "self_review", "skills_loaded", "loaded_skills", "capabilities_loaded"):
         if banned in report:
             errors.append(f"Worker may not self-evaluate ({banned})")
     return errors
 
 
 def check_verdict(packet: dict, verdict: dict, max_attempts: int = 3) -> tuple[list[str], str]:
+    """Structural check only: it cannot tell who wrote the verdict. See check_independent_verdict for the gate."""
+    if not isinstance(verdict, dict):
+        return ["verdict must be a JSON object"], "invalid"
     errors = []
     if verdict.get("task_id") != packet.get("task_id") or verdict.get("attempt") != packet.get("attempt"):
         errors.append("verdict task_id/attempt must match the packet")
+    if verdict.get("verified_by") == "cf.py check":
+        errors.append("a command check is not a Verifier verdict")
     v = verdict.get("verdict")
     if v not in ("PASS", "FAIL"):
         errors.append("verdict must be PASS or FAIL")
-    results = {r.get("id"): r for r in verdict.get("criteria", []) if isinstance(r, dict)}
-    for c in packet.get("criteria", []):
-        r = results.get(c["id"])
+    raw = verdict.get("criteria")
+    if not isinstance(raw, list):
+        errors.append("criteria must be a list of results")
+        raw = []
+    results = {}
+    for r in raw:
+        if not isinstance(r, dict) or not isinstance(r.get("id"), str):
+            errors.append("every criterion result needs an id")
+        elif r["id"] in results:
+            errors.append(f"duplicate result for criterion {r['id']}")
+        else:
+            results[r["id"]] = r
+    ids = [c["id"] for c in packet.get("criteria", [])]
+    errors += [f"result for unknown criterion {i}" for i in sorted(set(results) - set(ids))]
+    for cid in ids:
+        r = results.get(cid)
         if r is None:
-            errors.append(f"criterion {c['id']} has no result")
+            errors.append(f"criterion {cid} has no result")
         elif r.get("result") not in ("pass", "fail", "unverified"):
-            errors.append(f"criterion {c['id']} result must be pass|fail|unverified")
+            errors.append(f"criterion {cid} result must be pass|fail|unverified")
         elif not str(r.get("evidence", "")).strip():
-            errors.append(f"criterion {c['id']} has no evidence")
-    all_pass = bool(results) and all(r.get("result") == "pass" for r in results.values())
+            errors.append(f"criterion {cid} has no evidence")
+    all_pass = bool(ids) and all(results.get(i, {}).get("result") == "pass" for i in ids)
     regressions = verdict.get("regressions") or []
+    if not isinstance(regressions, list):
+        errors.append("regressions must be a list")
+        regressions = [regressions]
     if v == "PASS" and (not all_pass or regressions):
         errors.append("PASS requires every criterion pass with evidence and no regressions")
-    if v == "FAIL" and not verdict.get("corrections"):
+    if v == "FAIL" and not (isinstance(verdict.get("corrections"), list) and verdict["corrections"]):
         errors.append("FAIL requires corrections (what to fix, where)")
     if errors:
         return errors, "invalid"
@@ -166,6 +292,18 @@ def _opt(rest, name, *default):
     if default:
         return default[0]
     raise ValueError(f"missing required option {name}")
+
+
+def _multi(rest, name) -> list[str]:
+    """Values after `name` up to the next --option."""
+    if name not in rest:
+        return []
+    out = []
+    for v in rest[rest.index(name) + 1:]:
+        if v.startswith("--"):
+            break
+        out.append(v)
+    return out
 
 
 def _key(e: dict) -> str:
@@ -214,10 +352,10 @@ def _tier(packet: dict, role: str) -> dict:
     return {"model": t["model"], "effort": t["effort"]}
 
 
-def build_packet(draft: dict, task_id: str) -> tuple[dict, bool]:
+def build_packet(draft: dict, task_id: str, engine: str = "aurelio") -> tuple[dict, bool]:
     """Draft -> Worker packet; a below-floor worker tier is raised to the router floor. Returns (packet, raised)."""
     packet = {f: draft[f] for f in PACKET_FIELDS if f in draft}
-    packet.update(task_id=task_id, attempt=1, route=route(str(draft.get("route_tags", ""))))
+    packet.update(task_id=task_id, attempt=1, route=route(str(draft.get("route_tags", "")), engine=engine))
     w, floor, raised = packet.get("worker"), packet["route"]["worker_floor"], False
     if isinstance(w, dict) and floor and (w.get("model"), w.get("effort")) in TIER_RANK and not str(w.get("override_reason", "")).strip():
         if TIER_RANK[(w["model"], w["effort"])] < TIER_RANK.get((floor["model"], floor["effort"]), 0):
@@ -235,83 +373,535 @@ def _latest(d: Path) -> int | None:
     return max(nums) if nums else None
 
 
-def next_action(run_dir, max_attempts: int = 3) -> dict:
-    """Read-only: derive the Lead's single next action from the files in run_dir."""
-    d = Path(run_dir)
-    n = _latest(d)
-    if n is None:
-        return {"action": "plan"}
-    pf, rf, vf = (d / f"{k}-a{n}.json" for k in ("packet", "report", "verdict"))
+def _paths(d: Path, n: int) -> dict:
+    return {k: d / f"{k}-a{n}.json" for k in ("packet", "report", "check", "dispatch", "verdict")}
+
+
+# ---- baseline: the criteria pinned at `start`
+# shortcut: baseline.json and the hash in the runs log sit in files any process with write access can edit together;
+# upgrade to a signature or a store outside the agents' write reach if that threat matters.
+def write_baseline(d: Path, task_id: str, criteria) -> tuple[dict, bool]:
+    pinned = pin_criteria(criteria)
+    base = {"schema": "cf-baseline-1", "task_id": task_id, "criteria": pinned,
+            "criteria_sha256": _sha(canonical_criteria(pinned))}
+    f = d / "baseline.json"
+    if f.exists():
+        if _load(f) != base:
+            raise ValueError("baseline already pinned with different criteria; criteria are fixed for the task")
+        return base, False
+    d.mkdir(parents=True, exist_ok=True)
+    with open(f, "x", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps(base, indent=2, ensure_ascii=False) + "\n")
+    return base, True
+
+
+def load_baseline(d: Path, log: Path | None = None) -> dict:
+    f = d / "baseline.json"
+    if not f.is_file():
+        raise ValueError(f"no baseline.json in {d}; start the task with `start --criteria FILE`")
+    base = _load(f)
+    pinned = pin_criteria(base.get("criteria"))
+    if base.get("criteria") != pinned or base.get("criteria_sha256") != _sha(canonical_criteria(pinned)):
+        raise ValueError("baseline.json is inconsistent: its criteria do not match its recorded hash")
+    if base.get("task_id") != d.name:
+        raise ValueError(f"baseline.json belongs to task {base.get('task_id')!r}, not {d.name!r}")
+    log = log if log is not None else d.parent / "runs.jsonl"
+    if Path(log).exists():
+        pins = [e.get("criteria_sha256") for e in _events(log)
+                if e.get("task_id") == base["task_id"] and e.get("event") == "start" and "criteria_sha256" in e]
+        if not pins:
+            raise ValueError("the runs log has no pinned start event for this task")
+        if any(p != base["criteria_sha256"] for p in pins):
+            raise ValueError("baseline.json does not match the criteria hash the runs log recorded at start")
+    return base
+
+
+# ---- command check (Result A) and Verifier dispatch record
+def validate_check(d: Path, n: int, packet: dict) -> tuple[list[str], str | None]:
+    f = _paths(d, n)["check"]
+    try:
+        c = _load(f)
+    except (OSError, ValueError) as exc:
+        return [f"{f.name}: {exc}"], None
+    errors = []
+    if c.get("schema") != "cf-check-1" or c.get("verified_by") != "cf.py check" or c.get("independent") is not False:
+        errors.append("check result is malformed (schema/verified_by/independent)")
+    if c.get("task_id") != packet["task_id"] or c.get("attempt") != n:
+        errors.append("check result task_id/attempt must match the packet")
+    if c.get("result") not in ("PASS", "FAIL"):
+        errors.append("check result must be PASS or FAIL")
+    pf, rf = _paths(d, n)["packet"], _paths(d, n)["report"]
+    if c.get("packet_sha256") != file_sha(pf) or c.get("report_sha256") != file_sha(rf):
+        errors.append("check result is stale: the packet or report changed after the check ran")
+    rows = c.get("criteria")
+    ids = [x["id"] for x in packet["criteria"]]
+    if not isinstance(rows, list) or [r.get("id") if isinstance(r, dict) else None for r in rows] != ids:
+        errors.append("check result must list every criterion once, in packet order")
+    elif c.get("result") == "PASS" and any(r.get("result") != "pass" or r.get("exit") != 0 for r in rows):
+        errors.append("check result PASS contradicts its criterion rows")
+    elif c.get("result") == "FAIL" and not c.get("corrections"):
+        errors.append("check result FAIL needs corrections")
+    return errors, (c.get("result") if not errors else None)
+
+
+def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_attempts: int = 3) -> tuple[list[str], str]:
+    """check_verdict plus provenance: the verdict must answer this attempt's recorded Verifier dispatch.
+
+    This proves the verdict is bound to the exact packet/report/check files and was produced by a holder of the
+    dispatch nonce. It does not prove an independent model wrote it (the nonce is readable by anyone who can read
+    the run directory); see docs/councilflow-2.0.md, Trust boundaries.
+    """
+    errors, nxt = check_verdict(packet, verdict, max_attempts)
+    paths = _paths(d, n)
+    needs_check = all_commands(packet)
+    try:
+        rec = _load(paths["dispatch"])
+    except (OSError, ValueError):
+        return errors + ["no recorded Verifier dispatch (dispatch-a%d.json); run `cf.py dispatch`" % n], "invalid"
+    if rec.get("schema") != "cf-dispatch-1" or rec.get("role") != "verifier" or rec.get("task_id") != packet["task_id"] \
+            or rec.get("attempt") != n:
+        errors.append("dispatch record is malformed or belongs to another task/attempt")
+    if rec.get("packet_sha256") != file_sha(paths["packet"]) or rec.get("report_sha256") != file_sha(paths["report"]):
+        errors.append("the packet or report changed after the Verifier was dispatched")
+    if needs_check and rec.get("check_sha256") != (file_sha(paths["check"]) if paths["check"].is_file() else None):
+        errors.append("the command check changed after the Verifier was dispatched")
+    if needs_check and paths["check"].is_file() and isinstance(verdict, dict) and verdict.get("verdict") == "PASS"             and _load(paths["check"]).get("result") != "PASS":
+        errors.append("a PASS verdict cannot stand against a failing command check")
+    if not isinstance(verdict, dict) or not hmac.compare_digest(str(verdict.get("nonce", "")), str(rec.get("nonce", "x"))):
+        errors.append("verdict nonce does not match the Verifier dispatch record")
+    assess = verdict.get("command_assessments", []) if isinstance(verdict, dict) else []
+    by_id = {}
+    if not isinstance(assess, list):
+        errors.append("command_assessments must be a list")
+        assess = []
+    for a in assess:
+        if not isinstance(a, dict) or not isinstance(a.get("id"), str) or not isinstance(a.get("meaningful"), bool) \
+                or not str(a.get("reason", "")).strip():
+            errors.append("each command assessment needs id, meaningful (bool) and a reason")
+        else:
+            by_id[a["id"]] = a
+    results = {r.get("id"): r for r in verdict.get("criteria", []) if isinstance(r, dict)} if isinstance(verdict, dict) else {}
+    if isinstance(verdict, dict) and verdict.get("verdict") == "PASS":
+        for c in packet["criteria"]:
+            if not str(c.get("command", "")).strip():
+                continue
+            a = by_id.get(c["id"])
+            if a is None:
+                errors.append(f"criterion {c['id']} has a command, so the Verifier must assess whether it tests the criterion")
+            elif not a["meaningful"] and results.get(c["id"], {}).get("result") == "pass":
+                errors.append(f"criterion {c['id']}: a command judged not meaningful cannot support a pass")
+    return errors, ("invalid" if errors else nxt)
+
+
+def evaluate_attempt(d: Path, k: int, base: dict, max_attempts: int) -> dict:
+    """The Lead's next action for attempt k, derived only from the files in the run directory."""
+    p = _paths(d, k)
+    cur = p["packet"]
 
     def bad(f, errors):
         return {"action": "fix_invalid", "file": str(f), "errors": errors}
-    cur = pf
     try:
-        packet = _load(pf)
-        errors = check_packet(packet)
+        packet = _load(p["packet"])
+        errors = check_packet(packet, baseline=base)
+        if packet.get("attempt") != k:
+            errors.append(f"{p['packet'].name} declares attempt {packet.get('attempt')}")
+        if k > 1 and not packet.get("prior_failure"):
+            errors.append("retry packet must carry prior_failure (the failure report)")
         if errors:
-            return bad(pf, errors)
-        if not rf.exists():
-            return {"action": "dispatch_worker", "attempt": n, "packet": str(pf), **_tier(packet, "worker")}
-        cur = rf
-        report = _load(rf)
+            return bad(p["packet"], errors)
+        bundle = d / f"bundle-worker-a{k}.json"
+        if bundle.is_file() and _load(bundle).get("blocked"):
+            return {"action": "blocked_capability", "role": "worker", "attempt": k, "file": str(bundle), "errors": _load(bundle)["blocked_by"]}
+        if not p["report"].exists():
+            return {"action": "dispatch_worker", "attempt": k, "packet": str(p["packet"]), "prepare": f"cf.py resolve {d} --role worker",
+                    **_tier(packet, "worker")}
+        cur = p["report"]
+        report = _load(p["report"])
         errors = check_report(packet, report)
         if errors:
-            return bad(rf, errors)
+            return bad(p["report"], errors)
         if report["status"] == "blocked":
-            return {"action": "blocked", "blocker": report["blocker"], "command": f"cf.py retry {pf} {rf}"}
-        if not vf.exists():
-            if all_commands(packet):
-                return {"action": "run_check", "attempt": n, "command": f"cf.py check {d}"}
-            risks = d / "risks.json"
-            return {"action": "dispatch_verifier", "attempt": n, "packet": str(pf), "report": str(rf),
-                    "risks": str(risks) if risks.exists() else None, **_tier(packet, "verifier")}
-        cur = vf
-        errors, nxt = check_verdict(packet, _load(vf), max_attempts)
+            return {"action": "blocked", "blocker": report["blocker"], "command": f"cf.py retry {p['packet']} {p['report']}"}
+        fail_source = None
+        if all_commands(packet):
+            if not p["check"].exists():
+                return {"action": "run_check", "attempt": k, "command": f"cf.py check {d}"}
+            cur = p["check"]
+            errors, result = validate_check(d, k, packet)
+            if errors:
+                return bad(p["check"], errors)
+            # a failing check still goes to the Verifier: it confirms the failure is real and not a broken command
+        if fail_source is None:
+            if not p["verdict"].exists():
+                risks = d / "risks.json"
+                return {"action": "dispatch_verifier", "attempt": k, "packet": str(p["packet"]), "report": str(p["report"]),
+                        "risks": str(risks) if risks.exists() else None, "prepare": f"cf.py dispatch {d}",
+                        "check": str(p["check"]) if all_commands(packet) else None, **_tier(packet, "verifier")}
+            cur = p["verdict"]
+            errors, nxt = check_independent_verdict(d, k, packet, _load(p["verdict"]), max_attempts)
+            if errors:
+                return bad(p["verdict"], errors)
+            if nxt == "done":
+                return {"action": "done", "attempt": k}
+            fail_source = p["verdict"]
+        nxt = "retry" if k < max_attempts else "escalate"
+        if nxt == "retry":
+            return {"action": "retry", "packet": str(p["packet"]), "verdict": str(fail_source),
+                    "command": f"cf.py retry {p['packet']} {fail_source}"}
+        return {"action": "escalate", "attempt": k}
     except (OSError, ValueError) as exc:
         return bad(cur, [str(exc)])
-    if errors:
-        return bad(vf, errors)
-    if nxt == "retry":
-        return {"action": "retry", "packet": str(pf), "verdict": str(vf), "command": f"cf.py retry {pf} {vf}"}
-    return {"action": nxt, "attempt": n}
+
+
+def next_action(run_dir, max_attempts: int = 3) -> dict:
+    """Read-only: derive the Lead's single next action from the files in run_dir."""
+    d = Path(run_dir)
+    try:
+        base = load_baseline(d)
+    except (OSError, ValueError) as exc:
+        return {"action": "fix_invalid", "file": str(d / "baseline.json"), "errors": [str(exc)]}
+    n = _latest(d)
+    if n is None:
+        return {"action": "plan"}
+    for k in range(1, n + 1):
+        if not _paths(d, k)["packet"].is_file():
+            return {"action": "fix_invalid", "file": str(_paths(d, k)["packet"]),
+                    "errors": [f"attempts must be contiguous: packet-a{k}.json is missing but packet-a{n}.json exists"]}
+    for k in range(1, n):
+        act = evaluate_attempt(d, k, base, max_attempts)
+        if act["action"] == "fix_invalid":
+            return act
+        if act["action"] not in ("retry", "blocked"):
+            return {"action": "fix_invalid", "file": str(_paths(d, n)["packet"]),
+                    "errors": [f"packet-a{n}.json exists but attempt {k} was never failed (state: {act['action']})"]}
+    return evaluate_attempt(d, n, base, max_attempts)
+
+
+def verify_completion(d: Path, runs: Path | None = None, max_attempts: int = 3, registry=None) -> tuple[list[str], dict]:
+    """Everything `end verified` requires, derived from the run directory alone. Returns (errors, evidence)."""
+    d = Path(d)
+    try:
+        load_baseline(d, runs)
+    except (OSError, ValueError) as exc:
+        return [str(exc)], {}
+    act = next_action(d, max_attempts)
+    if act["action"] != "done":
+        return [f"the run is not complete: next action is {act['action']}"] + list(act.get("errors", [])), {}
+    n = act["attempt"]
+    p = _paths(d, n)
+    s3 = stage3_errors(d, n, _load(p["packet"]), _load(p["verdict"]), registry)
+    if s3:
+        return ["mandatory capability evidence is incomplete"] + s3, {}
+    evidence = {"attempt": n, "criteria_sha256": _load(d / "baseline.json")["criteria_sha256"],
+                "packet_sha256": file_sha(p["packet"]), "report_sha256": file_sha(p["report"]),
+                "dispatch_sha256": file_sha(p["dispatch"]), "verdict_sha256": file_sha(p["verdict"]),
+                "check_sha256": file_sha(p["check"]) if p["check"].is_file() else None,
+                "registry_sha256": _load(d / "preflight.json")["registry_sha256"],
+                "route": {"engine": _load(p["packet"]).get("route", {}).get("engine"), "fallback": bool(_load(p["packet"]).get("route", {}).get("fallback"))}}
+    return [], evidence
 
 
 def run_check(run_dir) -> int:
     d = Path(run_dir)
-    n = _latest(d)
-    if n is None:
-        return _fail([f"no packet in {d}"])
-    pf, rf, vf = (d / f"{k}-a{n}.json" for k in ("packet", "report", "verdict"))
-    packet, rep = _load(pf), _load(rf)
-    errors = check_packet(packet) or check_report(packet, rep)
-    if not errors and rep["status"] == "blocked":
-        errors = [f"report is blocked: {rep['blocker']}"]
-    if errors:
-        return _fail(errors)
-    # shortcut: a mixed packet (some criteria lack a command) goes entirely to the Verifier, not partially; upgrade to partial verification only if mixed packets are common and Verifier cost still dominates
-    if not all_commands(packet):
+    act = next_action(d)
+    if act["action"] == "dispatch_verifier" and act.get("check") is None:
+        packet = _load(_paths(d, act["attempt"])["packet"])
         print(json.dumps({"needs_verifier": True, "criteria": [c["id"] for c in packet["criteria"] if not str(c.get("command", "")).strip()]}))
         return 0
+    if act["action"] != "run_check":
+        return _fail([f"cannot run the command check now: next action is {act['action']}"] + list(act.get("errors", [])))
+    n = act["attempt"]
+    p = _paths(d, n)
+    packet = _load(p["packet"])
     results, corrections = [], []
     for c in packet["criteria"]:
         try:
-            p = subprocess.run(c["command"], shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
-            tail = ((p.stdout or "") + (p.stderr or "")).strip()[-300:]
-            ok, evidence = p.returncode == 0, f"exit {p.returncode}: {tail}"
+            r = subprocess.run(c["command"], shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+            tail = ((r.stdout or "") + (r.stderr or "")).strip()[-300:]
+            code, ok, evidence = r.returncode, r.returncode == 0, f"exit {r.returncode}: {tail}"
         except subprocess.TimeoutExpired:
-            ok, tail, evidence = False, "timeout after 120s", "timeout after 120s"
-        results.append({"id": c["id"], "result": "pass" if ok else "fail", "evidence": evidence})
+            code, ok, tail, evidence = -1, False, "timeout after 120s", "timeout after 120s"
+        results.append({"id": c["id"], "command": c["command"], "exit": code, "result": "pass" if ok else "fail", "evidence": evidence})
         if not ok:
             corrections.append({"criterion": c["id"], "command": c["command"], "output": tail})
-    v = {"task_id": packet["task_id"], "attempt": n, "verdict": "FAIL" if corrections else "PASS",
-         "criteria": results, "corrections": corrections, "verified_by": "cf.py check"}
-    errors, _ = check_verdict(packet, v)
-    if errors:
-        return _fail(errors)
-    vf.write_text(json.dumps(v, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-    print(json.dumps({"verdict": v["verdict"], "verdict_file": str(vf), "criteria": [{"id": r["id"], "result": r["result"]} for r in results]}))
+    out = {"schema": "cf-check-1", "task_id": packet["task_id"], "attempt": n, "kind": "command_check",
+           "verified_by": "cf.py check", "independent": False, "result": "FAIL" if corrections else "PASS",
+           "criteria": results, "corrections": corrections,
+           "packet_sha256": file_sha(p["packet"]), "report_sha256": file_sha(p["report"])}
+    with open(p["check"], "x", encoding="utf-8", newline="\n") as fh:  # one command check per attempt, never overwritten
+        fh.write(json.dumps(out, indent=2, ensure_ascii=False) + "\n")
+    print(json.dumps({"result": out["result"], "check_file": str(p["check"]), "independent": False,
+                      "criteria": [{"id": r["id"], "result": r["result"]} for r in results]}))
     return 0
+
+
+def issue_dispatch(run_dir, max_attempts: int = 3) -> tuple[dict | None, list[str]]:
+    d = Path(run_dir)
+    act = next_action(d, max_attempts)
+    n = _latest(d)
+    if act["action"] == "fix_invalid" and n and act.get("file") == str(_paths(d, n)["verdict"]):
+        # an invalid verdict is kept as evidence and re-dispatched; a valid FAIL or PASS can never be re-rolled
+        rejected = d / "rejected"
+        rejected.mkdir(exist_ok=True)
+        _paths(d, n)["verdict"].replace(rejected / f"verdict-a{n}-{int(time.time() * 1000)}.json")
+        act = next_action(d, max_attempts)
+    if act["action"] != "dispatch_verifier":
+        return None, [f"cannot record a Verifier dispatch now: next action is {act['action']}"] + list(act.get("errors", []))
+    n = act["attempt"]
+    p = _paths(d, n)
+    packet = _load(p["packet"])
+    rec = {"schema": "cf-dispatch-1", "task_id": packet["task_id"], "attempt": n, "role": "verifier",
+           "nonce": secrets.token_hex(16), "packet_sha256": file_sha(p["packet"]), "report_sha256": file_sha(p["report"]),
+           "check_sha256": file_sha(p["check"]) if all_commands(packet) and p["check"].is_file() else None,
+           "issued_ts": round(time.time(), 3)}
+    p["dispatch"].write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return rec, []
+
+
+# ---- Stage 3: classification, preflight, bundles, evidence (rules live in cfcaps and capabilities.json)
+def _write_json(path: Path, data) -> None:
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+
+
+def _registry(path=None) -> dict:
+    return cfcaps.load_registry(path)
+
+
+def classify_run(d: Path, files=(), declared=()) -> dict:
+    base = load_baseline(d)
+    new = cfcaps.classify(base["criteria"], list(files), list(declared))
+    rec = {"schema": "cf-classification-1", "task_id": base["task_id"], "criteria_sha256": base["criteria_sha256"],
+           "files": sorted(set(files)), "declared": sorted(set(declared)), **new}
+    f = d / "classification.json"
+    if f.exists():
+        old = _load(f)
+        if not set(old["categories"]) <= set(new["categories"]) and not set(cfcaps.expand(old["categories"])) <= set(cfcaps.expand(new["categories"])):
+            raise ValueError(f"classification may only grow: {old['categories']} -> {new['categories']}")
+        rec["files"] = sorted(set(old["files"]) | set(files))
+        rec["declared"] = sorted(set(old["declared"]) | set(declared))
+        rec.update(cfcaps.classify(base["criteria"], rec["files"], rec["declared"]))
+    _write_json(f, rec)
+    return rec
+
+
+def load_classification(d: Path) -> dict:
+    f = d / "classification.json"
+    if not f.is_file():
+        raise ValueError("no classification.json; run `cf.py classify`")
+    rec, base = _load(f), load_baseline(d)
+    again = cfcaps.classify(base["criteria"], rec.get("files", []), rec.get("declared", []))
+    if rec.get("categories") != again["categories"] or rec.get("criteria_sha256") != base["criteria_sha256"]:
+        raise ValueError("classification.json does not follow from the pinned criteria and its recorded files")
+    return rec
+
+
+def haystack(d: Path, base: dict, cls: dict) -> str:
+    return " ".join([c["text"] + " " + c.get("command", "") for c in base["criteria"]] + list(cls.get("files", [])))
+
+
+def preflight_run(d: Path, registry=None, memory_status=None, repo_root=".") -> dict:
+    reg, cls = _registry(registry), load_classification(d)
+    ctx = {"repo_root": Path(repo_root).resolve(), "memory_status": memory_status}
+    cats = cfcaps.expand(cls["categories"]) | set(cls["categories"])
+    results, blocked_by = [], []
+    for c in reg["capabilities"]:
+        if c["type"] != "infrastructure":
+            continue
+        if not cats & set(c["categories"]):
+            results.append({"id": c["id"], "applicable": False, "reason": f"not applicable to categories {cls['categories']} (registry rule)"})
+            continue
+        rows = [cfcaps.probe(p, ctx) for p in c["probes"]]
+        failed = [r for r in rows if r["required"] and not r["ok"]]
+        results.append({"id": c["id"], "applicable": True, "mandatory": c["mandatory"], "ok": not failed, "probes": rows,
+                        "limitations": c.get("limitations", "")})
+        if failed and c["mandatory"]:
+            blocked_by.append(f"{c['id']}: " + "; ".join(f"{r['name']}: {r['detail']}" for r in failed))
+    rec = {"schema": "cf-preflight-1", "task_id": cls["task_id"], "registry_sha256": reg["_sha256"], "categories": cls["categories"],
+           "ts": round(time.time(), 3), "ok": not blocked_by, "blocked_by": blocked_by, "results": results}
+    _write_json(d / "preflight.json", rec)
+    return rec
+
+
+def adhd_run(d: Path, facts: dict) -> dict:
+    base = load_baseline(d)
+    dec = cfcaps.adhd_decision(facts)
+    rec = {"schema": "cf-adhd-1", "task_id": base["task_id"], **dec}
+    _write_json(d / "adhd.json", rec)
+    return rec
+
+
+def resolve_run(d: Path, role: str, registry=None, home=None, agents=None) -> dict:
+    """Resolve one role's mandatory bundle. Blocked (and recorded as blocked) if anything is missing, disabled,
+    malformed, drifted, unresolved, wrongly preloaded, or if the global preflight did not pass."""
+    reg, cls, base = _registry(registry), load_classification(d), load_baseline(d)
+    agents = Path(agents) if agents else cfcaps.AGENTS
+    home = Path(home) if home else cfcaps.claude_home()
+    n = _latest(d) if role != "planner" else 0
+    if role != "planner" and n is None:
+        raise ValueError("no packet yet; a worker or verifier bundle is resolved per attempt")
+    facts, adhd_rec = {}, None
+    if (d / "adhd.json").is_file():
+        adhd_rec = _load(d / "adhd.json")
+        facts["adhd_trigger"] = bool(adhd_rec.get("trigger"))
+    elif role == "planner":
+        raise ValueError("no adhd.json; the Lead must apply the ADHD trigger rule first (`cf.py adhd`)")
+    bundle = cfcaps.required_bundle(reg, role, cls["categories"], haystack(d, base, cls), facts)
+    agent = cfcaps.agent_for(role, cls["categories"], adhd=bool(facts.get("adhd_trigger")))
+    blocked_by, caps_out = [], []
+    pre = d / "preflight.json"
+    try:
+        pf = _load(pre)
+        if not pf.get("ok"):
+            blocked_by.append("infrastructure preflight did not pass: " + "; ".join(pf.get("blocked_by", [])))
+        if pf.get("registry_sha256") != reg["_sha256"] or pf.get("categories") != cls["categories"]:
+            blocked_by.append("preflight.json is stale: it was made for another registry or classification")
+    except (OSError, ValueError):
+        blocked_by.append("no preflight.json; run `cf.py preflight` before any dispatch")
+    for c in bundle:
+        entry = {"id": c["id"], "name": c["name"], "kind": c.get("kind"), "preload_name": c.get("preload_name"),
+                 "mandatory": c["mandatory"], "limitations": c.get("limitations", "")}
+        if c.get("kind") == "skill":
+            r = cfcaps.check_skill(c, home)
+            entry.update(state=r["state"], path=r["path"], sha256=r["sha256"], errors=r["errors"])
+            ok = r["state"] == "resolved"
+        elif c.get("kind") == "builtin":
+            src = c["source"].split(" ")[0]
+            ok = (Path(".") / src).is_file() or (agents / Path(src).name).is_file()
+            entry.update(state="resolved" if ok else "missing", errors=[] if ok else [f"in-repo source {src} not found"])
+        else:  # requirement
+            ok = c["status"] == "resolved"
+            entry.update(state="resolved" if ok else "unresolved", errors=[], requirement=c.get("requirement"))
+        entry["evidence"] = {"available": entry["state"] not in ("missing", "unresolved"), "resolved": ok, "configured": False,
+                             "loaded": "unverified", "applied": "unverified", "verified": "unverified"}
+        if not ok and c["mandatory"]:
+            blocked_by.append(f"{c['id']}: {entry['state']}: " + "; ".join(entry["errors"]))
+        caps_out.append(entry)
+    manifest_errors = cfcaps.check_agent_file(agents, agent, bundle)
+    blocked_by += manifest_errors
+    for e in caps_out:
+        e["evidence"]["configured"] = not manifest_errors and e.get("kind") == "skill" and e["state"] == "resolved"
+        e["evidence"]["status"] = cfcaps.LOAD_STATUS if e["evidence"]["configured"] else "not_configured"
+    if role == "planner" and facts.get("adhd_trigger"):
+        nest = cfcaps.nested_agents_possible(agents, agent)
+        if not nest["ok"]:
+            blocked_by += [f"adhd: {x}" for x in nest["errors"]]
+    rec = {"schema": "cf-bundle-1", "task_id": base["task_id"], "role": role, "attempt": n, "categories": cls["categories"],
+           "registry_sha256": reg["_sha256"], "agent": agent, "preload_manifest": cfcaps.preload_names(bundle),
+           "requirements": [e["requirement"] for e in caps_out if e.get("requirement")],
+           "capabilities": caps_out, "blocked": bool(blocked_by), "blocked_by": blocked_by, "ts": round(time.time(), 3)}
+    _write_json(d / (f"bundle-{role}.json" if role == "planner" else f"bundle-{role}-a{n}.json"), rec)
+    return rec
+
+
+def record_model(d: Path, role: str, attempt: int, effective: str, source: str, packet: dict) -> dict:
+    p = _paths(d, attempt)
+    intended = _tier(packet, role)["model"] if role in ("worker", "verifier") else "sonnet"
+    routed = (packet.get("route") or {}).get("route")
+    if not effective or effective == "unverified":
+        status = "unverified"
+    else:
+        status = "match" if intended.lower() in effective.lower() else "mismatch"  # alias `sonnet` vs id `claude-sonnet-5-5`
+    rec = {"schema": "cf-model-1", "task_id": packet["task_id"], "role": role, "attempt": attempt, "intended": intended,
+           "router_route": routed, "router_engine": (packet.get("route") or {}).get("engine"),
+           "effective": effective or "unverified", "source": source, "status": status}
+    _write_json(d / f"model-{role}-a{attempt}.json", rec)
+    return rec
+
+
+def host_evidence(d: Path, role: str, attempt: int, log_text: str, occurrence: int | None = None, plugin: str = "councilflow") -> dict:
+    """Read a Claude Code debug log: which skills the host preloaded into this role's subagent and which model it ran on.
+
+    This is host-produced evidence (not the agent's word). It exists only when the session ran with a debug log.
+    """
+    bundle_file = d / f"bundle-{role}-a{attempt}.json" if role != "planner" else d / "bundle-planner.json"
+    bundle = _load(bundle_file)
+    agent = f"{plugin}:{bundle['agent']}"
+    runs = [r for r in cfcaps.parse_host_log(log_text) if r["agent"] == agent]
+    if not runs:
+        raise ValueError(f"the debug log shows no dispatch of {agent}")
+    run_ = runs[(occurrence or len(runs)) - 1]
+    want = sorted(bundle["preload_manifest"])
+    seen = sorted(run_["skills"])
+    rec = {"schema": "cf-host-evidence-1", "task_id": bundle["task_id"], "role": role, "attempt": attempt, "agent": agent,
+           "dispatches_seen": len(runs), "occurrence": occurrence or len(runs), "log_line": run_["line"],
+           "expected_preload": want, "preloaded_by_host": seen, "missing": sorted(set(want) - set(seen)),
+           "unexpected": sorted(set(seen) - set(want)), "effective_model": run_["model"], "agent_id": run_["agent_id"],
+           "source": "claude --debug-file: '[Agent: ...] Preloaded skill' and 'dispatching to ... model='"}
+    rec["preload_ok"] = not rec["missing"] and not rec["unexpected"]
+    for c in bundle["capabilities"]:
+        if c.get("kind") == "skill" and c.get("preload_name"):
+            c["evidence"]["loaded"] = "observed_in_host_debug_log" if c["preload_name"] in seen else "not_observed"
+    _write_json(bundle_file, bundle)
+    _write_json(d / f"host-evidence-{role}-a{attempt}.json", rec)
+    if role != "planner" and run_["model"]:
+        record_model(d, role, attempt, run_["model"], f"host debug log line {run_['line']}", _load(_paths(d, attempt)["packet"]))
+    return rec
+
+
+def stage3_errors(d: Path, n: int, packet: dict, verdict: dict, registry=None) -> list[str]:
+    """Completion requires the capability evidence too. Planner skipping removes the Planner bundle, nothing else."""
+    errors = []
+    try:
+        reg = _registry(registry)
+        cls = load_classification(d)
+    except (OSError, ValueError) as exc:
+        return [f"capability evidence: {exc}"]
+    try:
+        pf = _load(d / "preflight.json")
+        if not pf.get("ok") or pf.get("registry_sha256") != reg["_sha256"] or pf.get("categories") != cls["categories"]:
+            errors.append("preflight.json is missing a pass, or was made for another registry or classification")
+    except (OSError, ValueError):
+        errors.append("no preflight.json")
+    try:
+        gate = _load(d / "planner-gate.json")
+        if gate.get("skipped"):
+            first = _load(_paths(d, 1)["packet"])
+            if not (all_commands(first) and len(first.get("files", [])) <= 3):
+                errors.append("the Planner was skipped but the size gate (every criterion has a command, at most 3 files) does not hold")
+        else:
+            pb = _load(d / "bundle-planner.json")
+            if pb.get("blocked") or pb.get("registry_sha256") != reg["_sha256"]:
+                errors.append("the Planner ran without a passing, current bundle-planner.json")
+    except (OSError, ValueError) as exc:
+        errors.append(f"planner gate evidence: {exc}")
+    try:
+        adhd_rec = _load(d / "adhd.json")
+        if adhd_rec.get("trigger"):
+            try:
+                res = _load(d / "adhd-result.json")
+            except (OSError, ValueError):
+                res = {}
+            if len(res.get("candidates", [])) < 2 or not str(res.get("selected", "")).strip() or not res.get("parallel_evidence"):
+                errors.append("ADHD was triggered but adhd-result.json lacks 2+ candidates, a selection, or parallel-execution evidence")
+    except (OSError, ValueError) as exc:
+        errors.append(f"adhd evidence: {exc}")
+    for role in ("worker", "verifier"):
+        f = d / f"bundle-{role}-a{n}.json"
+        try:
+            b = _load(f)
+        except (OSError, ValueError):
+            errors.append(f"no {f.name}: the {role} bundle was never resolved for attempt {n}")
+            continue
+        facts = {"adhd_trigger": False}
+        want = cfcaps.agent_for(role, cls["categories"])
+        if b.get("blocked") or b.get("registry_sha256") != reg["_sha256"] or b.get("categories") != cls["categories"] \
+                or b.get("attempt") != n or b.get("agent") != want:
+            errors.append(f"{f.name} is blocked, stale, or for another category/agent (expected agent {want})")
+        if role == "verifier" and "rendered_evidence" in b.get("requirements", []) and not (verdict.get("rendered_evidence") or []):
+            errors.append("the frontend Verifier bundle requires rendered_evidence in the verdict")
+        m = d / f"model-{role}-a{n}.json"
+        if m.is_file():
+            if _load(m).get("status") == "mismatch":
+                errors.append(f"{role} ran on a different model than intended; the dispatch is invalid")
+        else:
+            errors.append(f"no {m.name}: record the effective model (status may be `unverified`, never absent)")
+    ids = [(_load(f).get("agent_id"), f.name) for f in sorted(d.glob("host-evidence-worker-a*.json"))]
+    seen_ids = [i for i, _ in ids if i]
+    if len(seen_ids) != len(set(seen_ids)):
+        errors.append("the host log shows the same Worker agent id on two attempts; every attempt needs a fresh Worker")
+    if packet.get("route", {}).get("engine") != "aurelio-labs/semantic-router" and not packet.get("route", {}).get("fallback"):
+        errors.append("the packet's route was not decided by the Aurelio router and is not marked as an explicit fallback")
+    return errors
 
 
 def cost(runs, task_id) -> dict:
@@ -346,6 +936,14 @@ def doctor(agents_dir: Path = HERE.parents[2] / "agents", config_path: Path = HE
         add("routes.json valid and v1 router importable", True)
     except Exception as exc:  # any failure means the router is unusable
         add("routes.json valid and v1 router importable", False, f"{type(exc).__name__}: {exc}")
+    try:
+        reg = cfcaps.load_registry()
+        texts = cfcaps.render_all(reg)
+        drift = [n for n, t in texts.items() if not (Path(agents_dir) / n).is_file() or (Path(agents_dir) / n).read_text(encoding="utf-8") != t]
+        add("capability registry loads and every agent file matches it (gen-agents --check)", not drift, ", ".join(drift))
+        add("registry: Aurelio semantic-router is the routing engine", cfcaps.by_id(reg, "semantic-router")["source"].endswith("aurelio-labs/semantic-router"))
+    except Exception as exc:  # a broken registry means no enforcement
+        add("capability registry loads and every agent file matches it (gen-agents --check)", False, f"{type(exc).__name__}: {exc}")
     for role in ("planner", "worker", "verifier"):
         f = Path(agents_dir) / f"flow-{role}.md"
         if not f.is_file():
@@ -415,7 +1013,9 @@ def main(argv=None) -> int:
     cmd, rest = a[0], a[1:]
     try:
         if cmd == "route":
-            print(json.dumps(route(" ".join(rest))))
+            engine = _opt(rest, "--engine", "aurelio")
+            words = [w for i, w in enumerate(rest) if w != "--engine" and (i == 0 or rest[i - 1] != "--engine")]
+            print(json.dumps(route(" ".join(words), engine=engine)))
             return 0
         if cmd == "check-packet":
             orig = _load(_opt(rest, "--original")) if "--original" in rest else None
@@ -438,28 +1038,44 @@ def main(argv=None) -> int:
             errors, nxt = check_verdict(_load(rest[0]), _load(rest[1]), n)
             if errors:
                 return _fail(errors)
-            print(json.dumps({"valid": True, "next": nxt}))
+            print(json.dumps({"valid": True, "next": nxt, "structural_only": True}))
             return 0
         if cmd == "log":
             event = json.loads(rest[1])
             if not isinstance(event, dict) or "task_id" not in event or "event" not in event:
                 return _fail(["event needs task_id and event"])
+            if event["event"] in ("start", "end"):
+                return _fail(["start and end events are written only by `cf.py start` and `cf.py end`"])
             if not _append_event(rest[0], event):
                 print(json.dumps({"skipped": "duplicate event"}))
             return 0
         if cmd == "start":
-            runs = Path(_opt(rest, "--runs"))
-            added = _append_event(runs, {"task_id": rest[0], "event": "start"})
-            (runs.parent / rest[0]).mkdir(parents=True, exist_ok=True)
-            print(json.dumps({"task_id": rest[0], "dir": str(runs.parent / rest[0]), "runs": str(runs),
+            runs, task = Path(_opt(rest, "--runs")), rest[0]
+            if not TASK_ID.fullmatch(task):
+                return _fail(["task id must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}"])
+            criteria = json.loads(Path(_opt(rest, "--criteria")).read_text(encoding="utf-8"))
+            d = runs.parent / task
+            base, created = write_baseline(d, task, criteria)
+            added = _append_event(runs, {"task_id": task, "event": "start", "criteria_sha256": base["criteria_sha256"]})
+            print(json.dumps({"task_id": task, "dir": str(d), "runs": str(runs), "criteria_sha256": base["criteria_sha256"],
                               **({} if added else {"skipped": "start already logged"})}))
             return 0
         if cmd == "end":
             runs, outcome = Path(_opt(rest, "--runs")), rest[1]
             if outcome not in ("verified", "escalated", "abandoned"):
                 return _fail(["outcome must be verified|escalated|abandoned"])
+            if not TASK_ID.fullmatch(rest[0]):
+                return _fail(["task id must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}"])
+            evidence = None
+            if outcome == "verified":
+                errors, evidence = verify_completion(runs.parent / rest[0], runs, int(_opt(rest, "--max-attempts", 3)),
+                                                     _opt(rest, "--registry", None))
+                if errors:
+                    return _fail(["refusing `end verified`: completion is derived from the run directory, not from a claim"] + errors)
             starts = [e["ts"] for e in _events(runs) if e.get("task_id") == rest[0] and e.get("event") == "start"] if runs.exists() else []
             event = {"task_id": rest[0], "event": "end", "outcome": outcome, "regressions": []}
+            if evidence:
+                event["evidence"] = evidence
             out = {"task_id": rest[0], "outcome": outcome, "warnings": []}
             if starts:
                 event["seconds"] = out["seconds"] = round(time.time() - min(starts), 1)
@@ -474,10 +1090,24 @@ def main(argv=None) -> int:
             return 0
         if cmd == "packet":
             draft, run_dir = _load(rest[0]), Path(_opt(rest, "--dir"))
-            packet, raised = build_packet(draft, _opt(rest, "--task-id"))
-            errors = check_packet(packet)
+            base = load_baseline(run_dir)
+            if (run_dir / "report-a1.json").exists():
+                return _fail(["attempt 1 already has a Worker report; a new packet-a1 would rewrite history"])
+            gate = _opt(rest, "--planner", "ran")
+            if gate not in ("ran", "skipped"):
+                return _fail(["--planner must be ran or skipped"])
+            packet, raised = build_packet(draft, _opt(rest, "--task-id"), _opt(rest, "--engine", "aurelio"))
+            errors = check_packet(packet, baseline=base)
+            if gate == "skipped" and not (all_commands(packet) and len(packet["files"]) <= 3):
+                errors.append("the Planner may be skipped only when every criterion has a command and the packet names at most 3 files")
             if errors:
                 return _fail(errors)
+            run_dir.mkdir(parents=True, exist_ok=True)
+            if isinstance(draft.get("adhd_result"), dict):
+                _write_json(run_dir / "adhd-result.json", draft["adhd_result"])
+            _write_json(run_dir / "planner-gate.json", {"schema": "cf-planner-gate-1", "task_id": base["task_id"], "skipped": gate == "skipped",
+                                                         "rule": "skip only when every criterion has a command and files <= 3",
+                                                         "all_commands": all_commands(packet), "files": len(packet["files"])})
             text = json.dumps(packet, indent=2, ensure_ascii=False) + "\n"
             run_dir.mkdir(parents=True, exist_ok=True)
             (run_dir / "packet-a1.json").write_text(text, encoding="utf-8", newline="\n")
@@ -488,18 +1118,31 @@ def main(argv=None) -> int:
                               "criteria_ids": [c["id"] for c in packet["criteria"]], "raised_to_floor": raised}))
             return 0
         if cmd == "retry":
-            pf, packet, second = Path(rest[0]), _load(rest[0]), _load(rest[1])
+            pf, packet = Path(rest[0]), _load(rest[0])
+            d, second_path = pf.parent, Path(rest[1])
             limit = int(_opt(rest, "--max-attempts", 3))
-            if "status" in second:  # a Worker report, not a verdict
-                errors = check_report(packet, second)
-                if not errors and second["status"] != "blocked":
-                    errors = ["report is not blocked; retry needs a FAIL verdict or a blocked report"]
-                failure, nxt = [{"blocker": second.get("blocker")}], "retry" if packet["attempt"] < limit else "escalate"
-            else:
-                errors, nxt = check_verdict(packet, second, limit)
-                failure = second.get("corrections")
-                if nxt == "done":
-                    errors = ["verdict is PASS; nothing to retry"]
+            base = load_baseline(d)
+            errors = check_packet(packet, baseline=base)
+            n = packet.get("attempt")
+            if not errors and (pf.name != f"packet-a{n}.json" or n != _latest(d)):
+                errors = ["retry must start from the latest packet-a<N>.json of the run directory"]
+            if not errors:
+                p = _paths(d, n)
+                second = _load(second_path)
+                if second_path.resolve() == p["report"].resolve():  # a blocked Worker report
+                    errors = check_report(packet, second)
+                    if not errors and second["status"] != "blocked":
+                        errors = ["report is not blocked; retry needs a failed attempt or a blocked report"]
+                    failure, nxt = [{"blocker": second.get("blocker")}], "retry" if n < limit else "escalate"
+                elif second_path.resolve() == p["check"].resolve():
+                    errors = ["a command check is not a retry source: the Verifier must confirm the failure first (cf.py next)"]
+                elif second_path.resolve() == p["verdict"].resolve():  # a FAIL verdict from the recorded Verifier dispatch
+                    errors, nxt = check_independent_verdict(d, n, packet, second, limit)
+                    failure = second.get("corrections")
+                    if nxt == "done":
+                        errors = ["verdict is PASS; nothing to retry"]
+                else:
+                    errors = [f"retry source must be {p['report'].name} (blocked) or {p['verdict'].name} of attempt {n}"]
             if errors:
                 return _fail(errors)
             if nxt == "escalate":
@@ -509,12 +1152,21 @@ def main(argv=None) -> int:
             new.update(attempt=packet["attempt"] + 1, prior_failure=failure)
             if _opt(rest, "--note", ""):
                 new["decisions"] = list(new["decisions"]) + [_opt(rest, "--note", "")]
-            errors = check_packet(new, original=packet)
+            errors = check_packet(new, original=packet, baseline=base)
             if errors:
                 return _fail(errors)
             out = pf.with_name(f"packet-a{new['attempt']}.json")
             out.write_text(json.dumps(new, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
             print(json.dumps({"packet": str(out), "attempt": new["attempt"], "worker": _tier(new, "worker"), "verifier": _tier(new, "verifier")}))
+            return 0
+        if cmd == "dispatch":
+            if not Path(rest[0]).is_dir():
+                return _fail([f"{rest[0]} is not a directory"])
+            rec, errors = issue_dispatch(rest[0], int(_opt(rest, "--max-attempts", 3)))
+            if errors:
+                return _fail(errors)
+            print(json.dumps({"dispatch_file": str(_paths(Path(rest[0]), rec["attempt"])["dispatch"]), "attempt": rec["attempt"],
+                              "nonce": rec["nonce"], "instruction": "pass this nonce to the Verifier; it must echo it as `nonce` in its verdict"}))
             return 0
         if cmd == "check":
             if not Path(rest[0]).is_dir():
@@ -524,6 +1176,89 @@ def main(argv=None) -> int:
             if not Path(rest[0]).is_dir():
                 return _fail([f"{rest[0]} is not a directory"])
             print(json.dumps(next_action(rest[0], int(_opt(rest, "--max-attempts", 3)))))
+            return 0
+        if cmd == "classify":
+            rec = classify_run(Path(rest[0]), _multi(rest, "--files"), _multi(rest, "--declare"))
+            print(json.dumps({k: rec[k] for k in ("categories", "components", "signals")}))
+            return 0
+        if cmd == "adhd":
+            rec = adhd_run(Path(rest[0]), _load(_opt(rest, "--facts")))
+            print(json.dumps({"trigger": rec["trigger"], "reason": rec["reason"]}))
+            return 0
+        if cmd == "preflight":
+            rec = preflight_run(Path(rest[0]), _opt(rest, "--registry", None), _opt(rest, "--memory-status", None), _opt(rest, "--repo-root", "."))
+            print(json.dumps({"ok": rec["ok"], "blocked_by": rec["blocked_by"],
+                              "components": [{"id": r["id"], "applicable": r["applicable"], "ok": r.get("ok")} for r in rec["results"]]}))
+            return 0 if rec["ok"] else 2
+        if cmd == "resolve":
+            role = _opt(rest, "--role")
+            if role not in cfcaps.ROLES:
+                return _fail([f"--role must be one of {cfcaps.ROLES}"])
+            rec = resolve_run(Path(rest[0]), role, _opt(rest, "--registry", None), _opt(rest, "--home", None), _opt(rest, "--agents", None))
+            print(json.dumps({"blocked": rec["blocked"], "blocked_by": rec["blocked_by"], "agent": rec["agent"],
+                              "preload_manifest": rec["preload_manifest"],
+                              "capabilities": [{"id": c["id"], "state": c["state"], "status": c["evidence"].get("status")} for c in rec["capabilities"]]}))
+            return 2 if rec["blocked"] else 0
+        if cmd == "model-evidence":
+            d, role, attempt = Path(rest[0]), _opt(rest, "--role"), int(_opt(rest, "--attempt"))
+            rec = record_model(d, role, attempt, _opt(rest, "--effective"), _opt(rest, "--source", ""), _load(_paths(d, attempt)["packet"]))
+            print(json.dumps(rec))
+            return 2 if rec["status"] == "mismatch" else 0
+        if cmd == "save-json":
+            src, dest = Path(rest[0]), Path(rest[1])
+            if dest.exists():
+                return _fail([f"{dest} exists; role outputs are written once (an invalid verdict is replaced through `cf.py dispatch`)"])
+            text = src.read_text(encoding="utf-8")
+            start, end = text.find("{"), text.rfind("}")
+            if start < 0 or end < start:
+                return _fail(["no JSON object in the source text"])
+            raw = text[start:end + 1]
+            # transcription repair only: a lone backslash before a non-escape character becomes a literal backslash
+            fixed = re.sub(r'\\(["\\/bfnrtu]?)', lambda m: m.group(0) if m.group(1) else "\\\\", raw)
+            data = json.loads(fixed)
+            if not isinstance(data, dict):
+                return _fail(["the JSON must be an object"])
+            _write_json(dest, data)
+            print(json.dumps({"saved": str(dest), "repaired_escapes": fixed != raw}))
+            return 0
+        if cmd == "host-evidence":
+            d, role, attempt = Path(rest[0]), _opt(rest, "--role"), int(_opt(rest, "--attempt", 0))
+            occ = int(_opt(rest, "--occurrence", 0)) or None
+            rec = host_evidence(d, role, attempt, Path(_opt(rest, "--debug-log")).read_text(encoding="utf-8", errors="replace"), occ)
+            print(json.dumps({k: rec[k] for k in ("agent", "expected_preload", "preloaded_by_host", "missing", "unexpected", "effective_model", "preload_ok")}))
+            return 0 if rec["preload_ok"] else 2
+        if cmd == "capabilities":
+            reg = _registry(_opt(rest, "--registry", None))
+            home = cfcaps.claude_home()
+            if "--pin" in rest:
+                data = json.loads(Path(reg["_path"]).read_text(encoding="utf-8"))
+                for c in data["capabilities"]:
+                    if c.get("kind") == "skill" and c["status"] == "resolved":
+                        loc = cfcaps.locate_skill(c["location"], home)
+                        if loc and loc.is_file():
+                            c["pinned_sha256"] = file_sha(loc)
+                _write_json(Path(reg["_path"]), data)
+                reg = _registry(reg["_path"])
+            rows = []
+            for c in reg["capabilities"]:
+                if c.get("kind") == "skill":
+                    r = cfcaps.check_skill(c, home)
+                    rows.append({"id": c["id"], "state": r["state"], "mandatory": c["mandatory"], "errors": r["errors"]})
+                else:
+                    rows.append({"id": c["id"], "state": c["status"], "mandatory": c["mandatory"], "kind": c.get("kind", c["type"])})
+            print(json.dumps({"registry_sha256": reg["_sha256"], "capabilities": rows}, indent=2))
+            return 0 if all(r["state"] in ("resolved",) for r in rows if r["mandatory"]) else 2
+        if cmd == "gen-agents":
+            out_dir = Path(_opt(rest, "--agents", ""))if "--agents" in rest else cfcaps.AGENTS
+            texts = cfcaps.render_all(_registry(_opt(rest, "--registry", None)))
+            drift = [n for n, t in texts.items() if not (out_dir / n).is_file() or (out_dir / n).read_text(encoding="utf-8") != t]
+            if "--check" in rest:
+                print(json.dumps({"agents": len(texts), "drifted": drift}))
+                return 2 if drift else 0
+            out_dir.mkdir(parents=True, exist_ok=True)
+            for n, t in texts.items():
+                (out_dir / n).write_text(t, encoding="utf-8", newline="\n")
+            print(json.dumps({"written": sorted(texts), "changed": drift}))
             return 0
         if cmd == "doctor":
             kw = {k: Path(v) for k, v in (("agents_dir", _opt(rest, "--agents", "")), ("config_path", _opt(rest, "--config", ""))) if v}

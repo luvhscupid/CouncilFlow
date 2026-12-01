@@ -1,0 +1,556 @@
+{
+  "schema": "cf-capabilities-1",
+  "note": "Single source for CouncilFlow 2.x infrastructure and methodology capabilities. Agent files, dispatch checks, docs and tests derive from or validate against this file. A source URL is not availability: a skill counts only when `cf.py resolve` finds it, validates it and matches its pinned hash. Unresolved mandatory capabilities block the affected role; nothing is substituted.",
+  "capabilities": [
+    {
+      "id": "headroom",
+      "name": "Headroom",
+      "type": "infrastructure",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "https://github.com/headroomlabs-ai/headroom",
+      "installed": "pip headroom-ai 0.45.0",
+      "mechanism": "MCP server `headroom` (headroom mcp serve): headroom_compress, headroom_retrieve, headroom_stats. The Lead compresses background only; check-packet rejects compression markers in criteria, constraints, files, instructions, tests and objective.",
+      "categories": [
+        "backend",
+        "frontend",
+        "fullstack",
+        "infrastructure"
+      ],
+      "roles": [
+        "planner",
+        "worker",
+        "verifier"
+      ],
+      "probes": [
+        {
+          "name": "package",
+          "kind": "python_package",
+          "package": "headroom-ai",
+          "version": "0.45.0"
+        },
+        {
+          "name": "mcp connected",
+          "kind": "mcp_server",
+          "server": "headroom"
+        },
+        {
+          "name": "proxy routing (not part of the current integration)",
+          "kind": "http",
+          "url": "http://127.0.0.1:8787/health",
+          "required": false
+        }
+      ],
+      "evidence": "MCP connection from the host (`claude mcp list`); headroom_stats compression counts recorded by the Lead.",
+      "failure": "blocks coding workflows",
+      "limitations": "The current integration is explicit MCP compression. Claude Code API traffic is NOT routed through the Headroom proxy unless ANTHROPIC_BASE_URL points at it; the optional proxy probe reports that, and the owner decides whether proxy routing should become mandatory. Compression of tool output is never applied to criteria, constraints or paths."
+    },
+    {
+      "id": "semantic-router",
+      "name": "Aurelio Labs Semantic Router",
+      "type": "infrastructure",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "https://github.com/aurelio-labs/semantic-router",
+      "installed": "pip semantic-router 1.3.1 (Aurelio AI)",
+      "mechanism": "cfcaps.route_aurelio: aurelio-labs/semantic-router IndexedRouter with FastEmbedEncoder (BAAI/bge-small-en-v1.5, cached, offline) over routes.json. v1's own routing package is a separate, frozen implementation and is only used when `cf.py route --engine v1-lexical` is passed explicitly; the choice is recorded as a fallback.",
+      "categories": [
+        "backend",
+        "frontend",
+        "fullstack",
+        "infrastructure"
+      ],
+      "roles": [
+        "planner",
+        "worker",
+        "verifier"
+      ],
+      "confidence_threshold": 0.7,
+      "probes": [
+        {
+          "name": "aurelio router canary",
+          "kind": "aurelio_router",
+          "version": "1.3.1",
+          "canary": "small bug fix",
+          "canary_route": "simple_change",
+          "confidence_threshold": 0.7
+        }
+      ],
+      "evidence": "route decision (engine, route, confidence, config hash) in packet.route; effective model from the dispatch event.",
+      "failure": "no route or router unavailable blocks dispatch",
+      "limitations": "A route decision is advice about the intended model. It does not prove which model executed; the effective model is recorded separately and a mismatch invalidates the dispatch. Threshold 0.70 was set from measured confidences (exact vocabulary phrases 0.72-0.85; paraphrases 0.65-0.70; nonsense 0.53-0.64), not from a fitted calibration; off-vocabulary tags therefore return NO_MATCH and the Lead falls back to the Planner's own tier recommendation."
+    },
+    {
+      "id": "codebase-memory",
+      "name": "Codebase Memory MCP (DeusData)",
+      "type": "infrastructure",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "https://github.com/DeusData/codebase-memory-mcp",
+      "installed": "plugin codebase-memory@codebase-memory 0.12.1 (npx codebase-memory-mcp@0.12.1)",
+      "mechanism": "MCP server plugin:codebase-memory:codebase-memory-mcp; the Lead calls index_status and search_graph and saves the raw index_status JSON for the freshness probe.",
+      "categories": [
+        "backend",
+        "frontend",
+        "fullstack",
+        "infrastructure",
+        "documentation"
+      ],
+      "roles": [
+        "planner",
+        "worker",
+        "verifier"
+      ],
+      "probes": [
+        {
+          "name": "mcp connected",
+          "kind": "mcp_server",
+          "server": "plugin:codebase-memory:codebase-memory-mcp"
+        },
+        {
+          "name": "index ready, rooted here and fresh",
+          "kind": "memory_status_file"
+        }
+      ],
+      "evidence": "index_status JSON saved by the Lead, compared by cf.py with git (latest commit and modified files).",
+      "failure": "blocks repository-dependent work",
+      "limitations": "Connected, indexed, fresh and actually used are four different facts. cf.py checks the first three; use of retrieved facts is only visible in transcripts. The status JSON is supplied by the Lead."
+    },
+    {
+      "id": "ponytail-ultra",
+      "name": "Ponytail (ultra level)",
+      "type": "methodology",
+      "kind": "skill",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "https://github.com/DietrichGebert/ponytail",
+      "upstream_commit": "ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10",
+      "location": {
+        "kind": "plugin_skill",
+        "plugin": "ponytail@ponytail",
+        "skill": "ponytail"
+      },
+      "preload_name": "ponytail:ponytail",
+      "pinned_sha256": "f18008471528f0adde90a560d053f85935eed5cee26c447b7177ad24472bcf32",
+      "roles": [
+        "worker"
+      ],
+      "categories": [
+        "backend",
+        "frontend",
+        "fullstack",
+        "infrastructure"
+      ],
+      "limitations": "Ultra is a level of the single ponytail skill, not a separate skill. Preloading delivers the skill text; the agent file's first instruction selects level ultra. Whether the level took effect is not host-verifiable."
+    },
+    {
+      "id": "karpathy-guidelines",
+      "name": "Karpathy Guidelines",
+      "type": "methodology",
+      "kind": "skill",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "https://github.com/multica-ai/andrej-karpathy-skills",
+      "upstream_commit": "2c606141936f1eeef17fa3043a72095b4765b9c2",
+      "roles": [
+        "worker"
+      ],
+      "categories": [
+        "backend",
+        "frontend",
+        "fullstack",
+        "infrastructure"
+      ],
+      "limitations": "Installed from the owner-named upstream at its current main commit. Pinned by SKILL.md hash.",
+      "location": {
+        "kind": "plugin_skill",
+        "plugin": "andrej-karpathy-skills@karpathy-skills",
+        "skill": "karpathy-guidelines"
+      },
+      "preload_name": "andrej-karpathy-skills:karpathy-guidelines",
+      "pinned_sha256": "e2553e9b66299fbca399804d6c44dfa44b2384b979ca5bf8b933b4916bb3141b",
+      "installed": "plugin andrej-karpathy-skills@karpathy-skills 1.0.0, commit 2c606141936f1eeef17fa3043a72095b4765b9c2 (installed 2026-12-01 with owner approval)"
+    },
+    {
+      "id": "independent-verification",
+      "name": "Independent verification methodology",
+      "type": "methodology",
+      "kind": "builtin",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "plugins/councilflow/agents/flow-verifier.md (this repository)",
+      "roles": [
+        "verifier"
+      ],
+      "categories": [
+        "backend",
+        "frontend",
+        "fullstack",
+        "infrastructure",
+        "documentation"
+      ],
+      "limitations": "In-repo instructions inside the Verifier agent files, enforced by the nonce-bound verdict gate. Not an external skill."
+    },
+    {
+      "id": "adhd",
+      "name": "ADHD divergent ideation",
+      "type": "methodology",
+      "kind": "skill",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "https://github.com/UditAkhourii/adhd",
+      "location": {
+        "kind": "user_skill",
+        "name": "adhd"
+      },
+      "preload_name": "adhd",
+      "pinned_sha256": "a8b44fbdfd9ae55cdad7b827a14ddf2f55a015d46377f6903815d4173917d151",
+      "roles": [
+        "planner"
+      ],
+      "categories": "*",
+      "trigger": {
+        "fact": "adhd_trigger"
+      },
+      "limitations": "Runs only inside flow-planner-adhd when the fixed trigger rule fires. Needs parallel Agent calls from the Planner; if nested spawning is unavailable the Planner is blocked rather than the method simulated. The installed SKILL.md has its description moved into the body (local token-saving edit), so it is pinned by hash, not by upstream commit."
+    },
+    {
+      "id": "frontend-design",
+      "name": "Frontend Design",
+      "type": "methodology",
+      "kind": "skill",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "https://github.com/anthropics/claude-code/tree/main/plugins/frontend-design",
+      "location": {
+        "kind": "user_skill",
+        "name": "frontend-design"
+      },
+      "preload_name": "frontend-design",
+      "pinned_sha256": "e59a7839ca3b631947dbd6320fad7ee966f14d2e6556d3e0afd9a1b072be50f1",
+      "roles": [
+        "worker"
+      ],
+      "categories": [
+        "frontend"
+      ],
+      "limitations": "Local user-level copy; upstream byte equality not checked."
+    },
+    {
+      "id": "impeccable",
+      "name": "Impeccable",
+      "type": "methodology",
+      "kind": "skill",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "https://github.com/pbakaus/impeccable",
+      "installed": "metadata.version 4.7.0",
+      "location": {
+        "kind": "user_skill",
+        "name": "impeccable"
+      },
+      "preload_name": "impeccable",
+      "pinned_sha256": "267b3f74f7b056dd3d47133e635dfe700c35ee7988fe75e0706ae1946ee168a4",
+      "roles": [
+        "worker",
+        "verifier"
+      ],
+      "categories": [
+        "frontend"
+      ],
+      "limitations": "One skill with several modes (design, critique, polish, harden); preloading does not select a mode."
+    },
+    {
+      "id": "ui-ux-pro-max",
+      "name": "Pro Max UI",
+      "type": "methodology",
+      "kind": "skill",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill",
+      "location": {
+        "kind": "user_skill",
+        "name": "ui-ux-pro-max"
+      },
+      "preload_name": "ui-ux-pro-max",
+      "pinned_sha256": "816af983e1b65c93e593cc8ab728f7e2c37221eb8eda5a6085d9eb14710aadd2",
+      "roles": [
+        "worker"
+      ],
+      "categories": [
+        "frontend"
+      ],
+      "limitations": "Local user-level copy; upstream byte equality not checked."
+    },
+    {
+      "id": "web-design-guidelines",
+      "name": "Web Design Guidelines",
+      "type": "methodology",
+      "kind": "skill",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "https://github.com/vercel-labs/agent-skills/tree/main/skills/web-design-guidelines",
+      "location": {
+        "kind": "user_skill",
+        "name": "web-design-guidelines"
+      },
+      "preload_name": "web-design-guidelines",
+      "pinned_sha256": "f4647ca866a3accf763777f83e7682954f0187cd6bea7eea0399796652414e8f",
+      "roles": [
+        "verifier"
+      ],
+      "categories": [
+        "frontend"
+      ],
+      "limitations": "Reviews UI source against the Web Interface Guidelines; it does not render the page."
+    },
+    {
+      "id": "website-stack",
+      "name": "Website Stack",
+      "type": "methodology",
+      "kind": "skill",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "none established by the owner; found as ~/.claude/skills/website-stack (GSAP, Lenis, React Bits)",
+      "location": {
+        "kind": "user_skill",
+        "name": "website-stack"
+      },
+      "preload_name": "website-stack",
+      "pinned_sha256": "a495c11537b3659f5933274e027204734f0dcaa85fb90eb35efb5bc0b41f0d4d",
+      "roles": [
+        "worker"
+      ],
+      "categories": [
+        "frontend"
+      ],
+      "limitations": "Resolved to the user's installed skill only; no upstream repository was named, so provenance beyond the local file is unverified."
+    },
+    {
+      "id": "tailwind",
+      "name": "Tailwind-related skill",
+      "type": "methodology",
+      "kind": "skill",
+      "mandatory": true,
+      "status": "unresolved",
+      "source": "none established by the owner; ~/.claude/skills/tailwind and ~/.claude/skills/react exist locally",
+      "unresolved_reason": "The owner has not named the required Tailwind skill set. `tailwind` (Tailwind CSS v4) is a candidate; it is not substituted until the owner confirms it.",
+      "roles": [
+        "worker"
+      ],
+      "categories": [
+        "frontend"
+      ],
+      "trigger": {
+        "keywords": "tailwind"
+      },
+      "limitations": "Blocks only frontend tasks whose criteria or files mention Tailwind."
+    },
+    {
+      "id": "antislop",
+      "name": "Anti-Slop Engineering (antislop core)",
+      "type": "methodology",
+      "kind": "skill",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "https://github.com/miqdadbadjuber/anti-slop (plugin antislop@anti-slop 3.2.32, commit 44b3547ed6)",
+      "location": {
+        "kind": "plugin_skill",
+        "plugin": "antislop@anti-slop",
+        "skill": "antislop"
+      },
+      "preload_name": "antislop:antislop",
+      "pinned_sha256": "4b34211bd7b4445a3f9908cd13e03e61486ec29a7b3ead45e4c043591ce2e36a",
+      "roles": [
+        "worker",
+        "verifier"
+      ],
+      "categories": [
+        "backend",
+        "frontend",
+        "infrastructure"
+      ],
+      "limitations": "Owner-designated source for Anti-Slop Engineering; the separate specialist antislop-* skills remain distinct entries.",
+      "owner_decision": "2026-12-01: the owner designated the installed antislop plugin core skill as the Claude Code source of Anti-Slop Engineering. The ChatGPT-environment skill path is not used."
+    },
+    {
+      "id": "antislop-code",
+      "name": "antislop-code",
+      "type": "methodology",
+      "kind": "skill",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "https://github.com/miqdadbadjuber/anti-slop (antislop@anti-slop 3.2.32)",
+      "location": {
+        "kind": "plugin_skill",
+        "plugin": "antislop@anti-slop",
+        "skill": "antislop-code"
+      },
+      "preload_name": "antislop:antislop-code",
+      "pinned_sha256": "d5c7e633713eaef38788fc9a681d751a50d2fab1a2b4815e46d9166b26149fbe",
+      "roles": [
+        "worker"
+      ],
+      "categories": [
+        "backend",
+        "frontend",
+        "infrastructure"
+      ],
+      "limitations": "Comment hygiene only."
+    },
+    {
+      "id": "antislop-ui",
+      "name": "antislop-ui (Anti-Slop UI)",
+      "type": "methodology",
+      "kind": "skill",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "https://github.com/miqdadbadjuber/anti-slop (antislop@anti-slop 3.2.32)",
+      "location": {
+        "kind": "plugin_skill",
+        "plugin": "antislop@anti-slop",
+        "skill": "antislop-ui"
+      },
+      "preload_name": "antislop:antislop-ui",
+      "pinned_sha256": "829ef7d21122c213f9284e60cdc2534c5099ce39db4a323f9a3d910c521e58f8",
+      "roles": [
+        "worker",
+        "verifier"
+      ],
+      "categories": [
+        "frontend"
+      ],
+      "limitations": "The owner left the Anti-Slop UI source open; this plugin skill is the only Anti-Slop UI skill found and is used as such. Ship-quality UI work needs a DESIGN.md; see docs."
+    },
+    {
+      "id": "antislop-human",
+      "name": "antislop-human",
+      "type": "methodology",
+      "kind": "skill",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "https://github.com/miqdadbadjuber/anti-slop (antislop@anti-slop 3.2.32)",
+      "location": {
+        "kind": "plugin_skill",
+        "plugin": "antislop@anti-slop",
+        "skill": "antislop-human"
+      },
+      "preload_name": "antislop:antislop-human",
+      "pinned_sha256": "9ad6875cbc75d04baaac99832e99230ada27806b239c0d01a536571aafb6de01",
+      "roles": [
+        "worker",
+        "verifier"
+      ],
+      "categories": [
+        "frontend"
+      ],
+      "limitations": "Contrast, keyboard, focus and state rules."
+    },
+    {
+      "id": "antislop-layoutmobile",
+      "name": "antislop-layoutmobile",
+      "type": "methodology",
+      "kind": "skill",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "https://github.com/miqdadbadjuber/anti-slop (antislop@anti-slop 3.2.32)",
+      "location": {
+        "kind": "plugin_skill",
+        "plugin": "antislop@anti-slop",
+        "skill": "antislop-layoutmobile"
+      },
+      "preload_name": "antislop:antislop-layoutmobile",
+      "pinned_sha256": "c16b72b857033831b53b91f36b24d7d47a0ef33bed5906025559aa7ca20cc3ab",
+      "roles": [
+        "worker",
+        "verifier"
+      ],
+      "categories": [
+        "frontend"
+      ],
+      "limitations": "Always part of the frontend bundle: a fixed agent preload cannot vary with task text."
+    },
+    {
+      "id": "antislop-copywriting",
+      "name": "antislop-copywriting",
+      "type": "methodology",
+      "kind": "skill",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "https://github.com/miqdadbadjuber/anti-slop (antislop@anti-slop 3.2.32)",
+      "location": {
+        "kind": "plugin_skill",
+        "plugin": "antislop@anti-slop",
+        "skill": "antislop-copywriting"
+      },
+      "preload_name": "antislop:antislop-copywriting",
+      "pinned_sha256": "c6305c7cba7107e329b0d9b6f018eaf9772e748031c5eb0a712aa1fc3c1d7ce1",
+      "roles": [
+        "worker",
+        "verifier"
+      ],
+      "categories": [
+        "documentation"
+      ],
+      "limitations": "Chosen as the documentation bundle because it is the only exact source for prose quality; the owner may change this."
+    },
+    {
+      "id": "antislop-pixel",
+      "name": "antislop-pixel",
+      "type": "methodology",
+      "kind": "skill",
+      "mandatory": true,
+      "status": "unresolved",
+      "source": "https://github.com/miqdadbadjuber/anti-slop (skills/antislop-pixel at upstream HEAD)",
+      "unresolved_reason": "Upstream HEAD has skills/antislop-pixel, but the installed plugin 3.2.32 ships six skills and no antislop-pixel. Update the plugin, then resolve.",
+      "roles": [
+        "worker",
+        "verifier"
+      ],
+      "categories": [
+        "frontend"
+      ],
+      "trigger": {
+        "keywords": "pixel|screenshot comparison|visual diff|pixel-perfect"
+      },
+      "limitations": "Blocks only pixel-level tasks."
+    },
+    {
+      "id": "accessibility-ux-review",
+      "name": "Accessibility and UX review methodology",
+      "type": "methodology",
+      "kind": "skill",
+      "mandatory": true,
+      "status": "unresolved",
+      "source": "none established by the owner",
+      "unresolved_reason": "No exact accessibility/UX review skill was named. antislop-human covers part of it but is not substituted without the owner's confirmation.",
+      "roles": [
+        "verifier"
+      ],
+      "categories": [
+        "frontend"
+      ],
+      "limitations": "Blocks frontend Verifier dispatch until resolved."
+    },
+    {
+      "id": "browser-verification",
+      "name": "Rendered browser verification",
+      "type": "methodology",
+      "kind": "requirement",
+      "mandatory": true,
+      "status": "resolved",
+      "source": "built-in browser or Claude in Chrome tools of the host",
+      "roles": [
+        "verifier"
+      ],
+      "categories": [
+        "frontend"
+      ],
+      "trigger": {
+        "keywords": "render|browser|interactive|visual|screenshot|page|layout|click"
+      },
+      "requirement": "rendered_evidence",
+      "limitations": "Requires the Verifier verdict to carry non-empty `rendered_evidence`. cf.py cannot tell that the evidence came from a real browser."
+    }
+  ]
+}

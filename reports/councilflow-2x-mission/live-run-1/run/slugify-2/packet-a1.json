@@ -1,0 +1,76 @@
+{
+  "objective": "Add slugify(text) to textutil.py, built on the existing _clean() helper extended in place, so the three owner-fixed criteria pass without changing title_case() behaviour.",
+  "context": "textutil.py has _clean(text) (collapses whitespace runs to one space, strips ends) and title_case(text) which calls _clean(). __all__ is currently written as ['title_case','slugify'] if False else ['title_case']; export slugify properly. tests/test_title.py holds two title_case unittests (keeps apostrophes: \"it's a test\" -> \"It's A Test\"; whitespace collapse) and must keep passing. Python stdlib only (unicodedata is available for transliteration).",
+  "instructions": [
+    "Extend _clean() in place so it also turns underscores into spaces and drops punctuation, still collapsing whitespace and trimming. Do NOT add a second helper function.",
+    "Keep apostrophes that sit inside a word when dropping punctuation, otherwise title_case(\"it's a test\") would regress.",
+    "Add slugify(text): transliterate accented Latin letters to ASCII (unicodedata NFKD, drop combining marks, encode ascii ignore), run through _clean(), lowercase, join words with a single hyphen; result must contain only a-z, 0-9 and hyphens with no leading or trailing hyphen.",
+    "Fix __all__ to export both title_case and slugify.",
+    "Optionally add tests/test_slugify.py covering AC1-AC3; run the three criterion commands and python -m unittest discover -s tests."
+  ],
+  "files": [
+    "textutil.py",
+    "tests/test_title.py",
+    "tests/test_slugify.py"
+  ],
+  "constraints": [
+    "Only textutil.py and tests/ may change.",
+    "Reuse and extend _clean(); do not add a second helper.",
+    "title_case() must behave exactly as before.",
+    "No new dependencies."
+  ],
+  "criteria": [
+    {
+      "id": "AC1",
+      "text": "slugify('Hello, World!') returns 'hello-world'.",
+      "command": "python -c \"from textutil import slugify; assert slugify('Hello, World!')=='hello-world'\"",
+      "check": "python -c \"from textutil import slugify; assert slugify('Hello, World!')=='hello-world'\""
+    },
+    {
+      "id": "AC2",
+      "text": "runs of whitespace and underscores collapse to one hyphen and the ends are trimmed.",
+      "command": "python -c \"from textutil import slugify; assert slugify('  a__b   c ')=='a-b-c'\"",
+      "check": "python -c \"from textutil import slugify; assert slugify('  a__b   c ')=='a-b-c'\""
+    },
+    {
+      "id": "AC3",
+      "text": "accented Latin letters are transliterated to ASCII.",
+      "command": "python -c \"from textutil import slugify; assert slugify('Cr\\u00e8me Br\\u00fbl\\u00e9e')=='creme-brulee'\"",
+      "check": "python -c \"from textutil import slugify; assert slugify('Cr\\u00e8me Br\\u00fbl\\u00e9e')=='creme-brulee'\""
+    }
+  ],
+  "expected_output": "JSON report: files changed, results of the three criterion commands and the unittest run, any assumptions.",
+  "tests": [
+    "python -c \"from textutil import slugify; assert slugify('Hello, World!')=='hello-world'\"",
+    "python -c \"from textutil import slugify; assert slugify('  a__b   c ')=='a-b-c'\"",
+    "python -c \"from textutil import slugify; assert slugify('Cr\\u00e8me Br\\u00fbl\\u00e9e')=='creme-brulee'\""
+  ],
+  "decisions": [
+    "Approach (reuse and extend _clean in place) was fixed by the owner; no ideation.",
+    "Intra-word apostrophes survive _clean so title_case is unchanged; slugify removes any remaining non-alphanumerics."
+  ],
+  "worker": {
+    "model": "sonnet",
+    "effort": "medium",
+    "reason": "small bounded single-file change with explicit regression test"
+  },
+  "task_id": "slugify-2",
+  "attempt": 1,
+  "route": {
+    "engine": "aurelio-labs/semantic-router",
+    "fallback": false,
+    "status": "MATCHED",
+    "route": "simple_change",
+    "confidence": 0.7836,
+    "route_config_sha256": "d665955924d50637cbfb5db3de85cd222f78ab8f4f514192314254a7c350f8f4",
+    "input_sha256": "9cb5a525807544898eaf81a43f8e62d3269eaf20684770b402cbf97f6d0ff1a9",
+    "worker_floor": {
+      "model": "sonnet",
+      "effort": "medium"
+    },
+    "verifier": {
+      "model": "sonnet",
+      "effort": "medium"
+    }
+  }
+}

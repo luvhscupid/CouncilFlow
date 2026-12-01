@@ -9,7 +9,8 @@ web
 ## Users
 
 Developers using an AI coding environment who want to coordinate a coding task
-through named Planner, Manager, Worker, Tester, and Reviewer responsibilities.
+through named workflow responsibilities: Planner, Manager, Worker, Tester and Reviewer in
+frozen v1, and Lead, Planner, Worker and Verifier in the Claude Code-native 2.x plugin.
 They need a quick, accurate view of who has acted and what acceptance evidence
 has been recorded.
 
@@ -27,7 +28,9 @@ servers, or processes.
 
 ## Operating Context
 
-The workflow is Owner → Planner → Manager → Worker → Tester → Reviewer → Manager
+CouncilFlow 2.x (Claude Code plugin, `/councilflow:flow`) runs Owner → Lead → Planner
+(when required) → Worker → Verifier → Lead; see `docs/councilflow-2.0.md`. The frozen v1
+workflow is Owner → Planner → Manager → Worker → Tester → Reviewer → Manager
 → Planner → Owner. CouncilFlow 1.0 JSON packets record assignments, reports,
 decisions, and acceptance checks. A local browser dashboard can inspect selected
 run records without controlling the workflow.

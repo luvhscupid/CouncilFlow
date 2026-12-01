@@ -1,6 +1,8 @@
 # Host packages
 
-The current release scope is the Codex-native CouncilFlow skill.
+The current v1 release scope is the Codex-native CouncilFlow skill. v1 is frozen legacy
+functionality. CouncilFlow 2.x is a separate line, native to Claude Code, described under
+[CouncilFlow 2.x](#councilflow-2x-claude-code-native).
 
 | Host | Package | Invocation | Status |
 | --- | --- | --- | --- |
@@ -18,6 +20,15 @@ completed `VERIFIED_ACCEPT` for that candidate with four native delegated roles
 and an 11-message sequence. Its effective route, cost and quota were unknown.
 Claude Code remains a possible extension under the current project contract.
 The [historical plugin instructions](claude-code-plugin.md) describe that prototype.
+
+## CouncilFlow 2.x, Claude Code-native
+
+`plugins/councilflow/` also carries the 2.x skill `/councilflow:flow <task>` and the agents
+`flow-planner`, `flow-worker` and `flow-verifier`. 2.x has exactly four roles (Lead,
+Planner, Worker, Verifier) and imports v1's router from `skills/run/scripts/routing/`, so
+that v1 directory must stay. Codex support for 2.x is a possible future extension; it is not
+implemented or tested. What is verified, unverified or blocked is recorded in
+[docs/councilflow-2.0.md](../councilflow-2.0.md), not here.
 
 ## Codex specifics
 

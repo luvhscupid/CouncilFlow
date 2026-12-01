@@ -1,0 +1,8 @@
+{
+  "schema": "cf-planner-gate-1",
+  "task_id": "slugify",
+  "skipped": true,
+  "rule": "skip only when every criterion has a command and files <= 3",
+  "all_commands": true,
+  "files": 2
+}

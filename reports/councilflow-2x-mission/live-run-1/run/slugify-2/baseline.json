@@ -1,0 +1,22 @@
+{
+  "schema": "cf-baseline-1",
+  "task_id": "slugify-2",
+  "criteria": [
+    {
+      "id": "AC1",
+      "text": "slugify('Hello, World!') returns 'hello-world'.",
+      "command": "python -c \"from textutil import slugify; assert slugify('Hello, World!')=='hello-world'\""
+    },
+    {
+      "id": "AC2",
+      "text": "runs of whitespace and underscores collapse to one hyphen and the ends are trimmed.",
+      "command": "python -c \"from textutil import slugify; assert slugify('  a__b   c ')=='a-b-c'\""
+    },
+    {
+      "id": "AC3",
+      "text": "accented Latin letters are transliterated to ASCII.",
+      "command": "python -c \"from textutil import slugify; assert slugify('Cr\\u00e8me Br\\u00fbl\\u00e9e')=='creme-brulee'\""
+    }
+  ],
+  "criteria_sha256": "763af4517ecbaeaaa8e1fdd75c46683b1a7a860f394426e1975d29cba151ed38"
+}

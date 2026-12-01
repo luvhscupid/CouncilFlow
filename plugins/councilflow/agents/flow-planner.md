@@ -1,6 +1,6 @@
 ---
 name: flow-planner
-description: CouncilFlow 2.0 Planner. Turns the Lead's task definition into one execution-ready Worker packet draft plus a model recommendation. Read-only; never implements.
+description: CouncilFlow 2.0 Planner. Turns the Lead's task definition into one execution-ready Worker packet draft plus a model recommendation. Read-only; never implements. Category: base.
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, mcp__plugin_codebase-memory_codebase-memory-mcp__search_graph, mcp__plugin_codebase-memory_codebase-memory-mcp__get_code_snippet, mcp__plugin_codebase-memory_codebase-memory-mcp__trace_path, mcp__plugin_codebase-memory_codebase-memory-mcp__get_architecture, mcp__plugin_codebase-memory_codebase-memory-mcp__index_status, mcp__headroom__headroom_retrieve

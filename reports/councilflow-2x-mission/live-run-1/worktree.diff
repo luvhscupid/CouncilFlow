@@ -1,0 +1,32 @@
+diff --git a/textutil.py b/textutil.py
+index 46fbf16..9ffdb65 100644
+--- a/textutil.py
++++ b/textutil.py
+@@ -1,14 +1,24 @@
+ """Small text helpers."""
+ import re
++import unicodedata
+ 
+-__all__ = ["title_case", "slugify"] if False else ["title_case"]
++__all__ = ["title_case", "slugify"]
+ 
+ 
+-def _clean(text):
+-    """Collapse whitespace runs to one space and trim the ends."""
++def _clean(text, strip_punct=False):
++    """Collapse whitespace runs to one space and trim; optionally turn underscores into spaces and drop punctuation (keeping intra-word apostrophes)."""
++    if strip_punct:
++        text = re.sub(r"(?<!\w)'|'(?!\w)|[^\w\s']|_", lambda m: " " if m.group() == "_" else "", text)
+     return re.sub(r"\s+", " ", text).strip()
+ 
+ 
+ def title_case(text):
+     """Capitalise each word but keep apostrophes inside words: it's a test -> It's A Test."""
+     return " ".join(w[:1].upper() + w[1:].lower() for w in _clean(text).split(" "))
++
++
++def slugify(text):
++    """Lowercase ASCII slug: accents transliterated, words joined by single hyphens."""
++    ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
++    words = re.sub(r"[^a-z0-9 ]", "", _clean(ascii_text, True).lower())
++    return "-".join(words.split())

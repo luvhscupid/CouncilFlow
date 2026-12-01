@@ -1,16 +1,65 @@
-# CouncilFlow 2.0
+# CouncilFlow 2.x
 
-Four roles, one owner, evidence-gated. Invoke with `/councilflow:flow <task>` (Claude Code plugin).
+Four roles, evidence-gated, native to Claude Code. Invoke with `/councilflow:flow <task>` (Claude Code plugin). The roles are **Lead, Planner, Worker, Verifier**: Owner → Lead → Planner (when required) → Worker → Verifier → Lead → completion. This page is the 2.x contract. Sections numbered 1 to 9 and the "CouncilFlow 2.1" table are the original 2.0/2.1 design notes; where they disagree with "Current contract" below, the current contract wins and the note says so.
 
 | Piece | Path |
 |---|---|
 | Lead instructions (the skill) | `plugins/councilflow/skills/flow/SKILL.md` |
-| Planner / Worker / Verifier | `plugins/councilflow/agents/flow-{planner,worker,verifier}.md` |
-| Helper (run driver, packet builder, handoff checks, log, metrics; about 465 lines in 2.1) | `plugins/councilflow/skills/flow/scripts/cf.py` |
+| Planner / Worker / Verifier agents, one per role and category (generated) | `plugins/councilflow/agents/flow-*.md` (`cf.py gen-agents`) |
+| Helper: run driver, pinning, packet builder, gates, evidence, log, metrics | `plugins/councilflow/skills/flow/scripts/cf.py` |
+| Capability registry, classification, probes, bundles, agent rendering | `plugins/councilflow/skills/flow/capabilities.json`, `scripts/cfcaps.py`, `templates/` |
 | Router tiers | `plugins/councilflow/skills/flow/routes.json` |
-| Tests | `tests/test_flow_v2.py` |
+| Tests | `tests/test_flow_v2.py`, `tests/test_flow_integrity.py`, `tests/test_flow_capabilities.py` |
 
-v1 (`/councilflow:run` and the Codex `$council-flow` skill) is untouched and still works. 2.0 sits next to it until real runs show it is better. See "Status and evidence".
+Scope statements, all owner decisions: 2.x is native to Claude Code. Codex support for 2.x is a possible future extension and is **not implemented or tested**. v1 (the Codex `$council-flow` skill with five roles, and `/councilflow:run`) is frozen legacy functionality and unchanged. v1's `routing/` package stays in the repository because `cf.py` imports it for the explicit `--engine v1-lexical` fallback and its route-config validation; the default router is Aurelio Labs' semantic-router. CouncilFlow is a skill/plugin workflow that uses the host's models, tools and subagents. It is not a standalone runtime.
+
+## Current contract
+
+**Lead** is the main session and the enforcement authority. It pins the criteria, classifies the task with deterministic rules, runs the infrastructure preflight, resolves each role's mandatory bundle, dispatches every role (except ADHD's branches, which the ADHD Planner spawns), and refuses completion without evidence. It never delegates capability selection to the Worker or Verifier, and never implements when it delegates.
+
+**Planner** decomposes, finds risks and writes the packet draft. It is skipped only by the size gate: every criterion has a `command` and the packet names at most 3 files. `cf.py packet --planner skipped` refuses the skip otherwise, and `end verified` re-checks it. Skipping the Planner skips nothing else: preflight, the Worker and Verifier bundles, the command check and the independent Verifier all still run. ADHD runs inside `flow-planner-adhd` only when the fixed trigger rule fires (`cf.py adhd`): an unresolved decision with two or more materially different approaches and an impact area, with no owner-specified approach and not a known-root-cause bug, syntax fix or routine maintenance.
+
+**Worker** is a fresh instance per attempt. It applies the preloaded methodology bundle and implements the pinned criteria without changing them. It may not issue a verdict, approve its own work or claim that skills were loaded (`check-report` rejects `verdict`, `approved`, `self_review`, `skills_loaded`).
+
+**Verifier** judges independently. It reruns the commands, inspects the change, and for every criterion with a `command` records whether that command would fail if the criterion were unmet (`command_assessments`). It cannot pass a criterion whose command it judged meaningless. A frontend Verifier must also list `rendered_evidence`.
+
+**Command-only tasks** produce two distinct results that are never merged. Result A, `cf.py check`, runs the criterion commands and writes `check-aN.json` (`independent: false`). Result B is the Verifier's nonce-bound verdict. `end verified` needs both. A failing check goes straight to retry; a passing check still goes to the Verifier. There is no blacklist of "suspicious" commands: the Verifier's judgement is the control, and the live run is the evidence of how well it works.
+
+**Pinned criteria.** `cf.py start --criteria FILE` writes `baseline.json` (id, text and command per criterion, in order, canonical UTF-8 JSON with sorted keys and no whitespace, SHA-256) and records the hash in `runs.jsonl`. Every packet, retry included, must equal the pin exactly; `check`, `next`, `packet`, `retry` and `end` all validate against it. A hash proves consistency with a pinned value, not who wrote the file.
+
+**Completion** (`cf.py end ID verified`) is derived from the run directory, never from a claim: pinned baseline matching the log; contiguous attempts, each earlier one failed; valid report; passing command check for all-command packets; a recorded Verifier dispatch whose packet/report/check hashes still match; a PASS verdict that echoes the dispatch nonce; classification; a passing preflight for this registry; the planner gate (and a current Planner bundle if it ran; an ADHD result if it fired); non-blocked Worker and Verifier bundles for the final attempt; and model evidence with no mismatch. `log` cannot write `start` or `end` events.
+
+**Failure and retry.** FAIL needs corrections. A fresh Worker gets the same criteria plus `prior_failure`. Three attempts, then escalate. An invalid verdict is set aside under `rejected/` and the Verifier is re-dispatched with a new nonce; a valid FAIL or PASS can never be re-rolled.
+
+### Mandatory capabilities
+
+`capabilities.json` is the single registry. Infrastructure: Headroom (MCP `headroom`), the Aurelio Labs semantic router, Codebase Memory MCP (DeusData). Methodology skills are assigned per role and category by rule: baseline coding Worker = Ponytail (level ultra), Karpathy Guidelines, Anti-Slop Engineering (owner-designated: the `antislop` plugin core skill) plus `antislop-code`; Verifier = Anti-Slop Engineering plus the in-repo independent-verification method; frontend adds Frontend Design, Impeccable, Pro Max UI, Website Stack, `antislop-ui`, `antislop-human`, `antislop-layoutmobile` for the Worker and Impeccable, Web Design Guidelines, `antislop-ui`, `antislop-human`, accessibility/UX review and rendered browser evidence for the Verifier; documentation uses `antislop-copywriting`. Full-stack is the union. Categories (`backend`, `frontend`, `fullstack`, `infrastructure`, `documentation`) come from `cf.py classify` on files and criteria text.
+
+Agent files are generated from the registry (`cf.py gen-agents`, checked by `cf.py doctor` and a test). The `skills:` list in an agent's frontmatter is a fixed preload list, so the bundle is chosen by choosing the agent (for example `flow-worker-frontend`), not by the agent. `cf.py resolve` blocks a role when any mandatory capability is missing, disabled, malformed, drifted from its pinned SKILL.md hash, unresolved, or when the agent's preload manifest differs from the bundle. Nothing is substituted.
+
+Still unresolved, and therefore blocking where they apply: **Tailwind-related skills** (no owner-named set; `tailwind` is a candidate, not substituted), **antislop-pixel** (upstream has it, the installed plugin 3.2.32 does not), **accessibility/UX review methodology** (no exact source named). The first blocks Tailwind frontend tasks, the second pixel-level tasks, the third every frontend or full-stack Verifier.
+
+Official Claude Code behaviour this relies on (code.claude.com sub-agents page): `skills` injects the full skill content at startup, up to 32 names; a missing or disabled skill is skipped with a warning only in the debug log; plugin subagents ignore `hooks`, `mcpServers` and `permissionMode`; `skills` controls preloading, not access, so a subagent can still call unlisted skills through the Skill tool; subagents may spawn subagents up to three layers by default (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1` turns it off). The 2.0 note "subagents cannot spawn subagents" is therefore out of date: the Lead still dispatches every role by design, and only the ADHD Planner is given the `Agent` tool.
+
+### Evidence states
+
+Each capability in a bundle record carries `available`, `resolved`, `configured` (true when the agent's manifest matches), and `loaded`, `applied`, `verified` (all `unverified` by default). The strongest honest status written by `resolve` is `configured_resolved_runtime_load_unverified`. `loaded` becomes `observed_in_host_debug_log` only through `cf.py host-evidence`, which reads Claude Code's own `--debug-file` lines (`[Agent: ...] Preloaded skill '...'` and `dispatching to ... model=`). Without a debug log, loading and the effective model stay unverified; the preload line shows the instructions entered the subagent's context, not that they were followed. `applied` and `verified` need the Verifier's independent assessment and are never set by the Worker.
+
+### Trust boundaries (what is and is not enforced)
+
+- Verdict provenance is a nonce bound to hashes of the exact packet, report and check files. It stops stale, hand-written, edited-after-the-fact and cross-attempt verdicts. It does not prove an independent model wrote the verdict: any process that can read the run directory can read the nonce, and a Worker or Verifier with Bash can run `cf.py` itself.
+- Plugin subagents cannot carry hooks or `permissionMode`, so a PreToolUse guard on the run directory cannot ship inside the plugin. The Verifier's tool list omits Edit and Write, but it has Bash, so "never edits code" is an instruction, not a sandbox. A project owner who needs a hard boundary has to add `permissions.deny` rules in their own settings.
+- `baseline.json` and the hash in `runs.jsonl` are both plain files. Altering one is detected; altering both consistently is not. An independently held signature or store would be needed for that.
+- The Lead is trusted: it holds the nonce, supplies the Codebase Memory `index_status`, and runs `cf.py`. The gates catch mistakes, shortcuts and other roles, not a malicious Lead.
+- Pinned SKILL.md hashes are per machine (they hash the installed copy). Re-pin deliberately with `cf.py capabilities --pin`.
+
+### Infrastructure findings
+
+- **Aurelio semantic-router.** Before this work, the repository did not use Aurelio at all: the router is the v1 package, a separate implementation. 2.x now routes with `IndexedRouter` and `FastEmbedEncoder` (BAAI/bge-small-en-v1.5, cached, offline). The threshold 0.70 comes from measured confidences, not a fitted calibration; off-vocabulary tags return NO_MATCH. `--engine v1-lexical` is an explicit fallback that the packet and the completion evidence record.
+- **Headroom.** The integration is explicit MCP compression, which is connected. The Claude Code API proxy (127.0.0.1:8787) was not running and the session was not routed through it; the registry reports that as an optional probe. On owner decision the mandatory rule is MCP connectivity. Compression of criteria is blocked by `check-packet`.
+- **Codebase Memory.** DeusData `codebase-memory-mcp` 0.12.1. `cf.py preflight` judges the saved `index_status` against git (ready, rooted at this repository, not older than the latest commit, no source file modified after the last scan). Whether retrieved facts were used is visible only in transcripts.
+
+Router and Verifier tiers, model choice by role and the metrics are unchanged from the notes below.
 
 ## 1. Assessment of CouncilFlow 1.x
 
@@ -45,7 +94,7 @@ flowchart LR
   L -. FAIL: fresh Worker + corrections .-> W
 ```
 
-The Lead dispatches every role, because Claude Code subagents cannot spawn subagents. "Worker output goes straight to the Verifier" is therefore implemented as: the Lead forwards the report *path* and does not read or summarize the report first.
+*(2.0 note, superseded: Claude Code allows nested subagents; see Current contract.)* The Lead dispatches every role by design. "Worker output goes straight to the Verifier" is therefore implemented as: the Lead forwards the report *path* and does not read or summarize the report first.
 
 ## 3. Roles and communication
 
@@ -56,7 +105,7 @@ The Lead dispatches every role, because Claude Code subagents cannot spawn subag
 | **Worker** | one packet path | `{status, changed_files, commands[{cmd,exit}], blocker}` | choose models, change requirements, issue a verdict (`cf.py` rejects `verdict`/`approved`/`self_review` keys), guess when blocked |
 | **Verifier** | packet path, report path, Planner `risks` | `{verdict, criteria[{id,result,evidence}], commands, regressions, corrections, optional}` | edit files (no Edit/Write tools), mark a criterion `pass` without evidence |
 
-Tool lists in the frontmatter enforce the boundaries: only the Worker has Edit/Write, the Planner has no Bash, and no role has Agent. `tests/test_flow_v2.py` checks these.
+Tool lists in the frontmatter set the boundaries: only the Worker has Edit/Write, the Planner has no Bash, and only `flow-planner-adhd` has Agent. `tests/test_flow_v2.py` checks these. The Verifier still has Bash, so this is not a sandbox (see Trust boundaries).
 
 ## 4. Lifecycle
 
@@ -110,7 +159,7 @@ The Lead may skip the Planner and the Worker for trivial edits (a typo, a rename
 | **Ponytail** | a prompt-only Claude Code skill: "smallest complete change", review and debt modes. It has no runtime or API. | The Worker invokes `ponytail:ponytail` (full) before editing, so diffs stay minimal. The Verifier flags unneeded code and `shortcut:` comments as `optional`, which never fails a task on its own. | Gating. "Smaller" is a quality signal, not an acceptance criterion. Its review mode overlaps with the Verifier, so it is not called separately. |
 | **Semantic Router** | v1's `routing/` package (lexical plus vector, deterministic, hashed decisions) | Worker floor and Verifier tier (section 5). | Lead/Planner models, dispatch, scope. |
 
-Every integration is optional at runtime. When one is missing, the Lead skips that step, uses the fallback (uncompressed context, Grep/Read, the Worker's built-in minimal-diff rule, the Planner recommendation) and names the gap in the final report.
+*(2.0 note, superseded.)* Integrations are no longer optional: a missing mandatory capability blocks the affected role (Current contract, Mandatory capabilities).
 
 ## 7. Context management
 
@@ -133,6 +182,7 @@ flowchart TB
 
 ## 8. Verification and retry
 
+- *(2.2 note, superseded: an all-command packet no longer skips the Verifier; `cf.py check` writes `check-aN.json`, never a verdict.)*
 - **PASS** is valid only if every criterion is `pass` with evidence and `regressions` is empty. A missing criterion result, `unverified`, or a regression makes a PASS `invalid`, and the Lead re-dispatches the Verifier.
 - **FAIL** must carry `corrections` (fix, location, repro).
 - `cf.py check-verdict` returns `next`: `done`, `retry` (attempt < max, default 3) or `escalate`.
@@ -189,6 +239,8 @@ The offline tests check the rules at each handoff. They are not proof that agent
 
 ## Status and evidence
 
-One real run so far, PASS on attempt 1 (Planner Sonnet/high, Worker Sonnet/medium, native Verifier Sonnet/high; 245 s, 102k subagent tokens). Details, evidence and what it did **not** exercise: [`reports/councilflow-2.0-e2e/`](../reports/councilflow-2.0-e2e/README.md). The live retry path, a Sonnet-driven Lead and Headroom/Codebase Memory in a live run are still unproven.
+**Current (2026-12-01).** A real `claude -p "/councilflow:flow ..."` run in a disposable repository (Claude Code 2.1.332, Lead on Sonnet per the skill frontmatter) went through the full enforced workflow and ended `verified` on attempt 2 after a genuine, owner-staged attempt-1 failure: pinned criteria, classification `backend`, preflight PASS for Headroom MCP, the Aurelio router and Codebase Memory, Planner skipped by the size gate, ADHD not triggered, two fresh Workers (different host agent ids), a failing then passing command check, two nonce-bound Verifier verdicts (FAIL, then PASS), and `end verified` accepted only after every gate. The host debug log shows each Worker and Verifier preloading exactly its bundle and running on `claude-sonnet-5-5`. Evidence, sanitized: [`reports/councilflow-2x-mission/`](../reports/councilflow-2x-mission/README.md). An earlier run on the same day reached a PASS verdict but stopped at a JSON transcription error in the Lead, which led to `cf.py save-json`.
 
-The 2.1 commands are tested offline only and have not yet been exercised in a live run. The token and Lead-effort savings are therefore a design goal, not a measurement.
+Not proven by these runs: the Planner and ADHD paths in a live run, frontend/full-stack bundles (blocked by the unresolved accessibility/UX source), Headroom compression inside a live run (an MCP round-trip canary was run separately), and any cost saving.
+
+*Historical 2.0 status:* one real run, PASS on attempt 1 (Planner Sonnet/high, Worker Sonnet/medium, native Verifier Sonnet/high; 245 s, 102k subagent tokens): [`reports/councilflow-2.0-e2e/`](../reports/councilflow-2.0-e2e/README.md).

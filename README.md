@@ -1,10 +1,17 @@
 # CouncilFlow
 
 CouncilFlow is an installable **agent workflow skill** for existing AI coding agents.
-The current implementation is Codex-native. It is not a standalone AI application,
-assistant, runtime, provider, or service.
+It has two lines: **v1**, the frozen legacy Codex-native skill (`$council-flow`, five
+roles), and **2.x**, a Claude Code plugin (`/councilflow:flow`, four roles: Lead,
+Planner, Worker, Verifier; see [docs/councilflow-2.0.md](docs/councilflow-2.0.md)).
+Codex support for 2.x is a possible future extension, not implemented or tested.
+It is not a standalone AI application, assistant, runtime, provider, or service.
 
 ## What it is
+
+This section describes **v1**. In 2.x the roles are Lead (the main session), Planner
+(skipped by a size gate), a fresh Worker per attempt and an independent Verifier; command
+checks never replace the Verifier.
 
 When you ask for a coding change, CouncilFlow organizes the work into roles, so the
 change is planned, implemented, tested and reviewed by separate steps:
@@ -63,7 +70,8 @@ separate from the frozen Gate 3 experiment, and no new Gate 3 experiment is incl
 
 See the [Gate 3 Run 01 summary](reports/documentation-release-sync/gate3-run-01.md).
 Historical Claude Code work is documented in [Host packages](docs/technical/host-packages.md).
-Claude Code remains a possible extension. The historical calc-001 smoke run applies to its recorded candidate.
+The 2.x Claude Code plugin is documented in [docs/councilflow-2.0.md](docs/councilflow-2.0.md); its
+verification status is stated there, not here. The historical calc-001 smoke run applies to its recorded candidate.
 Agent Efficiency helpers are offline-tested and opt-in; live adapter and billing compatibility
 remain unverified. Package D remains **DRAFT_NOT_AUTHORIZED**.
 

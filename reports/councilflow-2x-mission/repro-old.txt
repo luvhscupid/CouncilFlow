@@ -1,0 +1,13 @@
+E       AssertionError: 'done' == 'done'
+E       AssertionError: 'done' == 'done'
+E       AssertionError: 0 == 0
+E       AssertionError: 0 == 0
+E       AssertionError: 'dispatch_worker' != 'fix_invalid'
+E       - dispatch_worker
+E       + fix_invalid
+FAILED tests/test_flow_integrity.py::ReproductionTests::test_v1_hand_written_pass_verdict_is_not_accepted
+FAILED tests/test_flow_integrity.py::ReproductionTests::test_v2_command_that_exits_zero_cannot_complete_the_task
+FAILED tests/test_flow_integrity.py::ReproductionTests::test_v3_end_verified_without_packet_or_verdict_is_rejected
+FAILED tests/test_flow_integrity.py::ReproductionTests::test_v3b_log_cannot_forge_a_verified_end_event
+FAILED tests/test_flow_integrity.py::ReproductionTests::test_v4_retry_packet_that_drops_a_criterion_is_not_dispatched
+5 failed in 0.61s
