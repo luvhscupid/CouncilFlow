@@ -418,6 +418,11 @@ class CheckTests(RunDirCase):
     def check_file(self, n=1):
         return json.loads((self.d / f"check-a{n}.json").read_text(encoding="utf-8"))
 
+    def mutate(self):
+        """The mutation check runs before the Verifier; in this non-git temp dir it is `unavailable` (non-blocking)."""
+        self.assertEqual(cf.next_action(self.d)["action"], "run_mutation")
+        self.assertEqual(run("mutate", self.d, "--repo", self.root)[0], 0)
+
     def test_check_all_pass_writes_a_check_result_not_a_verdict(self):
         packet = self.setup_run([self.OK, self.OK])
         code, out, _ = run("check", self.d)
@@ -426,6 +431,7 @@ class CheckTests(RunDirCase):
         self.assertFalse(json.loads(out)["independent"])
         self.assertFalse((self.d / "verdict-a1.json").exists())
         self.assertIn("not a Verifier verdict", " ".join(cf.check_verdict(packet, c)[0]))
+        self.mutate()
         self.assertEqual(cf.next_action(self.d)["action"], "dispatch_verifier")
 
     def fail_verdict(self, n, ids):
@@ -440,6 +446,7 @@ class CheckTests(RunDirCase):
         self.assertEqual(c["result"], "FAIL")
         self.assertEqual([(x["criterion"], x["command"]) for x in c["corrections"]], [("C2", self.BAD)])
         self.assertTrue(c["criteria"][1]["evidence"].startswith("exit 3"))
+        self.mutate()
         self.assertEqual(cf.next_action(self.d)["action"], "dispatch_verifier")  # was a direct retry before
         nonce = dispatch(self.d)
         crit = [{"id": i, "result": "pass", "evidence": "x"} for i in ("C1", "C2")]
@@ -480,6 +487,7 @@ class CheckTests(RunDirCase):
         self.setup_run([cmd])
         self.assertEqual(run("check", self.d)[0], 0)
         self.assertEqual(self.check_file()["result"], "FAIL")
+        self.mutate()
         self.fail_verdict(1, ["C1"])
         self.assertEqual(run("retry", self.d / "packet-a1.json", self.d / "verdict-a1.json")[0], 0)
         marker.write_text("fixed", encoding="utf-8")
@@ -507,6 +515,7 @@ class CheckTests(RunDirCase):
         self.assertEqual((a["action"], before), ("run_check", snap()))
         self.assertIn("cf.py check", a["command"])
         run("check", self.d)
+        self.mutate()
         a = cf.next_action(self.d)
         self.assertEqual(a["action"], "dispatch_verifier")  # was `done` before 2.x verification integrity
         self.assertEqual(a["check"], str(self.d / "check-a1.json"))

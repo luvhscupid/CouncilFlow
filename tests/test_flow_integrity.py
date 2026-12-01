@@ -10,6 +10,8 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -191,9 +193,9 @@ class Flow(RunCase):
         jdump(self.dir / f"verdict-a{n}.json", data)
         return data
 
-    def to_verifier(self, criteria=CRITERIA, planner="ran", stage3=True):
+    def to_verifier(self, criteria=CRITERIA, planner="ran", stage3=True, changed=("a.py",), repo=None):
         """start -> classify -> adhd -> preflight -> (planner bundle) -> packet -> worker bundle -> report ->
-        (check) -> verifier bundle -> dispatch, all through the real commands; returns the nonce."""
+        (check) -> (mutate) -> verifier bundle -> dispatch, all through the real commands; returns the nonce."""
         self.start(criteria)
         if stage3:
             self.assertEqual(run("classify", self.dir, "--files", "a.py")[0], 0)
@@ -204,17 +206,25 @@ class Flow(RunCase):
         self.assertEqual(self.packet(criteria, planner)[0], 0)
         if stage3:
             self.assertEqual(self.s3("resolve", self.dir, "--role", "worker")[0], 0)
-        self.report(1)
+        self.report(1, changed_files=list(changed))
         if stage3:
             self.assertEqual(run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", "unverified")[0], 0)
         if all("command" in c for c in criteria):
             self.assertEqual(run("check", self.dir)[0], 0)
+        if any("command" in c for c in criteria):
+            self.mutate(repo)
         if stage3:
             self.assertEqual(self.s3("resolve", self.dir, "--role", "verifier")[0], 0)
             self.assertEqual(run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1, "--effective", "unverified")[0], 0)
         code, out, err = run("dispatch", self.dir)
         self.assertEqual(code, 0, err)
         return json.loads(out)["nonce"]
+
+    def mutate(self, repo=None):
+        """The mutation check; in the non-git temp dir it is `unavailable`, which never blocks."""
+        code, out, err = run("mutate", self.dir, "--repo", repo or self.tmp)
+        self.assertEqual(code, 0, err)
+        return json.loads(out)
 
     def end_verified(self):
         return run("end", "T1", "verified", "--runs", self.log, "--registry", self.reg)
@@ -321,6 +331,7 @@ class CompletionGateTests(Flow):
         self.packet()
         self.report(1)
         run("check", self.dir)
+        self.mutate()
         self.verdict_file(1, nonce="a" * 32)
         self.refused("no recorded Verifier dispatch")
 
@@ -351,6 +362,7 @@ class CompletionGateTests(Flow):
         self.assertEqual(run("retry", self.dir / "packet-a1.json", self.dir / "verdict-a1.json")[0], 0)
         self.report(2)
         run("check", self.dir)
+        self.mutate()
         old = json.loads((self.dir / "verdict-a1.json").read_text(encoding="utf-8"))
         old.update(attempt=2, verdict="PASS", corrections=[])
         old["criteria"] = [dict(r, result="pass") for r in old["criteria"]]
@@ -573,6 +585,7 @@ class CommandOnlyGateTests(Flow):
         self.packet(bad)
         self.report(1)
         self.assertEqual(run("check", self.dir)[0], 0)
+        self.mutate()
         self.assertEqual(self.next()["action"], "dispatch_verifier")
         code, out, _ = run("dispatch", self.dir)
         self.assertIn("not a retry source", run("retry", self.dir / "packet-a1.json", self.dir / "check-a1.json")[2])
@@ -601,6 +614,151 @@ class CommandOnlyGateTests(Flow):
         self.report(1)
         self.assertEqual(run("dispatch", self.dir)[0], 2)
         self.assertEqual(self.next()["action"], "run_check")
+
+
+class MutationGateTests(Flow):
+    """`cf.py mutate` reverts the changed files to a base commit in a copy and reruns each command there.
+    A command that still passes cannot show the change; PASS on it needs an explicit regression_guard."""
+    ADD = {"id": "AC1", "text": "add returns the sum", "command": "python -c \"import calc, sys; sys.exit(0 if calc.add(2, 2) == 4 else 1)\""}
+    IMPORTS = {"id": "AC2", "text": "calc still imports", "command": "python -c \"import calc\""}
+
+    def git_repo(self, worker_files=None):
+        """A real git repo with a buggy commit, then the Worker's uncommitted fix; the test runs from its root."""
+        if not shutil.which("git"):
+            self.skipTest("git not installed")
+        repo = self.tmp / "repo"
+        repo.mkdir()
+
+        def git(*a):
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                            "-c", "commit.gpgsign=false", *a], check=True, capture_output=True)
+        (repo / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
+        git("init", "-q")
+        git("add", ".")
+        git("commit", "-q", "-m", "base")
+        for name, text in (worker_files or {"calc.py": "def add(a, b):\n    return a + b\n"}).items():
+            (repo / name).write_text(text, encoding="utf-8")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(repo)
+        return repo
+
+    def mutation(self):
+        return json.loads((self.dir / "mutation-a1.json").read_text(encoding="utf-8"))
+
+    def test_discriminating_command_passes(self):
+        repo = self.git_repo()
+        nonce = self.to_verifier([self.ADD], changed=["calc.py"], repo=repo)
+        m = self.mutation()
+        self.assertEqual((m["status"], m["reverted"], m["base"]), ("ran", ["calc.py"], "HEAD"))
+        self.assertEqual([(r["id"], r["discriminates"]) for r in m["criteria"]], [("AC1", True)])
+        self.assertNotEqual(m["criteria"][0]["baseline_exit"], 0)
+        self.assertEqual((repo / "calc.py").read_text(encoding="utf-8"), "def add(a, b):\n    return a + b\n")  # real repo untouched
+        self.verdict_file(1, nonce=nonce, criteria=[self.ADD])
+        code, out, err = self.end_verified()
+        self.assertEqual(code, 0, err)
+        ev = json.loads(self.log.read_text(encoding="utf-8").splitlines()[-1])["evidence"]
+        self.assertEqual((ev["mutation"]["status"], ev["mutation_sha256"]), ("ran", sha(self.dir / "mutation-a1.json")))
+
+    def test_command_passing_on_the_unchanged_code_blocks_pass_unless_it_is_a_regression_guard(self):
+        repo = self.git_repo()
+        crit = [self.ADD, self.IMPORTS]
+        nonce = self.to_verifier(crit, changed=["calc.py"], repo=repo)
+        self.assertEqual([r["discriminates"] for r in self.mutation()["criteria"]], [True, False])
+        self.verdict_file(1, nonce=nonce, criteria=crit)
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 2)
+        self.assertIn("criterion AC2: its command also passes with the change reverted", err)
+        self.assertNotIn("criterion AC1: its command", err)
+        v = self.verdict_file(1, nonce=nonce, criteria=crit)
+        v["command_assessments"][1]["regression_guard"] = "yes"  # must be a real bool
+        jdump(self.dir / "verdict-a1.json", v)
+        self.assertIn("regression_guard, if given, is a bool", self.end_verified()[2])
+        v["command_assessments"][1].update(regression_guard=True, reason="guards that calc keeps importing")
+        jdump(self.dir / "verdict-a1.json", v)
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 0, err)
+
+    def test_a_file_new_in_the_change_is_removed_from_the_copy(self):
+        repo = self.git_repo({"calc.py": "def add(a, b):\n    return a + b\n", "extra.py": "X = 1\n"})
+        new = {"id": "AC3", "text": "extra exists", "command": "python -c \"import extra\""}
+        res = cf.mutation_probe(repo, "HEAD", ["calc.py", "./extra.py"], [new, self.IMPORTS])
+        self.assertEqual((res["status"], res["reverted"]), ("ran", ["calc.py", "extra.py"]))
+        self.assertEqual([(r["id"], r["discriminates"]) for r in res["criteria"]], [("AC3", True), ("AC2", False)])
+        self.assertTrue((repo / "extra.py").is_file())
+        bad = cf.mutation_probe(repo, "HEAD", ["../outside.py"], [new])
+        self.assertEqual(bad["status"], "unavailable")  # never writes outside the copy
+        (repo / "pkg").mkdir()
+        self.assertIn("directory", cf.mutation_probe(repo, "HEAD", ["pkg/"], [new])["reason"])  # a directory is not a file
+
+    def test_a_symlinked_directory_cannot_lead_outside_the_copy(self):
+        repo = self.git_repo()
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "x.py").write_text("keep\n", encoding="utf-8")
+        try:
+            (repo / "link").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            self.skipTest("no symlink privilege on this machine")
+        res = cf.mutation_probe(repo, "HEAD", ["calc.py", "link/x.py"], [self.ADD])
+        self.assertEqual(res["status"], "unavailable")
+        self.assertEqual((outside / "x.py").read_text(encoding="utf-8"), "keep\n")
+
+    def test_already_committed_change_is_unavailable_with_a_base_hint(self):
+        repo = self.git_repo()
+        res = cf.mutation_probe(repo, "HEAD", ["README.md"], [self.ADD])  # absent in HEAD and on disk: no diff
+        self.assertEqual(res["status"], "unavailable")
+        self.assertIn("--base", res["reason"])
+        self.assertIn("pass --base", cf.mutation_probe(repo, "no-such-ref", ["calc.py"], [self.ADD])["reason"])
+
+    def test_no_git_is_unavailable_and_does_not_block(self):
+        nonce = self.to_verifier()  # the temp dir is not a git repository
+        m = self.mutation()
+        self.assertEqual((m["status"], m["criteria"]), ("unavailable", []))
+        self.assertTrue(m["reason"].strip())
+        self.verdict_file(1, nonce=nonce)
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 0, err)
+        ev = json.loads(self.log.read_text(encoding="utf-8").splitlines()[-1])["evidence"]
+        self.assertEqual(ev["mutation"]["status"], "unavailable")  # reported, never hidden
+
+    def test_run_mutation_action_appears_and_the_file_is_written_once(self):
+        mixed = [CRITERIA[0], PROSE[1]]  # not all commands: no command check, but the mutation check still runs
+        self.packet(mixed)
+        self.report(1)
+        a = self.next()
+        self.assertEqual((a["action"], a["attempt"]), ("run_mutation", 1))
+        self.assertIn("cf.py mutate", a["command"])
+        self.assertEqual(run("dispatch", self.dir)[0], 2)
+        self.mutate()
+        before = (self.dir / "mutation-a1.json").read_bytes()
+        self.assertEqual(run("mutate", self.dir, "--repo", self.tmp)[0], 2)
+        self.assertEqual((self.dir / "mutation-a1.json").read_bytes(), before)
+        a = self.next()
+        self.assertEqual((a["action"], a["mutation"], a["check"]), ("dispatch_verifier", str(self.dir / "mutation-a1.json"), None))
+
+    def test_stale_mutation_after_a_packet_change_is_rejected(self):
+        mixed = [CRITERIA[0], PROSE[1]]
+        self.packet(mixed)
+        self.report(1)
+        self.mutate()
+        p = json.loads((self.dir / "packet-a1.json").read_text(encoding="utf-8"))
+        p["context"] = "changed after the mutation check"
+        jdump(self.dir / "packet-a1.json", p)
+        a = self.next()
+        self.assertEqual((a["action"], a["file"]), ("fix_invalid", str(self.dir / "mutation-a1.json")))
+        self.assertIn("mutation result is stale", " ".join(a["errors"]))
+
+    def test_mutation_forged_after_dispatch_is_detected(self):
+        repo = self.git_repo()
+        crit = [self.ADD, self.IMPORTS]
+        nonce = self.to_verifier(crit, changed=["calc.py"], repo=repo)
+        m = self.mutation()
+        m["criteria"][1].update(baseline_exit=1, discriminates=True)  # internally consistent forgery
+        jdump(self.dir / "mutation-a1.json", m)
+        self.verdict_file(1, nonce=nonce, criteria=crit)
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 2)
+        self.assertIn("the mutation check changed after the Verifier was dispatched", err)
 
 
 if __name__ == "__main__":

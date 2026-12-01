@@ -187,6 +187,7 @@ class AdhdTests(CapCase):
         self.report(1)
         run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", "unverified")
         run("check", self.dir)
+        self.mutate()
         self.assertEqual(self.s3("resolve", self.dir, "--role", "verifier")[0], 0)
         run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1, "--effective", "unverified")
         return json.loads(run("dispatch", self.dir)[1])["nonce"]
@@ -767,6 +768,15 @@ class GeneratedAgentTests(unittest.TestCase):
         for f in (ti.ROOT / "plugins/councilflow/agents").glob("flow-*.md"):
             for s in cfcaps.parse_frontmatter(f.read_text(encoding="utf-8")).get("skills", []):
                 self.assertIn(s, known, f.name)
+
+    # Every keyword variant (tailwind, pixel, ...) multiplies the generated agents per role and category. 20 is the count on
+    # 2026-12-01. Raising it is a deliberate owner decision about agent sprawl, not a side effect of adding a capability.
+    MAX_FLOW_AGENTS = 20
+
+    def test_generated_agent_variants_are_capped(self):
+        names = sorted(f.name for f in (ti.ROOT / "plugins/councilflow/agents").glob("flow-*.md"))
+        self.assertEqual(sorted(cfcaps.render_all(cfcaps.load_registry())), names)  # the cap counts generated agents only
+        self.assertLessEqual(len(names), self.MAX_FLOW_AGENTS, names)
 
     def test_adhd_is_only_in_the_planner_and_never_in_a_verifier(self):
         reg = cfcaps.load_registry()
