@@ -1,5 +1,9 @@
 # CouncilFlow reports
 
+> **Most historical collections listed below were moved off `main`.** They are unchanged on the
+> `archive/records` branch (tag `records-archive-2026-12-01`). Only the executable checks and the records
+> that tests or the README link to remain here.
+
 Current recorded host outcomes:
 [Gate 3 Run 01](documentation-release-sync/gate3-run-01.md) and
 [Claude calc-001](documentation-release-sync/claude-calc-001.md).
