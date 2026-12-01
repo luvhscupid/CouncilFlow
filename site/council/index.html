@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#070a14">
+  <title>CouncilFlow: watch a coordinated workflow plan, build, test and review</title>
+  <meta name="description" content="An interactive, scripted walk-through of the CouncilFlow workflow skill: roles, handoffs, independent verification and the rework loop. Illustrative, not a recorded run.">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="council.css">
+  <script src="council.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the content</a>
+
+  <header class="top">
+    <div class="wrap top-in">
+      <a class="brand" href="#hero" aria-label="CouncilFlow, back to the top">CouncilFlow</a>
+      <nav aria-label="Sections">
+        <ul>
+          <li><a href="#what">What it is</a></li>
+          <li><a href="#workflow">Workflow</a></li>
+          <li><a href="#simulation">Simulation</a></li>
+          <li><a href="#architecture">Architecture</a></li>
+          <li><a href="#why">Why</a></li>
+          <li><a href="#showcase">Showcase</a></li>
+          <li><a class="home" href="../index.html">Site home</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section id="hero" aria-labelledby="hero-h">
+      <canvas id="sky" aria-hidden="true"></canvas>
+      <div class="wrap hero-in">
+        <div class="hero-copy">
+          <h1 id="hero-h"><span class="h1-line">Complex work.</span> <span class="h1-line">Collective intelligence.</span></h1>
+          <p class="lede">CouncilFlow transforms AI-assisted development into a structured, collaborative workflow. Specialized agents plan, execute, test, and independently review work through a coordinated system.</p>
+          <p class="cta-row">
+            <a class="btn primary" href="#workflow" data-magnetic>Explore the Workflow</a>
+            <a class="btn quiet" href="#architecture" data-magnetic>Explore the Architecture</a>
+          </p>
+          <p class="fine">An installable workflow skill and plugin. It uses your host's models, tools, permissions and native delegation.</p>
+        </div>
+        <p class="hero-note">The glowing chain is an illustration of the v1 role chain. The 2.x line has four roles: Lead, Planner, Worker, Verifier.</p>
+      </div>
+    </section>
+
+    <section id="what" aria-labelledby="what-h" data-source="README.md PRODUCT.md docs/councilflow-2.0.md">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2 id="what-h">A workflow that lives inside the tools you already use.</h2>
+          <p>CouncilFlow is an agent skill and plugin plus a set of role rules. It adds structure to work your coding agent already does. It does not add a model.</p>
+        </div>
+        <div class="isnot panel" data-source="CLAUDE.md PRODUCT.md">
+          <p><b>It is</b> a workflow skill, and in 2.x a Claude Code plugin, that splits a task across named roles and asks for evidence at each handoff.</p>
+          <p><b>It is not</b> a model, a standalone agent, a runtime, a platform, a SaaS service or an autonomous software company.</p>
+        </div>
+        <h3 class="sub">Seven problems, and the response to each</h3>
+        <ul class="pairs" data-source="docs/councilflow-2.0.md .agents/skills/council-flow/SKILL.md">
+          <li data-reveal style="--d:0"><p class="prob"><b>Unstructured execution</b></p><p class="appr">A fixed loop of roles. v1: Owner, Planner, Manager, Worker, Tester, Reviewer. 2.x: Lead, Planner, Worker, Verifier.</p></li>
+          <li data-reveal style="--d:1"><p class="prob"><b>Poor task decomposition</b></p><p class="appr">The Planner breaks the objective into tasks, dependencies and checkable acceptance criteria.</p></li>
+          <li data-reveal style="--d:2"><p class="prob"><b>Inconsistent verification</b></p><p class="appr">Acceptance is executed on the exact candidate by a role that did not build it, with recorded evidence.</p></li>
+          <li data-reveal style="--d:3"><p class="prob"><b>Agents duplicating work</b></p><p class="appr">Each Worker gets one bounded job. One Worker changes a workspace at a time.</p></li>
+          <li data-reveal style="--d:4"><p class="prob"><b>Context overload</b></p><p class="appr">The Manager (v1) or Lead (2.x) hands each role a packet with bounded, verified context.</p></li>
+          <li data-reveal style="--d:5"><p class="prob"><b>Weak separation of responsibilities</b></p><p class="appr">The coordinator writes no application code, and the Worker cannot approve its own work.</p></li>
+          <li data-reveal style="--d:6"><p class="prob"><b>Insufficient independent review</b></p><p class="appr">v1: a Reviewer reruns the Tester's command. 2.x: the Verifier judges independently and its verdict is bound to a one-time nonce.</p></li>
+        </ul>
+        <p class="note">Two lines exist and this page never mixes them. <b>v1</b> is the frozen legacy Codex-native skill (<code>$council-flow</code>). <b>2.x</b> is the Claude Code plugin (<code>/councilflow:flow &lt;task&gt;</code>). Codex support for 2.x is a possible future extension and is not implemented or tested.</p>
+      </div>
+    </section>
+
+    <section id="workflow" aria-labelledby="workflow-h" data-source="docs/councilflow-2.0.md .agents/skills/council-flow/SKILL.md">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2 id="workflow-h">Follow one task through the roles.</h2>
+          <p>Click a role to read what it receives, produces and refuses to do. Press Play, or Step through one illustrative run. The run includes one failed check, so you can see how rework works.</p>
+        </div>
+        <div id="wf" class="wf" data-playing="false" data-done="false">
+          <div class="wf-stage panel" data-glow>
+            <div class="wf-bar">
+              <div class="seg" role="group" aria-label="Choose a workflow line">
+                <button type="button" data-line="v1" aria-pressed="true" class="needs-js">v1, frozen legacy</button>
+                <button type="button" data-line="x2" aria-pressed="false" class="needs-js">2.x plugin</button>
+              </div>
+              <div class="ctl" role="group" aria-label="Workflow controls">
+                <button type="button" class="needs-js" data-act="play" data-target="wf" aria-pressed="false">Play</button>
+                <button type="button" class="needs-js" data-act="pause" data-target="wf">Pause</button>
+                <button type="button" class="needs-js" data-act="step" data-target="wf">Step</button>
+                <button type="button" class="needs-js" data-act="restart" data-target="wf">Restart</button>
+              </div>
+            </div>
+            <p class="line-name" id="wf-line-name">v1, frozen legacy: the Codex-native $council-flow skill</p>
+            <div id="wf-diagram" class="wf-diagram needs-js"></div>
+            <p id="wf-status" class="status" role="status">Ready. Press Play or Step to follow one illustrative run.</p>
+            <progress id="wf-progress" class="needs-js" max="12" value="0" aria-label="Workflow progress, by step"></progress>
+            <p class="legend">Cyan tokens carry an artifact between roles. A violet shard is a failure reason travelling the dashed rework edge to a fresh Worker. The Tester or Verifier lights up only when its test output arrives. In v1 the Worker's only way forward is the Tester. In 2.x the Lead cannot end a run as verified without a passing Verifier verdict.</p>
+          </div>
+
+          <div class="wf-side">
+            <div id="role-panel" class="panel role-panel">
+              <p id="role-hint" class="needs-js">Select a role in the diagram to read its job here. While you do not, this panel follows the active step.</p>
+              <p id="role-follow" class="follow needs-js"></p>
+
+              <article class="rolecard" data-line="v1" data-role="owner" data-source=".agents/skills/council-flow/SKILL.md" hidden>
+                <h3>Owner <span>v1, a human</span></h3>
+                <dl>
+                  <dt>Does</dt><dd>States the objective, the approved paths and what done looks like. Keeps overall authority and receives the final result.</dd>
+                  <dt>Receives</dt><dd>A plain-language result from the Manager.</dd>
+                  <dt>Produces</dt><dd>The objective, the scope and the decisions that stay authoritative.</dd>
+                  <dt>Does not</dt><dd>Run the roles. The Manager coordinates execution.</dd>
+                </dl>
+              </article>
+              <article class="rolecard" data-line="v1" data-role="planner" data-source=".agents/skills/council-flow/SKILL.md" hidden>
+                <h3>Planner <span>v1</span></h3>
+                <dl>
+                  <dt>Does</dt><dd>Understands the request, decomposes the task, defines acceptance criteria and dependencies. May add read-only, cited research. Checks the final result against the original acceptance.</dd>
+                  <dt>Receives</dt><dd>The objective and bounded, verified context from the Manager.</dd>
+                  <dt>Produces</dt><dd>A dispatchable plan, and later a check against the original acceptance.</dd>
+                  <dt>Does not</dt><dd>Replace the Manager as execution coordinator, or edit files.</dd>
+                </dl>
+              </article>
+              <article class="rolecard" data-line="v1" data-role="manager" data-source=".agents/skills/council-flow/SKILL.md" hidden>
+                <h3>Manager <span>v1, the parent session</span></h3>
+                <dl>
+                  <dt>Does</dt><dd>Accepts the plan, delegates jobs to fresh Workers, validates packets and results, and records a decision: accept, reject, rework or escalate.</dd>
+                  <dt>Receives</dt><dd>The plan, Worker reports, Tester evidence and the Reviewer's report.</dd>
+                  <dt>Produces</dt><dd>Job packets, decisions, progress records and the result for the Owner.</dd>
+                  <dt>Does not</dt><dd>Write application code. It coordinates; it is not another Worker.</dd>
+                </dl>
+              </article>
+              <article class="rolecard" data-line="v1" data-role="worker" data-source=".agents/skills/council-flow/SKILL.md" hidden>
+                <h3>Worker <span>v1</span></h3>
+                <dl>
+                  <dt>Does</dt><dd>Implements only the bounded job, runs developer checks and reports the candidate with evidence and changed files, then stops editing.</dd>
+                  <dt>Receives</dt><dd>One job packet with its acceptance criteria.</dd>
+                  <dt>Produces</dt><dd>A job report: candidate, evidence and changed files.</dd>
+                  <dt>Does not</dt><dd>Approve its own work. One Worker changes a workspace; parallel implementation needs authorized isolated workspaces. Repairs use a fresh Worker.</dd>
+                </dl>
+              </article>
+              <article class="rolecard" data-line="v1" data-role="tester" data-source=".agents/skills/council-flow/SKILL.md" hidden>
+                <h3>Tester <span>v1</span></h3>
+                <dl>
+                  <dt>Does</dt><dd>Independently executes the original acceptance on the exact candidate. Records the command, arguments, working directory, candidate, exit code and an output hash.</dd>
+                  <dt>Receives</dt><dd>The exact candidate and the original acceptance.</dd>
+                  <dt>Produces</dt><dd>Recorded technical evidence, per criterion.</dd>
+                  <dt>Does not</dt><dd>Repair the product or approve the oracle.</dd>
+                </dl>
+              </article>
+              <article class="rolecard" data-line="v1" data-role="reviewer" data-source=".agents/skills/council-flow/SKILL.md" hidden>
+                <h3>Reviewer <span>v1</span></h3>
+                <dl>
+                  <dt>Does</dt><dd>Compares the frozen plan and criteria, the Worker candidate and the Tester's evidence. Reruns the Tester's declared command itself and reports both results.</dd>
+                  <dt>Receives</dt><dd>The plan, the candidate and the Tester's exact command and evidence.</dd>
+                  <dt>Produces</dt><dd>A review report with its own rerun result. A match shows repeatability for that command only.</dd>
+                  <dt>Does not</dt><dd>Implement, alter criteria, or repeat the Worker's conclusion.</dd>
+                </dl>
+              </article>
+
+              <article class="rolecard" data-line="x2" data-role="owner" data-source="docs/councilflow-2.0.md" hidden>
+                <h3>Owner <span>2.x, a human</span></h3>
+                <dl>
+                  <dt>Does</dt><dd>Runs <code>/councilflow:flow</code> with a task and receives the result.</dd>
+                  <dt>Receives</dt><dd>The result and the evidence behind it. After three failed attempts, the run is escalated to the Owner.</dd>
+                  <dt>Produces</dt><dd>The task.</dd>
+                  <dt>Does not</dt><dd>Dispatch roles. The Lead does that.</dd>
+                </dl>
+              </article>
+              <article class="rolecard" data-line="x2" data-role="lead" data-source="docs/councilflow-2.0.md" hidden>
+                <h3>Lead <span>2.x, the main session</span></h3>
+                <dl>
+                  <dt>Does</dt><dd>Pins the criteria, classifies the task with deterministic rules, runs the infrastructure preflight, resolves each role's mandatory bundle, dispatches every role and refuses completion without evidence.</dd>
+                  <dt>Receives</dt><dd>The task, the Planner's packet draft, the Worker's report and the Verifier's verdict.</dd>
+                  <dt>Produces</dt><dd>Pinned criteria, dispatches, the command check and the run status.</dd>
+                  <dt>Does not</dt><dd>Let the Worker or Verifier choose their own capabilities, or implement when it delegates. The Lead is trusted: the gates catch mistakes, not a malicious Lead.</dd>
+                </dl>
+              </article>
+              <article class="rolecard" data-line="x2" data-role="planner" data-source="docs/councilflow-2.0.md" hidden>
+                <h3>Planner <span>2.x</span></h3>
+                <dl>
+                  <dt>Does</dt><dd>Decomposes the task, finds risks and writes the packet draft.</dd>
+                  <dt>Receives</dt><dd>The pinned criteria and context from the Lead.</dd>
+                  <dt>Produces</dt><dd>A packet draft.</dd>
+                  <dt>Does not</dt><dd>Run on every task. Only the size gate may skip it: every criterion has a command and the packet names at most three files. Skipping it skips nothing else.</dd>
+                </dl>
+              </article>
+              <article class="rolecard" data-line="x2" data-role="worker" data-source="docs/councilflow-2.0.md" hidden>
+                <h3>Worker <span>2.x</span></h3>
+                <dl>
+                  <dt>Does</dt><dd>As a fresh instance for each attempt, applies its preloaded methodology bundle and implements the pinned criteria without changing them.</dd>
+                  <dt>Receives</dt><dd>The packet. On a retry, the same criteria plus <code>prior_failure</code>.</dd>
+                  <dt>Produces</dt><dd>A report with the candidate and its evidence.</dd>
+                  <dt>Does not</dt><dd>Issue a verdict, approve its own work or claim that skills were loaded.</dd>
+                </dl>
+              </article>
+              <article class="rolecard" data-line="x2" data-role="verifier" data-source="docs/councilflow-2.0.md" hidden>
+                <h3>Verifier <span>2.x</span></h3>
+                <dl>
+                  <dt>Does</dt><dd>Reruns the commands, inspects the change and records, for each command, whether it would fail if the criterion were unmet. A frontend Verifier also lists rendered evidence.</dd>
+                  <dt>Receives</dt><dd>The packet, the report, the command check and a one-time nonce.</dd>
+                  <dt>Produces</dt><dd>A PASS or FAIL verdict that echoes the nonce.</dd>
+                  <dt>Does not</dt><dd>Pass a criterion whose command it judged meaningless. That it never edits code is an instruction, not a sandbox.</dd>
+                </dl>
+              </article>
+            </div>
+
+            <div id="wf-steps" class="steps-wrap">
+              <h3 class="sub">The steps, in order</h3>
+              <ol class="steplist" data-script="v1">
+                <li><b>Owner</b> Sets the objective and approved scope</li>
+                <li><b>Planner</b> Writes the plan and acceptance criteria</li>
+                <li><b>Manager</b> Accepts the plan and assigns a fresh Worker</li>
+                <li><b>Worker</b> Implements the bounded task and reports evidence</li>
+                <li data-verify="fail"><b>Tester</b> Runs the original acceptance on the exact candidate</li>
+                <li><b>Manager</b> Decides rework and replies to the failed check</li>
+                <li><b>Worker</b> A fresh Worker repairs under unchanged criteria</li>
+                <li data-verify="pass"><b>Tester</b> Runs the same acceptance on the repaired candidate</li>
+                <li data-verify="pass"><b>Reviewer</b> Compares plan, candidate and evidence, then reruns the Tester's command</li>
+                <li><b>Manager</b> Records the decision from evidence: accept</li>
+                <li><b>Planner</b> Checks the result against the original acceptance</li>
+                <li><b>Owner</b> Receives the result in plain language</li>
+              </ol>
+              <ol class="steplist" data-script="x2">
+                <li><b>Owner</b> Gives the task</li>
+                <li><b>Lead</b> Pins the criteria, classifies the task and runs preflight</li>
+                <li><b>Planner</b> Decomposes the task and drafts the packet, unless the size gate skips it</li>
+                <li><b>Lead</b> Accepts the packet and dispatches a fresh Worker</li>
+                <li><b>Worker</b> Implements the pinned criteria and returns a report with no verdict</li>
+                <li><b>Lead</b> Runs the command check, then dispatches the Verifier with a nonce</li>
+                <li data-verify="fail"><b>Verifier</b> Reruns the commands and judges independently</li>
+                <li><b>Lead</b> Sends rework: same criteria plus prior_failure</li>
+                <li><b>Worker</b> A fresh Worker repairs, attempt 2 of 3</li>
+                <li><b>Lead</b> Runs the check again and dispatches the Verifier with a new nonce</li>
+                <li data-verify="pass"><b>Verifier</b> Reruns the commands and judges independently</li>
+                <li><b>Lead</b> Ends the run as verified only after every gate passes</li>
+                <li><b>Owner</b> Receives the result</li>
+              </ol>
+              <h3 class="sub needs-js">What just happened</h3>
+              <ol id="wf-narr" class="narr needs-js" tabindex="0" aria-live="polite" aria-label="Narration of each step"></ol>
+            </div>
+          </div>
+        </div>
+        <p class="note">2.x retries get the same criteria plus <code>prior_failure</code>. After three attempts the run escalates to the Owner. In v1 the Manager decides rework, and repairs use a fresh Worker under unchanged criteria. Sources: <a href="../../docs/councilflow-2.0.md">docs/councilflow-2.0.md</a> and <a href="../../.agents/skills/council-flow/SKILL.md">the v1 skill</a>.</p>
+      </div>
+    </section>
+
+    <section id="simulation" aria-labelledby="sim-h" data-source="demo/receipt/receipt_calculator.py">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2 id="sim-h">A fictional task, played out.</h2>
+          <p>The Owner asks for a discount option on a receipt calculator. Watch eight stages, one failed check and one rework.</p>
+        </div>
+        <div id="sim" class="sim panel" data-playing="false" data-glow>
+          <p class="sim-badge">SIMULATION: scripted example, not a recorded run or real telemetry</p>
+          <div class="sim-bar">
+            <div class="ctl" role="group" aria-label="Simulation controls">
+              <button type="button" class="needs-js" data-act="play" data-target="sim" aria-pressed="false" aria-label="Play simulation">Play</button>
+              <button type="button" class="needs-js" data-act="pause" data-target="sim" aria-label="Pause simulation">Pause</button>
+              <button type="button" class="needs-js" data-act="step" data-target="sim" aria-label="Step simulation">Step</button>
+              <button type="button" class="needs-js" data-act="restart" data-target="sim" aria-label="Restart simulation">Restart</button>
+            </div>
+            <p id="sim-count" class="count needs-js">Step 0 of 11</p>
+          </div>
+          <dl class="fields">
+            <div><dt>Current role</dt><dd id="sim-role">Waiting to start</dd></div>
+            <div><dt>Execution stage</dt><dd id="sim-stage">No stage yet</dd></div>
+            <div class="wide"><dt>Current task</dt><dd id="sim-task">Add a discount option to a receipt calculator</dd></div>
+            <div class="wide"><dt>Information being transferred</dt><dd id="sim-transfer">Nothing is moving yet</dd></div>
+          </dl>
+          <progress id="sim-progress" class="needs-js" max="11" value="0" aria-label="Simulation progress, by step"></progress>
+          <div class="sim-cols">
+            <div>
+              <h3 class="sub">Agent status</h3>
+              <ul id="sim-chips" class="chips">
+                <li data-lane="owner" data-state="waiting"><span>Owner</span><b data-status>waiting</b></li>
+                <li data-lane="planner" data-state="waiting"><span>Planner</span><b data-status>waiting</b></li>
+                <li data-lane="manager" data-state="waiting"><span>Manager</span><b data-status>waiting</b></li>
+                <li data-lane="workerA" data-state="waiting"><span>Worker A</span><b data-status>waiting</b></li>
+                <li data-lane="workerB" data-state="waiting"><span>Worker B</span><b data-status>waiting</b></li>
+                <li data-lane="tester" data-state="waiting"><span>Tester</span><b data-status>waiting</b></li>
+                <li data-lane="reviewer" data-state="waiting"><span>Reviewer</span><b data-status>waiting</b></li>
+              </ul>
+              <p class="caption">Two Workers take independent portions here. Independent tasks can go to separate Workers, and parallel implementation happens only where isolated workspaces are authorized. It is not a default.</p>
+              <h3 class="sub">Verification results</h3>
+              <ul id="sim-verify" class="verify"><li data-verdict="none">No verification has run yet.</li></ul>
+            </div>
+            <div>
+              <h3 class="sub">The stages, in order</h3>
+              <ol id="sim-steps" class="steplist sim-list" data-script="sim">
+                <li data-stage="01"><b>Owner</b> A task enters</li>
+                <li data-stage="02"><b>Planner</b> Requirements and acceptance criteria</li>
+                <li data-stage="03"><b>Manager</b> The work is organized and assigned</li>
+                <li data-stage="04"><b>Workers</b> Two Workers implement independent portions</li>
+                <li data-stage="05" data-verify="fail"><b>Tester</b> The Tester runs both acceptance commands</li>
+                <li data-stage="07"><b>Manager</b> The Manager sends rework</li>
+                <li data-stage="04"><b>Worker</b> A fresh Worker clamps the discount at the total</li>
+                <li data-stage="05" data-verify="pass"><b>Tester</b> The Tester runs both commands again</li>
+                <li data-stage="06" data-verify="pass"><b>Reviewer</b> A fresh perspective reruns the same commands</li>
+                <li data-stage="07"><b>Manager</b> The Manager evaluates the results and accepts</li>
+                <li data-stage="08"><b>Owner</b> The completed result is presented</li>
+              </ol>
+            </div>
+          </div>
+          <h3 class="sub needs-js">What just happened</h3>
+          <ol id="sim-narr" class="narr needs-js" tabindex="0" aria-live="polite" aria-label="Narration of each simulation step"></ol>
+        </div>
+        <div class="fixture panel" data-source="demo/receipt/receipt_calculator.py">
+          <h3>What is real here, and what is not</h3>
+          <p>The demo in <code>demo/receipt/receipt_calculator.py</code> is real. It has <code>ProductEntry(name, quantity, unit_price, unit)</code>, <code>grand_total(entries)</code> and <code>format_rupiah(amount)</code>, which raises <code>ValueError</code> for a negative amount. The command below prints <code>Total = Rp103,000</code>.</p>
+          <div class="scroll"><pre><code>python demo/receipt/receipt_calculator.py --item rice 2 30000 kg --item onions 1 43000 kg</code></pre></div>
+          <p>The demo has no discount option. The discount flag, the two criteria, the failed check and the second attempt are an invented script for this page.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture" aria-labelledby="arch-h" data-source="docs/councilflow-2.0.md .agents/skills/council-flow/SKILL.md">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2 id="arch-h">Nine components, one loop.</h2>
+          <p>Select a component to see its job in v1 and in 2.x. Related components light up.</p>
+        </div>
+        <div class="arch-map" role="group" aria-label="Architecture components">
+          <button type="button" class="arch-node needs-js" data-arch="objective" data-related="planning delivery" aria-expanded="false" aria-controls="arch-objective"><b>Human objective</b><small>The Owner</small></button>
+          <button type="button" class="arch-node needs-js" data-arch="planning" data-related="objective context coordination" aria-expanded="false" aria-controls="arch-planning"><b>Planning</b><small>Planner</small></button>
+          <button type="button" class="arch-node needs-js" data-arch="context" data-related="planning coordination" aria-expanded="false" aria-controls="arch-context"><b>Context and memory</b><small>Retrieval, not execution</small></button>
+          <button type="button" class="arch-node needs-js" data-arch="coordination" data-related="planning context workers" aria-expanded="false" aria-controls="arch-coordination"><b>Execution coordination</b><small>Manager (v1), Lead (2.x)</small></button>
+          <button type="button" class="arch-node needs-js" data-arch="workers" data-related="coordination testing feedback" aria-expanded="false" aria-controls="arch-workers"><b>Specialized Workers</b><small>Fresh per attempt</small></button>
+          <button type="button" class="arch-node needs-js" data-arch="testing" data-related="workers review feedback" aria-expanded="false" aria-controls="arch-testing"><b>Testing</b><small>Tester (v1), Verifier (2.x)</small></button>
+          <button type="button" class="arch-node needs-js" data-arch="review" data-related="testing coordination" aria-expanded="false" aria-controls="arch-review"><b>Independent review</b><small>Reviewer (v1), Verifier (2.x)</small></button>
+          <button type="button" class="arch-node needs-js" data-arch="feedback" data-related="workers testing delivery" aria-expanded="false" aria-controls="arch-feedback"><b>Feedback and iteration</b><small>Rework under the same criteria</small></button>
+          <button type="button" class="arch-node needs-js" data-arch="delivery" data-related="objective feedback" aria-expanded="false" aria-controls="arch-delivery"><b>Final delivery</b><small>Back to the Owner</small></button>
+        </div>
+        <div class="arch-panels panel">
+          <p id="arch-hint" class="needs-js">Select a component above.</p>
+          <article id="arch-objective" class="arch-detail" data-arch="objective" data-source="docs/councilflow-2.0.md" hidden>
+            <h3>Human objective</h3>
+            <p><b>v1.</b> The Owner states the objective, the approved paths and observable acceptance, keeps overall authority and receives the final result.</p>
+            <p><b>2.x.</b> The Owner runs <code>/councilflow:flow</code> with a task. The Lead pins the acceptance criteria.</p>
+            <p class="rel">Hands on to Planning. Receives the final delivery.</p>
+          </article>
+          <article id="arch-planning" class="arch-detail" data-arch="planning" data-source=".agents/skills/council-flow/SKILL.md" hidden>
+            <h3>Planning</h3>
+            <p><b>v1.</b> The Planner decomposes the objective and defines acceptance and dependencies. It may add read-only, cited research. Only a dispatchable plan is published.</p>
+            <p><b>2.x.</b> The Planner decomposes, finds risks and writes the packet draft. Only the size gate may skip it, and skipping it skips nothing else.</p>
+            <p class="rel">Receives the objective and bounded context. Hands on to Execution coordination.</p>
+          </article>
+          <article id="arch-context" class="arch-detail" data-arch="context" data-source="docs/councilflow-2.0.md" hidden>
+            <h3>Context and memory</h3>
+            <p><b>v1.</b> The Manager gives the Planner bounded, verified context.</p>
+            <p><b>2.x.</b> Codebase Memory, Headroom and the semantic router are mandatory infrastructure capabilities, checked by preflight. Codebase Memory graph findings inform navigation. Independent verification remains mandatory.</p>
+            <p class="rel">Retrieval helps roles find things. It does not do the work and does not replace verification.</p>
+          </article>
+          <article id="arch-coordination" class="arch-detail" data-arch="coordination" data-source="docs/councilflow-2.0.md" hidden>
+            <h3>Execution coordination</h3>
+            <p><b>v1.</b> The Manager accepts the plan, delegates jobs to fresh Workers, validates packets and results and records decisions. It writes no application code.</p>
+            <p><b>2.x.</b> The Lead is the main session and dispatches every role. It runs preflight and refuses completion without evidence.</p>
+            <p class="rel">Receives the plan. Hands jobs to Workers and results to the Owner.</p>
+          </article>
+          <article id="arch-workers" class="arch-detail" data-arch="workers" data-source=".agents/skills/council-flow/SKILL.md" hidden>
+            <h3>Specialized Workers</h3>
+            <p><b>v1.</b> A Worker implements only a bounded job and cannot approve itself. One Worker changes a workspace. Independent tasks can go to separate Workers, but parallel implementation needs authorized isolated workspaces.</p>
+            <p><b>2.x.</b> A Worker is a fresh instance for each attempt. It implements the pinned criteria without changing them and issues no verdict.</p>
+            <p class="rel">Receives a job packet. Returns a report to the coordinator.</p>
+          </article>
+          <article id="arch-testing" class="arch-detail" data-arch="testing" data-source="docs/councilflow-2.0.md" hidden>
+            <h3>Testing</h3>
+            <p><b>v1.</b> A fresh Tester executes the original acceptance on the exact candidate and records the command, candidate, exit code and an output hash. It repairs nothing.</p>
+            <p><b>2.x.</b> The command check and the Verifier's verdict are two separate results. A run can end verified only with both.</p>
+            <p class="rel">Receives the candidate. Reports evidence.</p>
+          </article>
+          <article id="arch-review" class="arch-detail" data-arch="review" data-source=".agents/skills/council-flow/SKILL.md" hidden>
+            <h3>Independent review</h3>
+            <p><b>v1.</b> The Reviewer compares the frozen plan, the candidate and the Tester's evidence, then reruns the Tester's declared command. A match shows repeatability only for that command.</p>
+            <p><b>2.x.</b> There is no separate Reviewer. The Verifier reruns commands, inspects the change and judges each criterion. Independence is instructed and checked by gates, not enforced by a sandbox.</p>
+            <p class="rel">Receives plan, candidate and evidence. Reports to the coordinator.</p>
+          </article>
+          <article id="arch-feedback" class="arch-detail" data-arch="feedback" data-source="docs/councilflow-2.0.md" hidden>
+            <h3>Feedback and iteration</h3>
+            <p><b>v1.</b> The Manager records a decision from the evidence. Rework replies to the failed check and goes to a fresh Worker under unchanged criteria. A failed mandatory check cannot be accepted.</p>
+            <p><b>2.x.</b> A FAIL needs corrections. A fresh Worker gets the same criteria plus <code>prior_failure</code>. Three attempts, then escalation to the Owner.</p>
+            <p class="rel">Loops back to a fresh Worker, then to testing again.</p>
+          </article>
+          <article id="arch-delivery" class="arch-detail" data-arch="delivery" data-source="docs/councilflow-2.0.md" hidden>
+            <h3>Final delivery</h3>
+            <p><b>v1.</b> The Planner checks the result against the original acceptance and the Manager gives the Owner a concise natural-language result.</p>
+            <p><b>2.x.</b> The Lead ends a run as verified only when the evidence checks pass. Otherwise the run ends escalated.</p>
+            <p class="rel">Hands the result back to the Owner.</p>
+          </article>
+        </div>
+
+        <h3 class="sub">Five distinctions that are easy to blur</h3>
+        <div class="dist">
+          <details data-glow><summary>Planning versus execution</summary><p>The Planner plans: it decomposes the task and writes acceptance. The Manager (v1) or Lead (2.x) coordinates execution and Workers implement. The Planner does not replace the Manager as coordinator.</p></details>
+          <details data-glow><summary>Management versus implementation</summary><p>The Manager writes no application code, and the Lead never implements when it delegates. Workers implement, but a Worker cannot approve its own work.</p></details>
+          <details data-glow><summary>Testing versus reviewing</summary><p>In v1 the Tester executes the original acceptance on the exact candidate. The Reviewer then compares the frozen plan, the candidate and that evidence, and reruns the Tester's command. It does not repeat the Worker's conclusion. In 2.x the Verifier both reruns the commands and judges.</p></details>
+          <details data-glow><summary>Context retrieval versus execution</summary><p>Codebase Memory graph findings inform navigation. They are not execution and they are not verification. Direct source checks stay authoritative and independent verification remains mandatory. In 2.x, Codebase Memory, Headroom and the semantic router are checked by preflight as mandatory capabilities.</p></details>
+          <details data-glow><summary>Model selection versus role responsibilities</summary><p>Roles are responsibilities, not models. The host supplies the models. In v1 a task's <code>model_hint</code> is advice: the hint, then the role default, then the host model. The optional router's output is advice too, and the Manager may accept, ignore, block or override it.</p></details>
+        </div>
+      </div>
+    </section>
+
+    <section id="why" aria-labelledby="why-h" data-source="docs/councilflow-2.0.md">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2 id="why-h">What structure changes, and what it costs.</h2>
+          <p>An unstructured single agent and a structured workflow, compared on eight dimensions. This is a description of mechanisms, not a result.</p>
+        </div>
+        <div class="traces" aria-hidden="true">
+          <figure data-reveal class="trace">
+            <svg viewBox="0 0 300 110" focusable="false"><path pathLength="1" d="M30 55 C 60 5, 90 105, 120 55 S 180 5, 210 55 S 255 90, 270 55"/><circle cx="30" cy="55" r="9"/><circle cx="270" cy="55" r="9"/></svg>
+            <figcaption>One agent: plan, build, test and judge in one stream.</figcaption>
+          </figure>
+          <figure data-reveal class="trace good" style="--d:2">
+            <svg viewBox="0 0 300 110" focusable="false"><path pathLength="1" d="M24 40 H276"/><path class="rw" pathLength="1" d="M200 40 C 200 100, 120 100, 120 40"/><circle cx="24" cy="40" r="8"/><circle cx="84" cy="40" r="8"/><circle cx="144" cy="40" r="8"/><rect x="196" y="32" width="16" height="16" rx="3"/><circle cx="276" cy="40" r="8"/></svg>
+            <figcaption>A workflow: separate roles, a check that cannot be skipped, and a loop back for rework.</figcaption>
+          </figure>
+        </div>
+        <ul class="cmp">
+          <li data-reveal style="--d:0"><h3>Task decomposition</h3><p class="l">One agent may start from the request as written.</p><p class="r">The Planner breaks the task into jobs, dependencies and acceptance criteria. In 2.x the size gate can skip it for small tasks.</p></li>
+          <li data-reveal style="--d:1"><h3>Responsibility separation</h3><p class="l">The same agent can plan, build and judge.</p><p class="r">The coordinator writes no application code. The Worker cannot approve its own work.</p></li>
+          <li data-reveal style="--d:2"><h3>Parallel execution</h3><p class="l">Work happens in one sequence.</p><p class="r">Independent tasks can go to separate Workers. Parallel implementation happens only where isolated workspaces are authorized.</p></li>
+          <li data-reveal style="--d:3"><h3>Acceptance criteria</h3><p class="l">Criteria can stay implicit or shift during the work.</p><p class="r">Criteria are written before the work and stay unchanged on rework.</p></li>
+          <li data-reveal style="--d:4"><h3>Independent testing</h3><p class="l">The author can check its own output.</p><p class="r">A separate Tester or Verifier reruns the checks on the exact candidate.</p></li>
+          <li data-reveal style="--d:5"><h3>Independent review</h3><p class="l">A self-review can repeat the author's reasoning.</p><p class="r">v1: a Reviewer reruns the Tester's command. 2.x: the Verifier's verdict is bound to a one-time nonce.</p></li>
+          <li data-reveal style="--d:6"><h3>Iteration and correction</h3><p class="l">Fixes can happen in place, in the same context.</p><p class="r">A failed check goes to a fresh Worker under the same criteria. 2.x stops after three attempts and escalates.</p></li>
+          <li data-reveal style="--d:7"><h3>Execution visibility</h3><p class="l">The record is a long conversation.</p><p class="r">Packets, reports and decisions are saved as run records, and a read-only run board can display them.</p></li>
+        </ul>
+        <div class="trade panel" data-source="docs/councilflow-2.0.md">
+          <h3>Tradeoffs</h3>
+          <ul>
+            <li>Additional coordination overhead.</li>
+            <li>More context management.</li>
+            <li>Potential parallelization conflicts.</li>
+            <li>Increased execution complexity.</li>
+          </ul>
+          <p>This page makes no claim about speed, cost or accuracy, because no measurement supports one. The 2.x status notes list any cost saving as not proven.</p>
+        </div>
+        <div class="limits panel" data-source="docs/councilflow-2.0.md">
+          <h3>Honest limits</h3>
+          <p>Independence is instructed and checked by gates. It is not enforced by a sandbox. The nonce proves a verdict is fresh and bound to its dispatch, not who wrote it. The Lead is trusted, and v1 is an instruction skill, not a security sandbox.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="showcase" aria-labelledby="show-h" data-source="demo/receipt/receipt_calculator.py">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2 id="show-h">The same run, as a command center.</h2>
+          <p>This panel reads the same simulation state as the section above. Use either set of controls.</p>
+        </div>
+        <div id="show" class="show panel" data-playing="false">
+          <p class="sim-badge">SIMULATION: scripted example, not a recorded run or real telemetry</p>
+          <div class="show-bar">
+            <div class="ctl" role="group" aria-label="Showcase controls">
+              <button type="button" class="needs-js" data-act="play" data-target="sim" aria-pressed="false" aria-label="Play showcase">Play</button>
+              <button type="button" class="needs-js" data-act="pause" data-target="sim" aria-label="Pause showcase">Pause</button>
+              <button type="button" class="needs-js" data-act="step" data-target="sim" aria-label="Step showcase">Step</button>
+              <button type="button" class="needs-js" data-act="restart" data-target="sim" aria-label="Restart showcase">Restart</button>
+            </div>
+            <progress id="show-progress" class="needs-js" max="11" value="0" aria-label="Showcase progress, by step"></progress>
+          </div>
+          <p class="xfer"><span>Transferring</span> <b id="show-transfer">Nothing is moving yet</b></p>
+          <div class="show-grid">
+            <ul class="lanes">
+              <li data-lane="owner" data-state="waiting"><span class="nm">Owner</span><b data-status>waiting</b><span class="nt" data-note></span></li>
+              <li data-lane="planner" data-state="waiting"><span class="nm">Planner</span><b data-status>waiting</b><span class="nt" data-note></span></li>
+              <li data-lane="manager" data-state="waiting"><span class="nm">Manager</span><b data-status>waiting</b><span class="nt" data-note></span></li>
+              <li data-lane="workerA" data-state="waiting"><span class="nm">Worker A</span><b data-status>waiting</b><span class="nt" data-note></span></li>
+              <li data-lane="workerB" data-state="waiting"><span class="nm">Worker B</span><b data-status>waiting</b><span class="nt" data-note></span></li>
+              <li data-lane="tester" data-state="waiting"><span class="nm">Tester</span><b data-status>waiting</b><span class="nt" data-note></span></li>
+              <li data-lane="reviewer" data-state="waiting"><span class="nm">Reviewer</span><b data-status>waiting</b><span class="nt" data-note></span></li>
+            </ul>
+            <pre id="show-log" class="term" role="log" aria-live="off" aria-label="Simulation log" tabindex="0">waiting for a task</pre>
+          </div>
+        </div>
+        <pre id="selftest" class="selftest" hidden aria-label="Self-test results"></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap">
+      <p>CouncilFlow is a workflow skill. Everything animated on this page is a scripted illustration, with no real run data and no measurements.</p>
+      <ul>
+        <li><a href="../index.html">Site home</a></li>
+        <li><a href="../../README.md">README</a></li>
+        <li><a href="../../PRODUCT.md">PRODUCT</a></li>
+        <li><a href="../../docs/councilflow-2.0.md">CouncilFlow 2.x</a></li>
+        <li><a href="../../plugins/councilflow/skills/flow/SKILL.md">2.x Lead skill</a></li>
+        <li><a href="../../.agents/skills/council-flow/SKILL.md">v1 skill</a></li>
+      </ul>
+    </div>
+  </footer>
+</body>
+</html>
