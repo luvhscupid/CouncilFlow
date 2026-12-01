@@ -1,0 +1,68 @@
+{
+  "task_id": "tip",
+  "attempt": 1,
+  "nonce": "d22ed5f1ced4cc30845ce9c9f6df0bf1",
+  "verdict": "PASS",
+  "criteria": [
+    {
+      "id": "AC1",
+      "result": "pass",
+      "evidence": "`node tests/check_markup.cjs` exit 0 ('markup ok'). index.html:10-15 has label for=bill with input id=bill, label for=tip with input id=tip, and a single-line `<output id=\"total\" aria-live=\"polite\">`. It also has link href=style.css and script src=app.js."
+    },
+    {
+      "id": "AC2",
+      "result": "pass",
+      "evidence": "`node tests/check_logic.cjs` exit 0 ('logic ok'). app.js:1 declares a top-level `function computeTip`, which uses integer cents. All document access (app.js:8-21) sits inside `if (typeof document !== 'undefined')`. The vm context with no document runs without error."
+    },
+    {
+      "id": "AC3",
+      "result": "pass",
+      "evidence": "Rendered in headless Edge 158 via CDP against file:///.../index.html. Typing 50 into Bill and 20 into Tip with real key events made #total read '$60.00'. There was no submit, no button and no reload. Tab focus landed on #bill, then #tip, and :focus-visible matched on both with a 3px solid rgb(26,95,208) outline and 2px offset. Console and Log events were empty (no errors). app.js:20-21 listens for 'input' on both inputs."
+    }
+  ],
+  "command_assessments": [
+    {
+      "id": "AC1",
+      "meaningful": true,
+      "reason": "The script regex-tests for the label/input pairs, the same-tag id and aria-live, and the script and link tags. It would fail if any were missing or split across lines. I also read index.html and it matches the criterion."
+    },
+    {
+      "id": "AC2",
+      "meaningful": true,
+      "reason": "It runs app.js in an empty vm context and deep-equals computeTip(50,20) and computeTip(19.99,15). It also asserts null for the four bad inputs. It would fail on a missing global, a float error or an unguarded document access. The guard placement is covered by the vm run and by my read of app.js."
+    },
+    {
+      "id": "AC3",
+      "meaningful": true,
+      "reason": "No command was provided for AC3. I verified it myself in a real headless Edge browser, so source inspection alone was not used for the verdict."
+    }
+  ],
+  "commands": [
+    {
+      "cmd": "node tests/check_markup.cjs",
+      "exit": 0
+    },
+    {
+      "cmd": "node tests/check_logic.cjs",
+      "exit": 0
+    },
+    {
+      "cmd": "node <scratchpad>/cdp.mjs file:///.../index.html (headless Edge CDP: Tab, type 50, Tab, type 20, read #total, clear tip, read console)",
+      "exit": 0
+    }
+  ],
+  "rendered_evidence": [
+    "Initial #total text: '$0.00' (placeholder on load).",
+    "After Tab to Bill and typing '50', then Tab to Tip and typing '20': input values 50/20 and #total text exactly '$60.00'.",
+    "Focus on #bill: :focus-visible true, outline solid 3px rgb(26, 95, 208), offset 2px.",
+    "Focus on #tip: :focus-visible true, outline solid 3px rgb(26, 95, 208), offset 2px.",
+    "Edge case: after backspacing the tip field to empty, #total shows '$0.00'. It does not show a misleading total from Number('')=0.",
+    "Console and Log events captured by CDP: none, no exceptions and no console errors."
+  ],
+  "regressions": [],
+  "corrections": [],
+  "optional": [
+    "The #total text is the same '$0.00' for empty input as for a genuine zero bill. This is allowed by the packet.",
+    "git status shows only app.js, index.html, style.css and .councilflow/ as untracked. tests/, owner-criteria.json and README.md are unmodified, and the scope constraints are met."
+  ]
+}

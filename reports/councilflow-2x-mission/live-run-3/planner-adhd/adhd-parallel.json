@@ -1,0 +1,61 @@
+{
+ "source": "host debug log agent_completion lines (start = end - durationMs); spawn parentage from stream-json parent_tool_use_id",
+ "planners": [
+  {
+   "planner_agent_id": "af919f21041d785db",
+   "branches": 8,
+   "waves": [
+    {
+     "size": 5,
+     "span_seconds": 10.6,
+     "sum_branch_seconds": 49.0,
+     "agent_ids": [
+      "a882a80457c1af1ff",
+      "afef661147e5cd07d",
+      "af98277a48dafa663",
+      "a3e055e3287e7b688",
+      "ac667f824517ebd9a"
+     ]
+    },
+    {
+     "size": 3,
+     "span_seconds": 35.3,
+     "sum_branch_seconds": 96.4,
+     "agent_ids": [
+      "a268a24633b0caf89",
+      "abe43aa1d6c60d126",
+      "a2b76ac6fed39882e"
+     ]
+    }
+   ]
+  },
+  {
+   "planner_agent_id": "a33ef28ae961cbf77",
+   "branches": 8,
+   "waves": [
+    {
+     "size": 5,
+     "span_seconds": 9.6,
+     "sum_branch_seconds": 44.9,
+     "agent_ids": [
+      "a81c5cbc976fc8276",
+      "a932e9ba548b2eb1f",
+      "a602105a3c904e0c6",
+      "a1a601251a8639bf7",
+      "a5b511a4a69562788"
+     ]
+    },
+    {
+     "size": 3,
+     "span_seconds": 12.1,
+     "sum_branch_seconds": 35.6,
+     "agent_ids": [
+      "a16559725021a79d5",
+      "ade81fd32b3d3b598",
+      "adcce812cd6a6c015"
+     ]
+    }
+   ]
+  }
+ ]
+}

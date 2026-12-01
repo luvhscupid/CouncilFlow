@@ -1,0 +1,73 @@
+{
+  "objective": "Create a static tip calculator as three new root files (index.html, style.css, app.js) in plain HTML/CSS/JS. It must work by opening index.html, with no build step. Typing a bill and a tip percent updates the total live.",
+  "context": "Repo root has tests/ and .councilflow/. No existing app files. The checks run from the repo root.\n\ntests/check_markup.cjs reads index.html and regex-tests for all of these:\n- `<label ... for=\"bill\"` and `<input ... id=\"bill\"`\n- `<label ... for=\"tip\"` and `<input ... id=\"tip\"`\n- one element carrying both `id=\"total\"` and `aria-live=\"polite\"`, in either attribute order, on the same tag\n- `<script ... src=\"app.js\"`\n- `<link ... href=\"style.css\"`\n- Use double quotes for all attributes, and keep each tag's attributes on a single line so `[^>]*` matches.\n\ntests/check_logic.cjs runs app.js with vm.runInContext in an empty context (no document, no window, no module). It then reads ctx.computeTip, so it must be a top-level function declaration, which becomes a global in vm.\nAssertions:\n- computeTip(50,20) deep-equals {tip:10,total:60}.\n- computeTip(19.99,15) deep-equals {tip:3,total:22.99}.\n- Each of (-1,10), (NaN,10), (10,-5), ('abc',10) returns exactly null.\n\nFloating-point safe approach, which matches the expected values:\n```\nfunction computeTip(bill, percent) {\n  const b = Number(bill), p = Number(percent);\n  if (!Number.isFinite(b) || !Number.isFinite(p) || b < 0 || p < 0) return null;\n  const cents = Math.round(b * 100), tipC = Math.round(cents * p / 100);\n  return { tip: tipC / 100, total: (cents + tipC) / 100 };\n}\n```\nThe Number() coercion treats '' and null as 0. The page code must therefore check for empty input itself, before calling computeTip.\n\nPage wiring is guarded by `if (typeof document !== 'undefined') { ... }`. Inside the guard, read #bill.value and #tip.value, call computeTip, and write the result to #total.textContent. On null or empty input, show a neutral placeholder such as '$0.00' or a dash. Format with `'$' + total.toFixed(2)`. Listen to the 'input' event on both inputs (no form submit, no button). Run the update once on load.\n\nAC3 expects typing 50 and 20 to give exactly `$60.00` in #total.",
+  "instructions": [
+    "Create /index.html: doctype, lang=en, meta charset and viewport, title. Add `<link rel=\"stylesheet\" href=\"style.css\">` in the head.",
+    "In index.html add `<label for=\"bill\">Bill</label>` with `<input id=\"bill\" type=\"number\" min=\"0\" step=\"0.01\" inputmode=\"decimal\">`, and `<label for=\"tip\">Tip (%)</label>` with `<input id=\"tip\" type=\"number\" min=\"0\" step=\"any\">`. Add `<output id=\"total\" aria-live=\"polite\">$0.00</output>` or a `<p>` or `<div>` with the same id and aria-live. Put id and aria-live on one line. Add `<script src=\"app.js\"></script>` at the end of body. Do not add a form that submits.",
+    "Create /style.css with a simple centered layout and readable sizing. Add an explicit visible focus style, for example `input:focus-visible { outline: 3px solid #1a5fd0; outline-offset: 2px; }`. Never use `outline: none` without a replacement.",
+    "Create /app.js with the global function declaration computeTip as in the context, then the `typeof document !== 'undefined'` guarded wiring.",
+    "Run `node tests/check_markup.cjs` and `node tests/check_logic.cjs` from the repo root; both must pass.",
+    "Sanity-check AC3 by reasoning or by a quick node check: computeTip(50,20).total.toFixed(2) is '60.00'. A real browser run is not required of the Worker. If a browser is unavailable, state that in the handback."
+  ],
+  "files": [
+    "index.html",
+    "style.css",
+    "app.js",
+    "tests/check_markup.cjs",
+    "tests/check_logic.cjs"
+  ],
+  "constraints": [
+    "Create only index.html, style.css, app.js at the repo root.",
+    "Do not edit tests/, owner-criteria.json or README.md.",
+    "No framework, no build step, no new dependencies, no package.json changes.",
+    "app.js must not reference document or window outside the typeof document guard.",
+    "Keep visible keyboard focus styling; do not remove outlines without replacement.",
+    "Update #total on the input event, not on submit or on a button click.",
+    "Keep it minimal: no extra features such as split bill, presets or themes."
+  ],
+  "criteria": [
+    {
+      "id": "AC1",
+      "text": "index.html has labelled inputs #bill and #tip, a polite live region #total, and loads style.css and app.js",
+      "command": "node tests/check_markup.cjs",
+      "check": "Open index.html and confirm label for= matches input id= for both inputs, and that #total has aria-live=\"polite\"."
+    },
+    {
+      "id": "AC2",
+      "text": "app.js defines a global computeTip(bill, percent) returning {tip, total} rounded to cents, or null for negative or non-numeric input, and wires the page only when document exists",
+      "command": "node tests/check_logic.cjs",
+      "check": "Confirm all DOM access in app.js sits inside the `typeof document !== 'undefined'` block."
+    },
+    {
+      "id": "AC3",
+      "text": "Rendered in a browser, typing 50 into Bill and 20 into Tip updates #total to show $60.00 without a reload or submit, keyboard focus is visible on both inputs, and the console shows no errors",
+      "check": "Inspect that app.js listens for 'input' on both inputs and writes '$' + total.toFixed(2) to #total. Inspect that style.css has a visible :focus or :focus-visible outline for inputs. If a browser is available, load index.html, type 50 and 20, and check #total reads $60.00 and the console is clean."
+    }
+  ],
+  "expected_output": "The three created files, plus the stdout of both test commands (markup ok, logic ok). Add a one-line note on how AC3 was checked (browser or inspection only).",
+  "tests": [
+    "node tests/check_markup.cjs",
+    "node tests/check_logic.cjs"
+  ],
+  "decisions": [
+    "computeTip works in integer cents (Math.round(b*100)) to avoid float errors. This yields the 3 / 22.99 case for 19.99 at 15%.",
+    "Number() coercion is used, so numeric strings from inputs are accepted. 'abc' becomes NaN and returns null. Empty strings are handled in the page code, not in computeTip.",
+    "type=number inputs are used for simplicity and mobile keyboards. Empty or invalid input shows a placeholder total of $0.00 and does not throw.",
+    "Money display uses a '$' prefix and toFixed(2), as AC3 requires."
+  ],
+  "risks": [
+    "A global `function computeTip` must stay at top level; wrapping it in an IIFE or a module breaks check_logic.",
+    "Splitting id and aria-live across lines or tags breaks the markup regex.",
+    "Referencing document outside the guard throws ReferenceError in the vm context.",
+    "Float rounding differs if cents are not used (19.99*15/100).",
+    "Empty input: Number('') is 0, so the page must not show a misleading total for blank fields.",
+    "Focus outline removed by a CSS reset would fail the AC3 focus-visibility check."
+  ],
+  "route_tags": "multi file feature",
+  "worker": {
+    "model": "sonnet",
+    "effort": "medium",
+    "reason": "Three small greenfield files with exact test specs; no ambiguity or risky design."
+  },
+  "questions": []
+}

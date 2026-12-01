@@ -1,0 +1,41 @@
+{
+  "schema": "cf-bundle-1",
+  "task_id": "persist-todo",
+  "role": "planner",
+  "attempt": 0,
+  "categories": [
+    "backend"
+  ],
+  "registry_sha256": "2ac9d55ca013ec39002708fc48e2142bd6dad44b7b66dc0f5e55cfa1b9dbecc0",
+  "agent": "flow-planner-adhd",
+  "preload_manifest": [
+    "adhd"
+  ],
+  "requirements": [],
+  "capabilities": [
+    {
+      "id": "adhd",
+      "name": "ADHD divergent ideation",
+      "kind": "skill",
+      "preload_name": "adhd",
+      "mandatory": true,
+      "limitations": "Runs only inside flow-planner-adhd when the fixed trigger rule fires. Needs parallel Agent calls from the Planner; if nested spawning is unavailable the Planner is blocked rather than the method simulated. The installed SKILL.md has its description moved into the body (local token-saving edit), so it is pinned by hash, not by upstream commit.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\skills\\adhd\\SKILL.md",
+      "sha256": "a8b44fbdfd9ae55cdad7b827a14ddf2f55a015d46377f6903815d4173917d151",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    }
+  ],
+  "blocked": false,
+  "blocked_by": [],
+  "ts": 1796112768.938
+}

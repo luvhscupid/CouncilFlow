@@ -1,0 +1,42 @@
+diff --git a/app.js b/app.js
+new file mode 100644
+index 0000000..d942585
+--- /dev/null
++++ b/app.js
+@@ -0,0 +1,13 @@
++function priceLabel(yearly) {
++  return yearly ? "$120/yr" : "$12/mo";
++}
++
++if (typeof document !== "undefined") {
++  const btn = document.getElementById("billing");
++  const price = document.getElementById("price");
++  btn.addEventListener("click", () => {
++    const yearly = btn.getAttribute("aria-pressed") !== "true";
++    btn.setAttribute("aria-pressed", String(yearly));
++    price.textContent = priceLabel(yearly);
++  });
++}
+diff --git a/index.html b/index.html
+new file mode 100644
+index 0000000..41d7c70
+--- /dev/null
++++ b/index.html
+@@ -0,0 +1,17 @@
++<!doctype html>
++<html lang="en">
++<head>
++  <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <title>Pricing</title>
++  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
++</head>
++<body class="min-h-screen bg-slate-100 text-slate-900 flex items-center justify-center p-4">
++  <main class="w-full max-w-sm bg-white p-8 rounded-2xl shadow-lg">
++    <h1 class="text-xl font-semibold">Pro plan</h1>
++    <p id="price" class="mt-4 text-4xl font-bold" aria-live="polite">$12/mo</p>
++    <button id="billing" type="button" aria-pressed="false" class="mt-6 w-full min-h-11 cursor-pointer rounded-lg bg-slate-900 px-4 py-2 font-medium text-white hover:bg-slate-700 active:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">Switch to yearly</button>
++  </main>
++  <script src="app.js"></script>
++</body>
++</html>

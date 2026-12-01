@@ -1,0 +1,25 @@
+{
+  "schema": "cf-classification-1",
+  "task_id": "tw2-pricing",
+  "criteria_sha256": "2c53628b0b2d30fb5c73a34f7c73429229032a3221b3620f2cd9b14936e26ec2",
+  "files": [
+    "app.js",
+    "index.html"
+  ],
+  "declared": [],
+  "categories": [
+    "frontend"
+  ],
+  "components": [
+    "frontend"
+  ],
+  "signals": {
+    "files": [
+      "frontend"
+    ],
+    "criteria_text": [
+      "frontend"
+    ],
+    "declared": []
+  }
+}

@@ -1,0 +1,4 @@
+{"criteria_sha256": "d0bce11876eccb692c17903107f8824f3747fddb095e3bc2d4767b9e3a10eb4d", "event": "start", "task_id": "tip", "ts": 1796112744.801}
+{"attempt": 0, "effort": "inherit", "event": "dispatch", "model": "inherit", "repo_scans": 0, "role": "planner", "seconds": 29, "task_id": "tip", "tokens": 15366, "ts": 1796112834.028}
+{"attempt": 0, "effort": "inherit", "event": "dispatch", "model": "inherit", "repo_scans": 0, "role": "planner", "seconds": 29, "task_id": "tip", "tokens": 15485, "ts": 1796112914.112}
+{"event": "end", "outcome": "escalated", "regressions": [], "seconds": 192.6, "task_id": "tip", "ts": 1796112937.356}

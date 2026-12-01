@@ -1,0 +1,32 @@
+{
+  "schema": "cf-host-evidence-1",
+  "task_id": "tw2-pricing",
+  "role": "verifier",
+  "attempt": 1,
+  "agent": "councilflow:flow-verifier-frontend",
+  "dispatches_seen": 1,
+  "occurrence": 1,
+  "log_line": 900,
+  "expected_preload": [
+    "antislop:antislop",
+    "antislop:antislop-human",
+    "antislop:antislop-layoutmobile",
+    "antislop:antislop-ui",
+    "impeccable",
+    "web-design-guidelines"
+  ],
+  "preloaded_by_host": [
+    "antislop:antislop",
+    "antislop:antislop-human",
+    "antislop:antislop-layoutmobile",
+    "antislop:antislop-ui",
+    "impeccable",
+    "web-design-guidelines"
+  ],
+  "missing": [],
+  "unexpected": [],
+  "effective_model": "claude-sonnet-5-5",
+  "agent_id": "a7ec35da405798f1b",
+  "source": "claude --debug-file: '[Agent: ...] Preloaded skill' and 'dispatching to ... model='",
+  "preload_ok": true
+}

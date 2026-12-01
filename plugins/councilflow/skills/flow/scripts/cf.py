@@ -1102,6 +1102,12 @@ def main(argv=None) -> int:
             if gate == "skipped" and not (all_commands(packet) and len(packet["files"]) <= 3):
                 errors.append("the Planner may be skipped only when every criterion has a command and the packet names at most 3 files")
             if errors:
+                df = Path(rest[0])
+                if df.is_file() and df.resolve() == (run_dir / "draft.json").resolve():
+                    # a rejected draft is kept as evidence, never edited; a fresh Planner draft may then be saved in its place
+                    (run_dir / "rejected").mkdir(exist_ok=True)
+                    df.replace(run_dir / "rejected" / f"draft-{int(time.time() * 1000)}.json")
+                    errors.append("draft.json was moved to rejected/; re-dispatch the Planner with these errors, save its new draft and run packet again")
                 return _fail(errors)
             run_dir.mkdir(parents=True, exist_ok=True)
             if isinstance(draft.get("adhd_result"), dict):

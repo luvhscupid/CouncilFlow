@@ -1,0 +1,11 @@
+{
+  "schema": "cf-dispatch-1",
+  "task_id": "persist-todo",
+  "attempt": 1,
+  "role": "verifier",
+  "nonce": "2228439df7aa0d570fef64d69d342e50",
+  "packet_sha256": "dff50962a42b3c4c7f6928153c3b28092f81668dace8005c6231210e23a7ca1e",
+  "report_sha256": "e31dd0b3f76efddfb164bb64d5d974bfea36750ff7df55b4671d5f6e3b1ad124",
+  "check_sha256": "b90b72efa5caef615899385f3ad8924f5f2f2947e7463844bfffa3b76fa9819e",
+  "issued_ts": 1796113163.937
+}

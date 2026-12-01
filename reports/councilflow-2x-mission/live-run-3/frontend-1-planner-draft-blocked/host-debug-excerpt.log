@@ -1,0 +1,27 @@
+2026-12-01T08:11:56.437Z [DEBUG] [API:timing] dispatching to firstParty model=claude-sonnet-5-5
+2026-12-01T08:12:02.005Z [DEBUG] [API:timing] dispatching to firstParty model=claude-sonnet-5-5
+2026-12-01T08:12:06.143Z [DEBUG] [API:timing] dispatching to firstParty model=claude-sonnet-5-5
+2026-12-01T08:12:08.396Z [DEBUG] [API:timing] dispatching to firstParty model=claude-sonnet-5-5
+2026-12-01T08:12:16.213Z [DEBUG] [API:timing] dispatching to firstParty model=claude-sonnet-5-5
+2026-12-01T08:12:18.562Z [DEBUG] [API:timing] dispatching to firstParty model=claude-sonnet-5-5
+2026-12-01T08:12:28.515Z [DEBUG] [API:timing] dispatching to firstParty model=claude-sonnet-5-5
+2026-12-01T08:12:50.397Z [DEBUG] [API:timing] dispatching to firstParty model=claude-sonnet-5-5
+2026-12-01T08:12:56.539Z [DEBUG] [API:timing] dispatching to firstParty model=claude-sonnet-5-5
+2026-12-01T08:12:57.082Z [DEBUG] [API:timing] dispatching to firstParty model=claude-sonnet-5-5
+2026-12-01T08:12:57.087Z [DEBUG] [API REQUEST] /v1/messages x-client-request-id=<id> source=agent:custom:councilflow:flow-planner
+2026-12-01T08:13:00.410Z [DEBUG] [API:timing] dispatching to firstParty model=claude-sonnet-5-5
+2026-12-01T08:13:00.415Z [DEBUG] [API REQUEST] /v1/messages x-client-request-id=<id> source=agent:custom:councilflow:flow-planner
+2026-12-01T08:13:25.415Z [INFO] [Stall] agent_completion agentId=a76444a8bef215a5d agentType=councilflow:flow-planner exitPath=completed durationMs=29218 turns=2 finalStopReason=tool_use lastChunkAgeMs=3 lastToolUseId=toolu_015TVAZ44YY5ZnjAJUBgYMDo lastToolResultSeen=toolu_015TVAZ44YY5ZnjAJUBgYMDo
+2026-12-01T08:13:26.195Z [DEBUG] [API:timing] dispatching to firstParty model=claude-opus-5-5
+2026-12-01T08:13:48.385Z [DEBUG] [API:timing] dispatching to firstParty model=claude-opus-5-5
+2026-12-01T08:14:03.067Z [DEBUG] [API:timing] dispatching to firstParty model=claude-opus-5-5
+2026-12-01T08:14:14.845Z [DEBUG] [API:timing] dispatching to firstParty model=claude-sonnet-5-5
+2026-12-01T08:14:14.849Z [DEBUG] [API REQUEST] /v1/messages x-client-request-id=<id> source=agent:custom:councilflow:flow-planner
+2026-12-01T08:14:19.899Z [DEBUG] [API:timing] dispatching to firstParty model=claude-sonnet-5-5
+2026-12-01T08:14:19.902Z [DEBUG] [API REQUEST] /v1/messages x-client-request-id=<id> source=agent:custom:councilflow:flow-planner
+2026-12-01T08:14:43.603Z [INFO] [Stall] agent_completion agentId=aa87f681ff796d563 agentType=councilflow:flow-planner exitPath=completed durationMs=29414 turns=2 finalStopReason=tool_use lastChunkAgeMs=3 lastToolUseId=toolu_01DMWhgSJrJRGgvmQ82h9wF2 lastToolResultSeen=toolu_01DMWhgSJrJRGgvmQ82h9wF2
+2026-12-01T08:14:44.097Z [DEBUG] [API:timing] dispatching to firstParty model=claude-opus-5-5
+2026-12-01T08:15:08.353Z [DEBUG] [API:timing] dispatching to firstParty model=claude-opus-5-5
+2026-12-01T08:15:24.719Z [DEBUG] [API:timing] dispatching to firstParty model=claude-opus-5-5
+2026-12-01T08:15:31.157Z [DEBUG] [API:timing] dispatching to firstParty model=claude-opus-5-5
+2026-12-01T08:15:38.125Z [DEBUG] [API:timing] dispatching to firstParty model=claude-opus-5-5

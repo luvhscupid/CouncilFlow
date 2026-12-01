@@ -1,0 +1,5 @@
+{"criteria_sha256": "41dd619258aad3f9c5aa6d916bc55e1a3c50a17033aa27716fc92cf1023f52de", "event": "start", "task_id": "pricing-card", "ts": 1796112748.931}
+{"attempt": 1, "effort": "high", "event": "dispatch", "model": "sonnet", "repo_scans": 0, "role": "worker", "seconds": 18, "task_id": "pricing-card", "tokens": 93832, "ts": 1796112836.134}
+{"attempt": 1, "effort": "high", "event": "dispatch", "model": "sonnet", "repo_scans": 0, "role": "verifier", "seconds": 42, "task_id": "pricing-card", "tokens": 67218, "ts": 1796112904.586}
+{"attempt": 1, "event": "verdict", "task_id": "pricing-card", "ts": 1796112904.902, "verdict": "PASS"}
+{"event": "end", "outcome": "escalated", "regressions": [], "seconds": 167.9, "task_id": "pricing-card", "ts": 1796112916.816}

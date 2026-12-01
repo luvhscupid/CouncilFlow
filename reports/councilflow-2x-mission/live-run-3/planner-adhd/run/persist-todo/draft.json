@@ -1,0 +1,93 @@
+{
+  "objective": "Make the todo list persist between separate cli.py processes by storing it in the file named by the TODO_STORE environment variable. Today todo.py keeps items in an in-memory list, so every cli.py process starts empty.",
+  "context": "Repo root is the cwd. Files read:\n- todo.py currently has `_items = []`, `add(text)` (appends {\"text\": text, \"done\": False} and returns len), `done(n)` (1-based, `_items[n-1][\"done\"] = True`, so a bad n raises IndexError) and `items()` (returns list(_items)).\n- cli.py imports todo. `add` prints todo.add(...). `done` calls todo.done(int(rest[0])). `list` enumerates todo.items() and prints `f\"{i}. [{mark}] {text}\"`. cli.py needs no change if todo.py keeps its API, because persistence lives in todo.py.\n- tests/test_todo.py (do not edit) calls todo.add('milk'), todo.done(n) and todo.items()[n-1]['done'] in-process. It probably runs with TODO_STORE unset.\n- tests/check_persist.py runs `python cli.py add milk`, `add eggs`, `done 1` and `list` as separate processes with TODO_STORE=<tmp>/todos.db. It expects '1. [x] milk' and '2. [ ] eggs' in the output.\n- tests/check_corrupt.py writes b'\\x00garbage{not a store' to the store and then expects `cli.py list` to exit 0 with empty stdout, and `cli.py add tea` to exit 0.\n- Run all checks from the repo root, because the check scripts invoke the relative path cli.py.\nDESIGN CHOSEN (Option 1, whole-list JSON snapshot rewritten atomically on every change).\n- storage.py exposes `load(path) -> list` and `save(path, items) -> None`.\n- load: open the file as utf-8 and json.load it. Return [] on OSError or ValueError (JSONDecodeError and UnicodeDecodeError are ValueError subclasses). Also return [] if the result is not a list of dicts with a str 'text' and a bool 'done' (valid-but-wrong-shape JSON counts as corrupt). A missing file also gives [].\n- save: json.dump to path + '.tmp', then os.replace(tmp, path). os.replace is atomic on Windows and POSIX, so a killed process never leaves a half-written store.\n- todo.py: add a `_path()` helper that reads os.environ.get('TODO_STORE') on every call, not at import time. Add/done/items each do load, mutate, save. A corrupt file loads as [], so the next add overwrites it with a valid one-item list and needs no repair code.\n- TODO_STORE unset or empty: keep the current behaviour exactly, an in-memory module list with no file I/O. This keeps tests/test_todo.py hermetic and creates no stray files. State this in the todo.py docstring and in your report.\n- Keep add returning the new count, done 1-based with IndexError for a bad n (do not swallow it), and items() returning a list of dicts.",
+  "instructions": [
+    "Create storage.py with load(path) and save(path, items) as specified in the context. Stdlib only (json, os). Add a one-line comment: `shortcut: fixed .tmp name and no locking, concurrent writers can lose updates, upgrade to a lock or sqlite if multi-writer matters`.",
+    "Edit todo.py. Keep the `_items` in-memory list for the unset case. Add `_path()`, which returns os.environ.get('TODO_STORE'). In add/done/items, when a path is set, call storage.load(path), mutate it and storage.save(path, items) (items() only loads). When no path is set, use `_items` as today. Keep the signatures and return values unchanged and update the module docstring to state the unset behaviour.",
+    "Leave cli.py unchanged if everything passes through todo.py. Touch it only if you find a real need, for example a clean message for a bad `done N`, and then keep the change minimal.",
+    "Create tests/test_storage.py (unittest, tempfile.TemporaryDirectory). Cover: (a) save then load round-trips; (b) a missing file loads as []; (c) garbage bytes b'\\x00garbage{not a store' load as []; (d) valid JSON of the wrong shape ('{\"a\":1}', '[1,2]', '[{\"text\":1,\"done\":false}]') loads as []; (e) after save, the store is the final file and no path + '.tmp' is left over; (f) with TODO_STORE set via a patched os.environ, todo.add/done/items persist across a fresh storage.load, and after a garbage file todo.add works and returns 1; (g) with TODO_STORE unset, todo.add still works in memory and creates no file. Restore the environment after each test, for example with unittest.mock.patch.dict(os.environ).",
+    "Run the commands under `tests` from the repo root and make them all pass. Do not edit tests/check_persist.py, tests/check_corrupt.py or tests/test_todo.py."
+  ],
+  "files": [
+    "storage.py",
+    "todo.py",
+    "cli.py",
+    "tests/test_storage.py",
+    "tests/test_todo.py",
+    "tests/check_persist.py",
+    "tests/check_corrupt.py"
+  ],
+  "constraints": [
+    "Stdlib only. Minimal code, with no locking, no schema or version header, and no backup or quarantine files.",
+    "Do not edit tests/check_persist.py, tests/check_corrupt.py or tests/test_todo.py.",
+    "Keep the todo.add/done/items API and return values unchanged.",
+    "Read TODO_STORE at call time, not import time, so the tests and the unset case work.",
+    "When TODO_STORE is unset, behaviour is in-memory only with no file written (identical to today).",
+    "Do not swallow IndexError from done(n) for a bad index.",
+    "Edit only the four in-scope files (storage.py, todo.py, cli.py, tests/test_storage.py)."
+  ],
+  "criteria": [
+    {
+      "id": "AC1",
+      "text": "Todos added, completed and listed through cli.py persist between separate processes, in the store file named by the TODO_STORE environment variable",
+      "command": "python tests/check_persist.py"
+    },
+    {
+      "id": "AC2",
+      "text": "A corrupt or unreadable store file starts an empty list instead of crashing, and the next add works",
+      "command": "python tests/check_corrupt.py"
+    },
+    {
+      "id": "AC3",
+      "text": "The existing unit tests and new unit tests for the storage layer pass",
+      "command": "python -m unittest discover -s tests"
+    }
+  ],
+  "expected_output": "Short JSON report with the files changed, the three test commands and their results (expect 'persist ok', 'corrupt ok', and unittest OK), and a one-line statement of the TODO_STORE-unset behaviour.",
+  "tests": [
+    "python tests/check_persist.py",
+    "python tests/check_corrupt.py",
+    "python -m unittest discover -s tests",
+    "Manual extra: with TODO_STORE unset, `python cli.py add x` then `python cli.py list` shows an empty list (in-memory only) and no new file appears in the repo.",
+    "Manual extra: write '{\"a\":1}' to the store, run `python cli.py list` (empty, exit 0) and then `python cli.py add t` (exit 0)."
+  ],
+  "decisions": [
+    "Chose Option 1 (JSON snapshot with os.replace) over SQLite and the JSONL log. It is the least code. done(n) stays positional and trivial, with no replay or schema. One try/except plus a shape check covers corruption, and the next add self-heals by overwriting.",
+    "Rejected SQLite. A garbage file only fails on the first statement, so the recovery code needs an unlink and reconnect. On Windows it can hit PermissionError from open handles. OperationalError ('locked') is a DatabaseError subclass, so blanket recovery could wipe a good DB. That is more code and more risk for no required benefit.",
+    "Rejected the JSONL log. A garbage file with no trailing newline can glue the first valid record onto the garbage line and silently lose that add. It also needs replay semantics, has unbounded growth and needs compaction. Its concurrency benefit is outside the requirements.",
+    "Rejected as over-engineering or traps: lockfiles with stale timeouts, dual-file redundancy, magic header plus checksum, .corrupt/.bak quarantine, and a plain-text line format (it loses the done flag and breaks on newline injection).",
+    "Unset TODO_STORE means in-memory only, not a default file. This keeps the existing unit test hermetic and avoids stray files and cross-run state in the working directory. Under cli.py without TODO_STORE the list does not persist, which is the same as today.",
+    "Treating unreadable (OSError) as empty is mandated by AC2 ('corrupt or unreadable'). The known cost is that a transient read error followed by an add would overwrite a good file. This is accepted and noted in a code comment."
+  ],
+  "risks": [
+    "Check that valid-JSON-but-wrong-shape files, such as {}, 42 or [1], load as [] and do not crash later in cli.py's `it['done']`.",
+    "Check that TODO_STORE is read on every call, so test_todo.py and test_storage.py do not leak state between tests.",
+    "Check that .tmp is not left behind and that os.replace works over an existing file on Windows.",
+    "Check that test_storage.py really restores os.environ and creates no files in the repo.",
+    "Check that check_persist.py passes: done 1 must mark the first item, and add must print the count as before.",
+    "Check that cli.py `done` with a bad N behaves as before (IndexError, traceback) and is not silently changed.",
+    "Check that the lost-update race on concurrent writers is documented as a known shortcut, not hidden."
+  ],
+  "route_tags": "multi file feature",
+  "worker": {
+    "model": "sonnet",
+    "effort": "medium",
+    "reason": "Small, fully specified stdlib change across four files with ready-made checks. No architecture or concurrency work is needed."
+  },
+  "questions": [],
+  "adhd_result": {
+    "candidates": [
+      "1. Whole-list JSON snapshot, atomic temp+os.replace, shape-validated load (N4 V9 F9, weighted 7.25)",
+      "2. Append-only JSONL event log with tolerant replay (N7 V7 F8, weighted 7.25)",
+      "3. sqlite3 with DatabaseError move-aside-and-recreate (N5 V7 F8, weighted 6.55)",
+      "4. Plain text line per todo, done-prefix marker (trap: loses state fidelity, newline injection)",
+      "5. Add-ons judged traps or over-engineering: O_EXCL lockfile with stale timeout, dual-file backup, magic header plus checksum, .corrupt quarantine, mutation-log-only CLI"
+    ],
+    "selected": "Option 1: JSON snapshot rewritten atomically via a same-directory .tmp file and os.replace. load() returns [] on OSError, ValueError or wrong shape. When TODO_STORE is unset, the in-memory list is kept.",
+    "rationale": "It meets AC1 to AC3 with the least code (about 20 lines of storage.py). done(n) needs no replay or schema. A single except plus a shape check handles corruption, and the next add overwrites and self-heals. It avoids SQLite's lazy-failure, Windows file-handle and 'locked is a DatabaseError' pitfalls. It also avoids the JSONL glued-garbage-line data loss and its replay and compaction cost. The known cost is that concurrent writers can lose updates, which is documented as a shortcut.",
+    "parallel_evidence": [
+      "Diverge agents run in parallel in one block: a81c5cbc976fc8276 (3am on-call), a932e9ba548b2eb1f (competitor/attacker), a602105a3c904e0c6 (speedrunner), a1a601251a8639bf7 ($0 budget 1 hour), a5b511a4a69562788 (biology)",
+      "Deepen agents run in parallel in one block: a16559725021a79d5 (Option 1 JSON atomic), ade81fd32b3d3b598 (Option 3 JSONL log), adcce812cd6a6c015 (Option 2 sqlite)"
+    ]
+  }
+}

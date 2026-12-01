@@ -1,6 +1,6 @@
 {
   "archive": "dist/council-flow.zip",
-  "sha256": "81271d7f71820dadc54cab0561b2ba73f3da3b052aceaa9fbb2f1b5f37df36d8",
+  "sha256": "2575fcee5f4274bb99e828fa40250b9534108d1768e659992ba13d25cb3ca8b2",
   "entries": 260,
   "files": [
     {
@@ -1160,13 +1160,13 @@
     },
     {
       "path": "tests/test_flow_capabilities.py",
-      "size": 48132,
-      "sha256": "5391983a9a9608d93c6bea899f9ad5d744621fb47d09151d525c99b79335960e"
+      "size": 48546,
+      "sha256": "1c23a6b06350b2d6dbf46d573c4c4dbd337af689f59ef430d5ce5ceacc28e8b8"
     },
     {
       "path": "tests/test_flow_integrity.py",
-      "size": 29149,
-      "sha256": "07de60ae997a787589616478c1af4b998d7a9bff8ca2680561ff8c440413a380"
+      "size": 30442,
+      "sha256": "66b28e83833c19af287286cf4170e3ff2ccd53cf821ba835fa1ead384db49d72"
     },
     {
       "path": "tests/test_manager_upgrade.py",

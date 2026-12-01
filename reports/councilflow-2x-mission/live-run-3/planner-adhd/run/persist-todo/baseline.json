@@ -1,0 +1,22 @@
+{
+  "schema": "cf-baseline-1",
+  "task_id": "persist-todo",
+  "criteria": [
+    {
+      "id": "AC1",
+      "text": "Todos added, completed and listed through cli.py persist between separate processes, in the store file named by the TODO_STORE environment variable",
+      "command": "python tests/check_persist.py"
+    },
+    {
+      "id": "AC2",
+      "text": "A corrupt or unreadable store file starts an empty list instead of crashing, and the next add works",
+      "command": "python tests/check_corrupt.py"
+    },
+    {
+      "id": "AC3",
+      "text": "The existing unit tests and new unit tests for the storage layer pass",
+      "command": "python -m unittest discover -s tests"
+    }
+  ],
+  "criteria_sha256": "3de8327ef4c18ae4a013568efa92dd9e308e7e050fa84d02ab21f2fcd42407bb"
+}

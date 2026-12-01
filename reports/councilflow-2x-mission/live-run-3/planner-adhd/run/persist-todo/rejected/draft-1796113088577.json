@@ -1,0 +1,93 @@
+{
+  "objective": "Make the todo list persist between separate cli.py processes in the file named by TODO_STORE, via a new storage.py used by todo.py. A corrupt or unreadable store must load as an empty list, and the next add must work.",
+  "context": "Current code (verified): todo.py is 17 lines. It has a module-level `_items = []`, `add(text)` which appends {'text': text, 'done': False} and returns len, `done(n)` which sets `_items[n-1]['done'] = True` (one-based, no bounds check), and `items()` which returns `list(_items)`. cli.py already calls only todo.add/done/items (`print(todo.add(' '.join(rest)))`, `todo.done(int(rest[0]))`, and `enumerate(todo.items(), 1)` with it['done'] and it['text']). cli.py needs no change for persistence because each process calls into todo.py. tests/test_todo.py does `n = todo.add('milk'); todo.done(n); assertTrue(todo.items()[n-1]['done'])` with TODO_STORE unset. Checks: tests/check_persist.py runs `python cli.py add milk`, `add eggs`, `done 1` and `list` as separate subprocesses with cwd = repo root and TODO_STORE=<tmpdir>/todos.db. It expects '1. [x] milk' and '2. [ ] eggs' in stdout. tests/check_corrupt.py writes b'\\x00garbage{not a store' (no trailing newline) to the store, then expects `cli.py list` to exit 0 with empty stdout, and `cli.py add tea` to exit 0. Platform is Windows (Python 3.12). `python -m unittest discover -s tests` runs from repo root, so `import todo` and `import storage` resolve.\n\nDESIGN (chosen): a whole-file JSON store, rewritten atomically on every mutation. The file name is irrelevant (todos.db is just JSON text). storage.py sketch:\n```python\nimport json, os, tempfile\n\ndef load(path):\n    try:\n        with open(path, encoding='utf-8') as f:\n            data = json.load(f)\n    except Exception:  # missing, unreadable, non-UTF8 or bad JSON -> empty\n        return []\n    ok = isinstance(data, list) and all(isinstance(i, dict) and isinstance(i.get('text'), str) and isinstance(i.get('done'), bool) for i in data)\n    return data if ok else []\n\ndef save(path, items):\n    # temp file in the SAME dir so os.replace is atomic (also on Windows); abspath avoids dirname('')\n    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)))\n    try:\n        with os.fdopen(fd, 'w', encoding='utf-8') as f:\n            json.dump(items, f)\n        os.replace(tmp, path)\n    except BaseException:\n        if os.path.exists(tmp): os.unlink(tmp)\n        raise\n```\ntodo.py sketch: keep `_items = []` as the in-memory fallback. Add `_path()` returning `os.environ.get('TODO_STORE')`, read per call so tests can patch it. Add `_load()` returning `storage.load(p) if p else _items`, and `_save(items)` which calls storage.save(p, items) only when p is set. Then:\n- `add`: `items = _load(); items.append({'text': text, 'done': False}); _save(items); return len(items)`.\n- `done`: `items = _load(); items[n-1]['done'] = True; _save(items)`.\n- `items`: `return list(_load())`.\nWhen TODO_STORE is unset, the in-memory path mutates `_items` in place, which is today's behaviour.",
+  "instructions": [
+    "Read cli.py, todo.py, tests/test_todo.py, tests/check_persist.py and tests/check_corrupt.py. Do not edit the last three.",
+    "Create storage.py with load(path) and save(path, items) as sketched. Load must catch `Exception` (not bare except), return [] on any failure or shape mismatch, and validate that the data is a list of dicts with str 'text' and bool 'done'. Save must use mkstemp in the store's absolute directory, close the file before os.replace, and unlink the temp file on failure. Use encoding='utf-8' everywhere.",
+    "Edit todo.py: import os and storage, and add _load/_save helpers that read TODO_STORE on each call. Rewrite add/done/items to load, mutate, save. Keep the signatures and return values (add returns the new length). When TODO_STORE is unset or empty, use the module-level in-memory `_items` and do not write any file.",
+    "Leave cli.py unchanged unless a check proves otherwise. Do not add bounds checks to done(), because that is out of scope.",
+    "Create tests/test_storage.py (unittest) using tempfile.TemporaryDirectory and unittest.mock.patch.dict(os.environ, {'TODO_STORE': ...}). Cover: load of a missing file returns []; a save/load round-trip; garbage bytes b'\\x00garbage{not a store' load as []; valid JSON of the wrong shape ('5', '{}', '[1,2]', '[{\"text\": 1, \"done\": false}]', 'null') loads as []; save over a garbage file then load returns the saved items; a todo.add/todo.done/todo.items round trip with TODO_STORE patched to a temp path, including a second read via storage.load; no leftover temp files remain in the directory after save (listdir equals [store name]); with TODO_STORE unset, todo still works in memory.",
+    "Run all three acceptance commands from the repo root and fix any failure."
+  ],
+  "files": [
+    "storage.py",
+    "todo.py",
+    "cli.py",
+    "tests/test_storage.py",
+    "tests/test_todo.py",
+    "tests/check_persist.py",
+    "tests/check_corrupt.py"
+  ],
+  "constraints": [
+    "Touch only storage.py (new), todo.py, tests/test_storage.py (new), and cli.py only if strictly necessary.",
+    "Do NOT edit tests/check_persist.py, tests/check_corrupt.py or tests/test_todo.py.",
+    "Stdlib only. Minimal code. No new CLI commands or options, no lock files, no quarantine or .bak files, no schema versioning.",
+    "Keep the todo.add/done/items API and return values.",
+    "Do not write any store file in the repo directory or cwd when TODO_STORE is unset."
+  ],
+  "criteria": [
+    {
+      "id": "AC1",
+      "text": "Todos added, completed and listed through cli.py persist between separate processes, in the store file named by the TODO_STORE environment variable",
+      "check": "python tests/check_persist.py prints 'persist ok' and exits 0. Also confirm the file at TODO_STORE exists and contains JSON."
+    },
+    {
+      "id": "AC2",
+      "text": "A corrupt or unreadable store file starts an empty list instead of crashing, and the next add works",
+      "check": "python tests/check_corrupt.py prints 'corrupt ok' and exits 0."
+    },
+    {
+      "id": "AC3",
+      "text": "The existing unit tests and new unit tests for the storage layer pass",
+      "check": "python -m unittest discover -s tests exits 0, with tests/test_storage.py discovered and its tests run."
+    }
+  ],
+  "expected_output": "Short JSON report with the files changed, the exact output and exit codes of the three test commands, and any deviation from the sketch.",
+  "tests": [
+    "python tests/check_persist.py",
+    "python tests/check_corrupt.py",
+    "python -m unittest discover -s tests -v"
+  ],
+  "decisions": [
+    "Chose option (1), a JSON file rewritten atomically via a same-directory temp file and os.replace, with a tolerant, shape-validating load. It is the least code that satisfies AC1 and AC2.",
+    "Rejected SQLite. It needed about 8 to 10 more lines than JSON, plus a recovery branch. sqlite3.connect() is lazy and DatabaseError only appears on the first query, and on Windows the connection must be closed before the corrupt file is removed or it raises WinError 32. A 20-byte garbage file is not treated as empty, so recovery is mandatory.",
+    "Rejected the append-only JSONL log. The unterminated garbage line glues onto the next appended line unless every write starts with a newline, and the post-garbage add would then exit 0 but be invisible. Positional done indices shift if a line is skipped, and todo.done has no bounds check. It also needs replay code, so it is not smaller than the whole-file rewrite for this task.",
+    "Rejected pickle (code execution on load), ast.literal_eval repr files, and shelve/dbm. dbm may add suffixes to the file name, so the file named todos.db might not exist as written.",
+    "TODO_STORE unset keeps today's in-memory behaviour. This keeps test_todo.py and the module import free of file side effects and avoids inventing a default path. Two ADHD branches advocated this. The 'refuse' and 'default ~/.todos' alternatives were not chosen because nobody asked for them.",
+    "The env var is read per call, not at import, so tests can patch it and there is no stale state.",
+    "Corrupt content is not quarantined or backed up, to keep the code minimal. The next save overwrites it, which is what the spec asks for. This is a known data-loss trade-off.",
+    "No lock file. Concurrent writers are last-writer-wins, which is acceptable for a single-user CLI."
+  ],
+  "risks": [
+    "Windows: os.replace fails if the temp file is on another volume or still open. The temp file must be created in os.path.dirname(os.path.abspath(path)) and closed before replace. Check that a relative TODO_STORE such as 'todos.db' works.",
+    "Load must cover the UnicodeDecodeError raised by the garbage bytes in text mode. Catching only json.JSONDecodeError would crash AC2. Verify that `except Exception` is used rather than a narrow tuple.",
+    "Valid JSON of the wrong shape ('null', '5', '{}', '[1,2]') must also give an empty list, otherwise a later `list` crashes. Note that bool is the only accepted type for 'done'.",
+    "A UTF-8 BOM from a hand-edited file would be treated as corrupt and emptied. Acceptable.",
+    "done(0) or a negative n silently marks the wrong item, and done(n) past the end raises IndexError. This is existing behaviour and out of scope. A persisted bad `done` must not write a half-modified file: _save runs after the mutation, and an IndexError aborts before saving.",
+    "If the environment running the tests has TODO_STORE set globally, test_todo.py will persist across runs. Tests in test_storage.py must patch the env explicitly.",
+    "Leftover tmp files next to the store if save fails midway. The cleanup path should be tested or inspected."
+  ],
+  "route_tags": "multi file feature",
+  "worker": {
+    "model": "sonnet",
+    "effort": "medium",
+    "reason": "About 40 lines across 2 source files plus a test file. The design, the Windows pitfalls and the edge cases are all spelled out, so no open reasoning is left."
+  },
+  "adhd_result": {
+    "candidates": [
+      "A. Whole-file JSON, atomic temp+os.replace, tolerant load with broad except and shape validation (regulator, 3am, competitor, $0 branches)",
+      "B. Append-only JSONL event log with replay and skip-bad-lines, with a leading newline on every append (3am, competitor, speedrunner)",
+      "C. SQLite via sqlite3 with DatabaseError recovery (competitor and deepen branch)",
+      "D. Stdlib serialization shortcuts: pickle, ast.literal_eval repr, shelve/dbm (speedrunner, $0)",
+      "E. Latest-snapshot-line JSONL, where load takes the last parseable line (deepen sub-idea)",
+      "F. Corrupt-file quarantine rename, orthogonal add-on (3am, regulator)"
+    ],
+    "selected": "A. Whole-file atomic JSON rewrite with tolerant, shape-validating load. When TODO_STORE is unset, stay in-memory.",
+    "rationale": "A satisfies AC1 and AC2 with the least code and the fewest failure modes. Garbage becomes an empty list, and the next save overwrites it. C needs about 8 to 10 more lines, a recovery branch, and the Windows close-before-delete handle order (measured in the SQLite deepen branch: connect is lazy, a 20-byte garbage file raises DatabaseError on the first query). B has the unterminated-garbage gluing bug and positional-done index drift, and is only barely smaller than A. D is a trap: pickle allows code execution, and shelve/dbm may rename the file. F is cheap but not required, so it was deferred in favour of minimal code. Unset TODO_STORE stays in-memory because it is today's behaviour and keeps unit tests free of file side effects.",
+    "parallel_evidence": [
+      "diverge branches (5 parallel Agent calls, one block): 3am on-call = a882a80457c1af1ff; competitor trying to break it = afef661147e5cd07d; $0 budget = af98277a48dafa663; regulator = a3e055e3287e7b688; speedrunner = ac667f824517ebd9a",
+      "deepen branches (3 parallel Agent calls, one block): atomic JSON = a268a24633b0caf89; JSONL log = abe43aa1d6c60d126; SQLite = a2b76ac6fed39882e"
+    ]
+  },
+  "questions": []
+}

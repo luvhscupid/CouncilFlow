@@ -194,8 +194,9 @@ KEYWORDS = {
 
 def _file_signals(files) -> set[str]:
     sig = set()
-    for f in files:
-        p = Path(str(f).replace("\\", "/"))
+    paths = [Path(str(f).replace("\\", "/")) for f in files]
+    page_dirs = {p.parent for p in paths if p.suffix.lower() in (".html", ".htm")}
+    for p in paths:
         parts = {x.lower() for x in p.parts[:-1]}
         ext, name = p.suffix.lower(), p.name.lower()
         if ext in INFRA_EXT or name in INFRA_NAMES or ".github" in parts or "workflows" in parts:
@@ -204,6 +205,8 @@ def _file_signals(files) -> set[str]:
             sig.add("documentation")
         elif ext in FRONT_EXT or parts & {"frontend", "components", "ui", "site", "public", "static"}:
             sig.add("frontend")  # a script inside a UI directory is part of the interface
+        elif ext in (".js", ".mjs", ".ts") and p.parent in page_dirs:
+            sig.add("frontend")  # a browser script delivered next to its page is the page's own code
         elif ext in BACK_EXT:
             sig.add("backend")
     return sig

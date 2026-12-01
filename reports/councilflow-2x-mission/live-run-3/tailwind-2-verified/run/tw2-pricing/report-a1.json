@@ -1,0 +1,20 @@
+{
+  "task_id": "tw2-pricing",
+  "attempt": 1,
+  "status": "done",
+  "changed_files": [
+    "<live>/tw2/repo/index.html",
+    "<live>/tw2/repo/app.js"
+  ],
+  "commands": [
+    {
+      "cmd": "node tests/check_tailwind.cjs",
+      "exit": 0
+    },
+    {
+      "cmd": "node tests/check_toggle.cjs",
+      "exit": 0
+    }
+  ],
+  "notes": "Both tests printed their ok lines. I did not run a browser smoke test, which is left to the Verifier (AC3). The page adds cursor-pointer, focus-visible outline classes, min-h-11 and aria-live on #price. The button label stays static as 'Switch to yearly' in both states, so after the first click it no longer describes the action."
+}

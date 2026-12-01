@@ -1,0 +1,107 @@
+{
+  "schema": "cf-bundle-1",
+  "task_id": "persist-todo",
+  "role": "worker",
+  "attempt": 1,
+  "categories": [
+    "backend"
+  ],
+  "registry_sha256": "2ac9d55ca013ec39002708fc48e2142bd6dad44b7b66dc0f5e55cfa1b9dbecc0",
+  "agent": "flow-worker",
+  "preload_manifest": [
+    "andrej-karpathy-skills:karpathy-guidelines",
+    "antislop:antislop",
+    "antislop:antislop-code",
+    "ponytail:ponytail"
+  ],
+  "requirements": [],
+  "capabilities": [
+    {
+      "id": "ponytail-ultra",
+      "name": "Ponytail (ultra level)",
+      "kind": "skill",
+      "preload_name": "ponytail:ponytail",
+      "mandatory": true,
+      "limitations": "Ultra is a level of the single ponytail skill, not a separate skill. Preloading delivers the skill text; the agent file's first instruction selects level ultra. Whether the level took effect is not host-verifiable.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\plugins\\cache\\ponytail\\ponytail\\5.3.3\\skills\\ponytail\\SKILL.md",
+      "sha256": "f18008471528f0adde90a560d053f85935eed5cee26c447b7177ad24472bcf32",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "karpathy-guidelines",
+      "name": "Karpathy Guidelines",
+      "kind": "skill",
+      "preload_name": "andrej-karpathy-skills:karpathy-guidelines",
+      "mandatory": true,
+      "limitations": "Installed from the owner-named upstream at its current main commit. Pinned by SKILL.md hash.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\plugins\\cache\\karpathy-skills\\andrej-karpathy-skills\\1.0.0\\skills\\karpathy-guidelines\\SKILL.md",
+      "sha256": "e2553e9b66299fbca399804d6c44dfa44b2384b979ca5bf8b933b4916bb3141b",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "antislop",
+      "name": "Anti-Slop Engineering (antislop core)",
+      "kind": "skill",
+      "preload_name": "antislop:antislop",
+      "mandatory": true,
+      "limitations": "Owner-designated source for Anti-Slop Engineering; the separate specialist antislop-* skills remain distinct entries.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\plugins\\cache\\anti-slop\\antislop\\4.0.1\\skills\\antislop\\SKILL.md",
+      "sha256": "4b34211bd7b4445a3f9908cd13e03e61486ec29a7b3ead45e4c043591ce2e36a",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "antislop-code",
+      "name": "antislop-code",
+      "kind": "skill",
+      "preload_name": "antislop:antislop-code",
+      "mandatory": true,
+      "limitations": "Comment hygiene only.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\plugins\\cache\\anti-slop\\antislop\\4.0.1\\skills\\antislop-code\\SKILL.md",
+      "sha256": "86bc6f4827ce0703e03a31997c0056abc0e2e10bc2411b6eabbf3b6ce58ec03d",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    }
+  ],
+  "blocked": false,
+  "blocked_by": [],
+  "ts": 1796113110.263
+}

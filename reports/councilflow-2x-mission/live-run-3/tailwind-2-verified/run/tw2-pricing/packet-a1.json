@@ -1,0 +1,78 @@
+{
+  "objective": "Create two new root files, index.html and app.js, forming a static pricing card styled only with Tailwind v4 utilities (browser CDN build, no build step) with a monthly/yearly toggle button. The owner wants a no-build static page.",
+  "context": "Repo root has tests/ (read-only), owner-criteria.json and README.md (read-only). Tests run from repo root with cwd = root. tests/check_tailwind.cjs reads index.html and applies these regexes. (1) A <script> tag whose src matches https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4 (any suffix before the closing quote). (2) FAIL if the file contains style=\", a <style> tag, or the text .css\" anywhere. Avoid these even in comments or text. (3) class=\"...\" containing one of rounded, shadow, p-<digit>, px-<digit> or bg- (word boundary before it). (4) <button ... id=\"billing\" ... aria-pressed=\"false\"> in either attribute order. (5) id=\"price\" and <script ... src=\"app.js\">. tests/check_toggle.cjs runs app.js in a bare vm context (ctx = {}, no document, no window, no console unless provided) and asserts ctx.priceLabel(false)===\"$12/mo\" and ctx.priceLabel(true)===\"$120/yr\". A top-level `function priceLabel(yearly){...}` declaration becomes a context global. Do NOT use const/let or an IIFE for priceLabel, because the test needs a context property. Guard all DOM wiring with `if (typeof document !== \"undefined\")`. Suggested app.js: `function priceLabel(yearly){ return yearly ? \"$120/yr\" : \"$12/mo\"; }` followed by a guarded block that gets #billing and #price. On click it computes yearly = btn.getAttribute(\"aria-pressed\") !== \"true\", sets aria-pressed to String(yearly), and sets price.textContent = priceLabel(yearly). Suggested index.html: <!doctype html>, <html lang=\"en\">, head with meta charset, viewport, a title and the CDN script. The body has a centered card using classes like bg-slate-100, p-8, rounded-2xl, shadow-lg, with a plan name heading, <p id=\"price\" class=\"text-4xl font-bold\">$12/mo</p>, and <button id=\"billing\" type=\"button\" aria-pressed=\"false\" class=\"...\">Switch to yearly</button>, then <script src=\"app.js\"></script> at the end of body. The button's visible label may stay static, or app.js may update it, but keep it minimal. Use only Tailwind utility classes, with no custom CSS.",
+  "instructions": [
+    "Create /index.html as described in context: Tailwind v4 browser CDN script in head, one pricing card, #price initial text exactly $12/mo, #billing button with aria-pressed=\"false\", and <script src=\"app.js\"></script> before </body>.",
+    "Create /app.js with the global function declaration priceLabel(yearly) and the document-guarded click wiring.",
+    "Make sure index.html contains no style=\", no <style>, and no .css\" substring.",
+    "Run both node tests from the repo root.",
+    "Optionally smoke-test in a headless browser to confirm the toggle works. This is not required of the Worker; the Verifier must do it."
+  ],
+  "files": [
+    "index.html",
+    "app.js",
+    "tests/check_tailwind.cjs",
+    "tests/check_toggle.cjs"
+  ],
+  "constraints": [
+    "Create only index.html and app.js at the repo root. Do not modify tests/, owner-criteria.json or README.md.",
+    "No custom CSS: no style attribute, no <style> tag, no .css link.",
+    "No build step, no package.json, no npm dependencies. Use the CDN script https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4 exactly.",
+    "app.js must not reference document, window or console at load unless guarded with typeof document !== \"undefined\".",
+    "Keep it minimal: no extra plans, frameworks or features."
+  ],
+  "criteria": [
+    {
+      "id": "AC1",
+      "text": "index.html is styled only with Tailwind CSS v4 utility classes via the @tailwindcss/browser@4 CDN build (no custom CSS), shows a plan card with #price, and has a #billing toggle button starting aria-pressed=false",
+      "command": "node tests/check_tailwind.cjs",
+      "check": "Inspect index.html: CDN script present, no style/.css, card has utility classes, #price shows $12/mo, #billing has aria-pressed=\"false\"."
+    },
+    {
+      "id": "AC2",
+      "text": "app.js defines a global priceLabel(yearly) returning $12/mo or $120/yr, and wires the page only when document exists",
+      "command": "node tests/check_toggle.cjs",
+      "check": "Confirm priceLabel is a top-level function declaration and all DOM access is inside a typeof document guard."
+    },
+    {
+      "id": "AC3",
+      "text": "Rendered in a browser, clicking #billing switches #price to $120/yr and sets aria-pressed=true, clicking again restores $12/mo and false, and the console shows no errors",
+      "check": "Verifier must load index.html in a real browser with network access (browser tools, or local headless Chrome/Edge via Bash with remote debugging or --dump-dom plus scripted clicks). It must record before-click, after-click and after-second-click values of #price text and #billing aria-pressed, and the console error list, as rendered_evidence. It must also confirm Tailwind actually applied (for example, computed style of the card shows rounded corners or a background). FAIL if no real browser run is possible; source review alone is not a pass."
+    }
+  ],
+  "expected_output": "Both files created at the repo root, with the output of both node test commands (both passing) and a short list of the files changed.",
+  "tests": [
+    "node tests/check_tailwind.cjs",
+    "node tests/check_toggle.cjs"
+  ],
+  "decisions": [
+    "Use a function declaration for priceLabel so it becomes a vm-context global (const/let would not be a context property).",
+    "Derive the toggle state from the aria-pressed attribute, so there is a single source of truth and no extra variable.",
+    "No visible-label change is required, so the button text may stay static. Avoid setting colors via inline style when toggling; use only classes if any visual state is desired.",
+    "No tests are added, because the tests/ directory is read-only and already covers the logic."
+  ],
+  "worker": {
+    "model": "sonnet",
+    "effort": "high",
+    "reason": "Two small new files with fully specified regex and vm constraints; no architectural risk."
+  },
+  "task_id": "tw2-pricing",
+  "attempt": 1,
+  "route": {
+    "engine": "aurelio-labs/semantic-router",
+    "fallback": false,
+    "status": "MATCHED",
+    "route": "standard_feature",
+    "confidence": 0.8402,
+    "route_config_sha256": "d665955924d50637cbfb5db3de85cd222f78ab8f4f514192314254a7c350f8f4",
+    "input_sha256": "9db5307a2ad301831750518f1c94f7d7decc380c5f114bf869a0102699d444d3",
+    "worker_floor": {
+      "model": "sonnet",
+      "effort": "high"
+    },
+    "verifier": {
+      "model": "sonnet",
+      "effort": "high"
+    }
+  }
+}

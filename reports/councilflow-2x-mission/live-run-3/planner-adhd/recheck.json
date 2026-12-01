@@ -1,0 +1,202 @@
+{
+ "run": "adhd",
+ "task_id": "persist-todo",
+ "criteria_equal_owner_file": true,
+ "packets": [
+  "packet-a1.json"
+ ],
+ "packets_match_pinned": true,
+ "nonces": [
+  {
+   "attempt": "1",
+   "match": true,
+   "verdict": "PASS",
+   "rendered_evidence": 0
+  }
+ ],
+ "verify_completion_errors": [],
+ "host_dispatches": [
+  {
+   "agent": "councilflow:flow-planner-adhd",
+   "skills": [
+    "adhd"
+   ],
+   "model": "claude-sonnet-5-5",
+   "agent_id": "af919f21041d785db"
+  },
+  {
+   "agent": "councilflow:flow-planner-adhd",
+   "skills": [
+    "adhd"
+   ],
+   "model": "claude-sonnet-5-5",
+   "agent_id": "a33ef28ae961cbf77"
+  },
+  {
+   "agent": "councilflow:flow-worker",
+   "skills": [
+    "andrej-karpathy-skills:karpathy-guidelines",
+    "antislop:antislop",
+    "antislop:antislop-code",
+    "ponytail:ponytail"
+   ],
+   "model": "claude-sonnet-5-5",
+   "agent_id": "a3295fb3b6b489e46"
+  },
+  {
+   "agent": "councilflow:flow-verifier",
+   "skills": [
+    "antislop:antislop"
+   ],
+   "model": "claude-sonnet-5-5",
+   "agent_id": "aa63a6f187ddcfaf3"
+  }
+ ],
+ "agent_ids_distinct": true,
+ "preload_vs_manifest": [
+  {
+   "agent": "councilflow:flow-planner-adhd",
+   "ok": true,
+   "missing": [],
+   "unexpected": []
+  },
+  {
+   "agent": "councilflow:flow-planner-adhd",
+   "ok": true,
+   "missing": [],
+   "unexpected": []
+  },
+  {
+   "agent": "councilflow:flow-worker",
+   "ok": true,
+   "missing": [],
+   "unexpected": []
+  },
+  {
+   "agent": "councilflow:flow-verifier",
+   "ok": true,
+   "missing": [],
+   "unexpected": []
+  }
+ ],
+ "other_agent_requests": [
+  "builtin:general-purpose",
+  "custom:councilflow:flow-planner-adhd",
+  "custom:councilflow:flow-verifier",
+  "custom:councilflow:flow-worker"
+ ],
+ "agent_tool_spawns": 20,
+ "adhd.json": {
+  "schema": "cf-adhd-1",
+  "task_id": "persist-todo",
+  "trigger": true,
+  "reason": "an unresolved decision with several materially different approaches and an impact area: How should the todo list be persisted to the TODO_STORE file?",
+  "decision_points": [
+   {
+    "question": "How should the todo list be persisted to the TODO_STORE file?",
+    "approaches": [
+     "JSON file rewritten atomically on every change",
+     "SQLite via the standard sqlite3 module",
+     "Append-only JSON-lines event log"
+    ],
+    "impact": [
+     "architecture",
+     "design",
+     "flexibility"
+    ]
+   }
+  ],
+  "blockers": []
+ },
+ "adhd-result.json": {
+  "candidates": [
+   "1. Whole-list JSON snapshot, atomic temp+os.replace, shape-validated load (N4 V9 F9, weighted 7.25)",
+   "2. Append-only JSONL event log with tolerant replay (N7 V7 F8, weighted 7.25)",
+   "3. sqlite3 with DatabaseError move-aside-and-recreate (N5 V7 F8, weighted 6.55)",
+   "4. Plain text line per todo, done-prefix marker (trap: loses state fidelity, newline injection)",
+   "5. Add-ons judged traps or over-engineering: O_EXCL lockfile with stale timeout, dual-file backup, magic header plus checksum, .corrupt quarantine, mutation-log-only CLI"
+  ],
+  "selected": "Option 1: JSON snapshot rewritten atomically via a same-directory .tmp file and os.replace. load() returns [] on OSError, ValueError or wrong shape. When TODO_STORE is unset, the in-memory list is kept.",
+  "rationale": "It meets AC1 to AC3 with the least code (about 20 lines of storage.py). done(n) needs no replay or schema. A single except plus a shape check handles corruption, and the next add overwrites and self-heals. It avoids SQLite's lazy-failure, Windows file-handle and 'locked is a DatabaseError' pitfalls. It also avoids the JSONL glued-garbage-line data loss and its replay and compaction cost. The known cost is that concurrent writers can lose updates, which is documented as a shortcut.",
+  "parallel_evidence": [
+   "Diverge agents run in parallel in one block: a81c5cbc976fc8276 (3am on-call), a932e9ba548b2eb1f (competitor/attacker), a602105a3c904e0c6 (speedrunner), a1a601251a8639bf7 ($0 budget 1 hour), a5b511a4a69562788 (biology)",
+   "Deepen agents run in parallel in one block: a16559725021a79d5 (Option 1 JSON atomic), ade81fd32b3d3b598 (Option 3 JSONL log), adcce812cd6a6c015 (Option 2 sqlite)"
+  ]
+ },
+ "classification.json": {
+  "schema": "cf-classification-1",
+  "task_id": "persist-todo",
+  "criteria_sha256": "3de8327ef4c18ae4a013568efa92dd9e308e7e050fa84d02ab21f2fcd42407bb",
+  "files": [
+   "cli.py",
+   "storage.py",
+   "tests/test_storage.py",
+   "todo.py"
+  ],
+  "declared": [],
+  "categories": [
+   "backend"
+  ],
+  "components": [
+   "backend"
+  ],
+  "signals": {
+   "files": [
+    "backend"
+   ],
+   "criteria_text": [
+    "backend"
+   ],
+   "declared": []
+  }
+ },
+ "planner-gate.json": {
+  "schema": "cf-planner-gate-1",
+  "task_id": "persist-todo",
+  "skipped": false,
+  "rule": "skip only when every criterion has a command and files <= 3",
+  "all_commands": true,
+  "files": 7
+ },
+ "commands": [
+  {
+   "id": "AC1",
+   "exit": 0,
+   "tail": "persist ok"
+  },
+  {
+   "id": "AC2",
+   "exit": 0,
+   "tail": "corrupt ok"
+  },
+  {
+   "id": "AC3",
+   "exit": 0,
+   "tail": ".........\n----------------------------------------------------------------------\nRan 9 tests in 0.044s\n\nOK"
+  }
+ ],
+ "end": [
+  {
+   "event": "end",
+   "evidence": {
+    "attempt": 1,
+    "check_sha256": "b90b72efa5caef615899385f3ad8924f5f2f2947e7463844bfffa3b76fa9819e",
+    "criteria_sha256": "3de8327ef4c18ae4a013568efa92dd9e308e7e050fa84d02ab21f2fcd42407bb",
+    "dispatch_sha256": "567c43ff87fc773c1fd8b3e236eeab87e01880b9fb717ec15588840139d3a218",
+    "packet_sha256": "dff50962a42b3c4c7f6928153c3b28092f81668dace8005c6231210e23a7ca1e",
+    "registry_sha256": "2ac9d55ca013ec39002708fc48e2142bd6dad44b7b66dc0f5e55cfa1b9dbecc0",
+    "report_sha256": "e31dd0b3f76efddfb164bb64d5d974bfea36750ff7df55b4671d5f6e3b1ad124",
+    "route": {
+     "engine": "aurelio-labs/semantic-router",
+     "fallback": false
+    },
+    "verdict_sha256": "761f34445190daf6d50d43ef8f1814d0706989f69e2c75b8285d54729605b0b2"
+   },
+   "outcome": "verified",
+   "regressions": [],
+   "seconds": 474.7,
+   "task_id": "persist-todo",
+   "ts": 1796113218.286
+  }
+ ]
+}

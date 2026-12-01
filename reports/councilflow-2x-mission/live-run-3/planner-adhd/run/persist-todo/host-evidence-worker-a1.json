@@ -1,0 +1,28 @@
+{
+  "schema": "cf-host-evidence-1",
+  "task_id": "persist-todo",
+  "role": "worker",
+  "attempt": 1,
+  "agent": "councilflow:flow-worker",
+  "dispatches_seen": 1,
+  "occurrence": 1,
+  "log_line": 1572,
+  "expected_preload": [
+    "andrej-karpathy-skills:karpathy-guidelines",
+    "antislop:antislop",
+    "antislop:antislop-code",
+    "ponytail:ponytail"
+  ],
+  "preloaded_by_host": [
+    "andrej-karpathy-skills:karpathy-guidelines",
+    "antislop:antislop",
+    "antislop:antislop-code",
+    "ponytail:ponytail"
+  ],
+  "missing": [],
+  "unexpected": [],
+  "effective_model": "claude-sonnet-5-5",
+  "agent_id": "a3295fb3b6b489e46",
+  "source": "claude --debug-file: '[Agent: ...] Preloaded skill' and 'dispatching to ... model='",
+  "preload_ok": true
+}

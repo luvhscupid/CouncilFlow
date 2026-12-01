@@ -1,0 +1,33 @@
+{
+  "task_id": "persist-todo",
+  "attempt": 1,
+  "status": "done",
+  "changed_files": [
+    "storage.py",
+    "todo.py",
+    "tests/test_storage.py"
+  ],
+  "commands": [
+    {
+      "cmd": "python tests/check_persist.py",
+      "exit": 0
+    },
+    {
+      "cmd": "python tests/check_corrupt.py",
+      "exit": 0
+    },
+    {
+      "cmd": "python -m unittest discover -s tests",
+      "exit": 0
+    },
+    {
+      "cmd": "manual: TODO_STORE unset, cli.py add x then list (empty output, exit 0, git status shows no new file)",
+      "exit": 0
+    },
+    {
+      "cmd": "manual: store='{\"a\":1}', cli.py list (empty, exit 0) then cli.py add t (exit 0, store rewritten as valid one-item list)",
+      "exit": 0
+    }
+  ],
+  "notes": "Outputs: 'persist ok', 'corrupt ok', unittest Ran 9 OK. TODO_STORE unset or empty: in-memory only, no file I/O, same as before (stated in todo.py docstring). cli.py unchanged; shortcut comment added in storage.save; no TODO about the transient-OSError overwrite risk was added as a code comment (only noted in storage.load comment as 'unreadable counts as empty')."
+}

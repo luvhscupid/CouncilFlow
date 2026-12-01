@@ -1,0 +1,98 @@
+diff --git a/app.js b/app.js
+new file mode 100644
+index 0000000..4c2c7de
+--- /dev/null
++++ b/app.js
+@@ -0,0 +1,22 @@
++function computeTip(bill, percent) {
++  const b = Number(bill), p = Number(percent);
++  if (!Number.isFinite(b) || !Number.isFinite(p) || b < 0 || p < 0) return null;
++  const cents = Math.round(b * 100), tipC = Math.round(cents * p / 100);
++  return { tip: tipC / 100, total: (cents + tipC) / 100 };
++}
++
++if (typeof document !== 'undefined') {
++  const bill = document.getElementById('bill');
++  const tip = document.getElementById('tip');
++  const out = document.getElementById('total');
++
++  function update() {
++    // Number('') is 0, so empty input must be caught before computeTip.
++    const r = bill.value === '' || tip.value === '' ? null : computeTip(bill.value, tip.value);
++    out.textContent = r ? '$' + r.total.toFixed(2) : '$0.00';
++  }
++
++  bill.addEventListener('input', update);
++  tip.addEventListener('input', update);
++  update();
++}
+diff --git a/index.html b/index.html
+new file mode 100644
+index 0000000..1e20b60
+--- /dev/null
++++ b/index.html
+@@ -0,0 +1,20 @@
++<!doctype html>
++<html lang="en">
++<head>
++  <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <title>Tip calculator</title>
++  <link rel="stylesheet" href="style.css">
++</head>
++<body>
++  <main>
++    <h1>Tip calculator</h1>
++    <label for="bill">Bill</label>
++    <input id="bill" type="number" min="0" step="0.01" inputmode="decimal">
++    <label for="tip">Tip (%)</label>
++    <input id="tip" type="number" min="0" step="any">
++    <p class="result">Total <output id="total" aria-live="polite">$0.00</output></p>
++  </main>
++  <script src="app.js"></script>
++</body>
++</html>
+diff --git a/style.css b/style.css
+new file mode 100644
+index 0000000..e2e12ae
+--- /dev/null
++++ b/style.css
+@@ -0,0 +1,38 @@
++body {
++  font: 1.125rem/1.5 system-ui, sans-serif;
++  color: #1a1a1a;
++  background: #fff;
++  margin: 0;
++}
++
++main {
++  max-width: 24rem;
++  margin: 3rem auto;
++  padding: 0 1rem;
++}
++
++label {
++  display: block;
++  margin-top: 1rem;
++  font-weight: 600;
++}
++
++input {
++  box-sizing: border-box;
++  width: 100%;
++  padding: 0.5rem;
++  font: inherit;
++  border: 1px solid #595959;
++  border-radius: 4px;
++}
++
++input:focus-visible {
++  outline: 3px solid #1a5fd0;
++  outline-offset: 2px;
++}
++
++.result {
++  margin-top: 1.5rem;
++  font-size: 1.5rem;
++  font-weight: 700;
++}

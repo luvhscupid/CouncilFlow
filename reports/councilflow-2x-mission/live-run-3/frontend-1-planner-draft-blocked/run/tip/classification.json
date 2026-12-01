@@ -1,0 +1,26 @@
+{
+  "schema": "cf-classification-1",
+  "task_id": "tip",
+  "criteria_sha256": "d0bce11876eccb692c17903107f8824f3747fddb095e3bc2d4767b9e3a10eb4d",
+  "files": [
+    "app.js",
+    "index.html",
+    "style.css"
+  ],
+  "declared": [],
+  "categories": [
+    "frontend"
+  ],
+  "components": [
+    "frontend"
+  ],
+  "signals": {
+    "files": [
+      "frontend"
+    ],
+    "criteria_text": [
+      "frontend"
+    ],
+    "declared": []
+  }
+}

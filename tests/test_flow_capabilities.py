@@ -62,6 +62,11 @@ class ClassificationTests(CapCase):
     def test_script_inside_a_ui_directory_is_frontend_not_fullstack(self):
         self.assertEqual(self.cats(["site/app.js"], "the dashboard updates"), ["frontend"])
 
+    def test_script_next_to_its_page_is_frontend(self):
+        self.assertEqual(self.cats(["index.html", "style.css", "app.js"], "typing a value updates the total"), ["frontend"])
+        self.assertEqual(self.cats(["server.js"], "typing a value updates the total"), ["backend"])
+        self.assertEqual(self.cats(["web/index.html", "api/app.js"], "page shows totals"), ["fullstack"])  # not the same directory
+
     def test_fullstack_needs_both_deliverables(self):
         self.assertEqual(self.cats(["site/index.html", "api/server.py"], "dashboard shows the api totals"), ["fullstack"])
         self.assertEqual(self.cats(["api/server.py"], "dashboard shows totals"), ["fullstack"])  # the criteria need a UI too

@@ -1,0 +1,8 @@
+[
+  "A global `function computeTip` must stay at top level; wrapping it in an IIFE or a module breaks check_logic.",
+  "Splitting id and aria-live across lines or tags breaks the markup regex.",
+  "Referencing document outside the guard throws ReferenceError in the vm context.",
+  "Float rounding differs if cents are not used (19.99*15/100).",
+  "Empty input: Number('') is 0, so the page must not show a misleading total for blank fields.",
+  "Focus outline removed by a CSS reset would fail the AC3 focus-visibility check."
+]

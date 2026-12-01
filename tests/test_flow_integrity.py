@@ -456,6 +456,30 @@ class BaselineTests(Flow):
         self.assertIn("cannot be compared", " ".join(self.errors_for(lambda p: p.update(criteria=["AC1"]))))
         self.assertIn("unsupported keys", " ".join(self.errors_for(lambda p: p["criteria"][0].update(waived=True))))
 
+    def test_rejected_draft_is_set_aside_so_a_fresh_planner_draft_can_be_saved(self):
+        bad = self.draft()
+        bad["criteria"][0].pop("command")  # the live Planner moved the command into `check`
+        self.start()
+        jdump(self.dir / "draft.json", bad)
+        code, _, err = run("packet", self.dir / "draft.json", "--task-id", "T1", "--dir", self.dir)
+        self.assertEqual(code, 2)
+        self.assertIn("moved to rejected/", err)
+        self.assertFalse((self.dir / "draft.json").exists())
+        self.assertEqual(len(list((self.dir / "rejected").glob("draft-*.json"))), 1)  # kept as evidence
+        good = self.tmp / "planner2.txt"
+        good.write_text("```json\n" + json.dumps(self.draft()) + "\n```", encoding="utf-8")
+        self.assertEqual(run("save-json", good, self.dir / "draft.json")[0], 0)
+        self.assertEqual(run("packet", self.dir / "draft.json", "--task-id", "T1", "--dir", self.dir)[0], 0)
+
+    def test_rejection_never_moves_a_draft_outside_the_run_dir(self):
+        self.start()
+        other = self.tmp / "elsewhere.json"
+        bad = self.draft()
+        bad["criteria"].pop()
+        jdump(other, bad)
+        self.assertEqual(run("packet", other, "--task-id", "T1", "--dir", self.dir)[0], 2)
+        self.assertTrue(other.exists())
+
     def test_wrong_task_reference(self):
         self.assertIn("task_id differs", " ".join(self.errors_for(lambda p: p.update(task_id="T2"))))
 

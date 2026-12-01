@@ -1,0 +1,9 @@
+[
+  "Check that valid-JSON-but-wrong-shape files, such as {}, 42 or [1], load as [] and do not crash later in cli.py's `it['done']`.",
+  "Check that TODO_STORE is read on every call, so test_todo.py and test_storage.py do not leak state between tests.",
+  "Check that .tmp is not left behind and that os.replace works over an existing file on Windows.",
+  "Check that test_storage.py really restores os.environ and creates no files in the repo.",
+  "Check that check_persist.py passes: done 1 must mark the first item, and add must print the count as before.",
+  "Check that cli.py `done` with a bad N behaves as before (IndexError, traceback) and is not silently changed.",
+  "Check that the lost-update race on concurrent writers is documented as a known shortcut, not hidden."
+]

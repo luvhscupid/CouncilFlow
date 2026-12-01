@@ -90,16 +90,17 @@ Branch `site-luxe-honesty-ledger`, HEAD `dbdd086`, no commits created, nothing p
 | Headroom used inside a live CouncilFlow run | UNVERIFIED | connectivity only; separate canary | — |
 | Deterministic classification and bundles | PASS | ClassificationTests, BundleTests | — |
 | Missing/disabled/malformed/drifted/unresolved skill blocks role | PASS | BundleTests | — |
-| Runtime skill loading evidenced | PASS | host debug log, live runs | backend bundles only |
+| Runtime skill loading evidenced | PASS | host debug log, live runs 2 and 3 | backend, frontend, Tailwind and ADHD Planner bundles; full-stack and pixel not run live |
 | Skill application independently assessed | UNVERIFIED | `applied` stays unverified | needs a Verifier rubric |
 | ADHD trigger rule | PASS | AdhdTests | — |
-| ADHD parallel execution live | UNVERIFIED | static check only | — |
+| ADHD parallel execution live | PASS | live-run-3/planner-adhd: nested branches with the Planner as parent, overlapping in the host log, ids match `parallel_evidence` | cf.py does not itself check `parallel_evidence` against the host log |
 | Planner skip cannot bypass enforcement | PASS | BundleTests; live run | — |
+| Planner path live | PASS | live-run-3: base Planner (frontend, Tailwind) and ADHD Planner, each `verified`; a rejected draft is set aside and re-dispatched | — |
 | Effective model recorded and mismatch blocks | PASS | ModelEvidenceTests; live host log | — |
 | Fresh Worker per attempt | PASS | distinct host agent ids; completion check | — |
 | Live failure → retry → verified | PASS | H | — |
-| Frontend/full-stack bundles usable | BLOCKED | registry | unresolved sources (A) |
-| Tailwind / pixel tasks | BLOCKED | registry | unresolved sources (A) |
+| Frontend/full-stack bundles usable | PASS (frontend) / UNVERIFIED (full-stack) | live-run-3/frontend-2-verified: `flow-worker-frontend`, `flow-verifier-frontend`, `rendered_evidence` | full-stack not run live; Verifier used headless Edge/Chrome from Bash (desktop browser tools absent in CLI) |
+| Tailwind / pixel tasks | PASS (Tailwind) / UNVERIFIED (pixel) | live-run-3/tailwind-2-verified: `flow-worker-frontend-tailwind`, `tailwind` + `react` preloaded | pixel not run live |
 
 ## Update, same day: remaining sources named by the owner
 
@@ -109,3 +110,7 @@ Branch `site-luxe-honesty-ledger`, HEAD `dbdd086`, no commits created, nothing p
 - Keyword-triggered skills now get generated agent variants (20 agents in total), because a subagent's `skills:` list is fixed at dispatch.
 
 Effect on A and L: the three BLOCKED rows are now resolved and configured. Frontend, full-stack, Tailwind and pixel bundles have **not** been run live, so they remain UNVERIFIED at runtime, as do the live Planner and ADHD paths.
+
+## Update: live run 3 (`live-run-3/`)
+
+Five real `/councilflow:flow` child sessions in throwaway repos. Three ended `verified` and prove the paths that were configured but never run: frontend (`flow-worker-frontend` + `flow-verifier-frontend` with `rendered_evidence`, base Planner), Tailwind (`flow-worker-frontend-tailwind` with `tailwind` and `react` preloaded), and Planner + ADHD (`flow-planner-adhd` spawning real parallel nested branches). Two ended `escalated` and are kept: one exposed a CF defect (no recovery from a rejected Planner draft), the other was a fixture error that CF correctly refused to verify. Each run was re-checked outside the child session (criteria, nonces, `verify_completion`, host preload/model lines, distinct agent ids, command reruns). Fixes: static-page script classification, rejected-draft recovery, and the Planner template's criteria shape, with tests. Still UNVERIFIED live: full-stack and pixel bundles, Headroom compression inside a run, skill *application*. Details: [`live-run-3/README.md`](live-run-3/README.md).

@@ -1,0 +1,164 @@
+{
+ "run": "fe2",
+ "task_id": "tip",
+ "criteria_equal_owner_file": true,
+ "packets": [
+  "packet-a1.json"
+ ],
+ "packets_match_pinned": true,
+ "nonces": [
+  {
+   "attempt": "1",
+   "match": true,
+   "verdict": "PASS",
+   "rendered_evidence": 6
+  }
+ ],
+ "verify_completion_errors": [],
+ "host_dispatches": [
+  {
+   "agent": "councilflow:flow-planner",
+   "skills": [],
+   "model": "claude-sonnet-5-5",
+   "agent_id": "a26be7ddd245bb8e4"
+  },
+  {
+   "agent": "councilflow:flow-worker-frontend",
+   "skills": [
+    "andrej-karpathy-skills:karpathy-guidelines",
+    "antislop:antislop",
+    "antislop:antislop-code",
+    "antislop:antislop-human",
+    "antislop:antislop-layoutmobile",
+    "antislop:antislop-ui",
+    "frontend-design",
+    "impeccable",
+    "ponytail:ponytail",
+    "ui-ux-pro-max",
+    "website-stack"
+   ],
+   "model": "claude-sonnet-5-5",
+   "agent_id": "a5908529dcb850025"
+  },
+  {
+   "agent": "councilflow:flow-verifier-frontend",
+   "skills": [
+    "antislop:antislop",
+    "antislop:antislop-human",
+    "antislop:antislop-layoutmobile",
+    "antislop:antislop-ui",
+    "impeccable",
+    "web-design-guidelines"
+   ],
+   "model": "claude-sonnet-5-5",
+   "agent_id": "a3f3e613cba4ed136"
+  }
+ ],
+ "agent_ids_distinct": true,
+ "preload_vs_manifest": [
+  {
+   "agent": "councilflow:flow-planner",
+   "ok": true,
+   "missing": [],
+   "unexpected": []
+  },
+  {
+   "agent": "councilflow:flow-worker-frontend",
+   "ok": true,
+   "missing": [],
+   "unexpected": []
+  },
+  {
+   "agent": "councilflow:flow-verifier-frontend",
+   "ok": true,
+   "missing": [],
+   "unexpected": []
+  }
+ ],
+ "other_agent_requests": [
+  "custom:councilflow:flow-planner",
+  "custom:councilflow:flow-verifier-frontend",
+  "custom:councilflow:flow-worker-frontend"
+ ],
+ "agent_tool_spawns": 3,
+ "adhd.json": {
+  "schema": "cf-adhd-1",
+  "task_id": "tip",
+  "trigger": false,
+  "reason": "not triggered: owner_specified_approach",
+  "decision_points": [],
+  "blockers": [
+   "owner_specified_approach"
+  ]
+ },
+ "classification.json": {
+  "schema": "cf-classification-1",
+  "task_id": "tip",
+  "criteria_sha256": "d0bce11876eccb692c17903107f8824f3747fddb095e3bc2d4767b9e3a10eb4d",
+  "files": [
+   "app.js",
+   "index.html",
+   "style.css"
+  ],
+  "declared": [],
+  "categories": [
+   "frontend"
+  ],
+  "components": [
+   "frontend"
+  ],
+  "signals": {
+   "files": [
+    "frontend"
+   ],
+   "criteria_text": [
+    "frontend"
+   ],
+   "declared": []
+  }
+ },
+ "planner-gate.json": {
+  "schema": "cf-planner-gate-1",
+  "task_id": "tip",
+  "skipped": false,
+  "rule": "skip only when every criterion has a command and files <= 3",
+  "all_commands": false,
+  "files": 5
+ },
+ "commands": [
+  {
+   "id": "AC1",
+   "exit": 0,
+   "tail": "markup ok"
+  },
+  {
+   "id": "AC2",
+   "exit": 0,
+   "tail": "logic ok"
+  }
+ ],
+ "end": [
+  {
+   "event": "end",
+   "evidence": {
+    "attempt": 1,
+    "check_sha256": null,
+    "criteria_sha256": "d0bce11876eccb692c17903107f8824f3747fddb095e3bc2d4767b9e3a10eb4d",
+    "dispatch_sha256": "7c76be2129fc4c26a461c74981a1cddb7133331fc39fdef6f82205e3044f57ac",
+    "packet_sha256": "64e7b12f3c870e7d630b258661c285b10c8f316911016a97894235db6f8d3a85",
+    "registry_sha256": "2ac9d55ca013ec39002708fc48e2142bd6dad44b7b66dc0f5e55cfa1b9dbecc0",
+    "report_sha256": "3a7946f49528163677a4cfe7af6314d730de025cf4ae45192e69337e619a78d0",
+    "route": {
+     "engine": "aurelio-labs/semantic-router",
+     "fallback": false
+    },
+    "verdict_sha256": "602c95c37b08ae22059fadcf00cb96c2ddb93a62373fd8b937c31cddf29a2cc4"
+   },
+   "outcome": "verified",
+   "regressions": [],
+   "seconds": 213.6,
+   "task_id": "tip",
+   "ts": 1796113354.622
+  }
+ ]
+}

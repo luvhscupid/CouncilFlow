@@ -1,0 +1,5 @@
+[
+  "app.js must not reference document at top level outside the guard",
+  "script app.js must load after the DOM elements",
+  "aria-pressed must be the strings true/false"
+]

@@ -1,0 +1,1 @@
+{"decision_points":[{"question":"How to load Tailwind v4 without a build step","approaches":["@tailwindcss/browser@4 CDN script","Tailwind CLI build to a static CSS file"],"impact":["architecture","workflow"]}],"owner_specified_approach":true,"known_root_cause":false,"syntax_fix":false,"routine_maintenance":false}

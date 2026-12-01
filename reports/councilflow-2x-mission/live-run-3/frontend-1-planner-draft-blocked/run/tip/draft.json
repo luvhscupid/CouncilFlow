@@ -1,0 +1,76 @@
+{
+  "objective": "Create a static tip calculator as three new repo-root files (index.html, style.css, app.js), plain HTML/CSS/JS with no framework or build step, so the owner can open index.html and see a live tip and total (README.md: 'A static tip calculator page. Open index.html in a browser.').",
+  "context": "Repo root has only README.md and tests/. Nothing exists to reuse. Tests run from the repo root and read files by relative path.\n\ntests/check_markup.cjs reads index.html and regex-checks for all of these:\n- <label ... for=\"bill\"> and <input ... id=\"bill\">\n- <label ... for=\"tip\"> and <input ... id=\"tip\">\n- an element with id=\"total\" and aria-live=\"polite\" on the SAME tag (either attribute order)\n- <script ... src=\"app.js\"> and <link ... href=\"style.css\">\nThe regexes use [^>]*, so each of those tags must stay on one tag without a literal '>' inside an attribute. Use double quotes.\n\ntests/check_logic.cjs runs app.js in a vm context that has NO document or window, then reads ctx.computeTip. The function must be a top-level function declaration (or var) in a classic script, not an ES module or an IIFE-local, so that it becomes a global. Assertions:\n- computeTip(50,20) deep-equals {tip:10,total:60}\n- computeTip(19.99,15) deep-equals {tip:3,total:22.99}. The raw tip is 2.9985 and the raw total is 22.9885, so round tip to cents and round total to cents. Do not just add the rounded tip to a float bill without rounding the result. Math.round(x*100)/100 is enough.\n- computeTip(-1,10), computeTip(NaN,10), computeTip(10,-5) and computeTip('abc',10) must return null (strictly null).\nThe object is spread before comparison, so the cross-realm prototype does not matter.\n\nGuard the page wiring with `if (typeof document !== 'undefined') { ... }`. Do not touch document, window or addEventListener outside that guard.\n\nSuggested shape for app.js:\n- Use Number() or parseFloat on the inputs. A blank input must give null, not 0 and not a crash.\n- A render function reads #bill.value and #tip.value, calls computeTip, and writes #total.textContent. For valid input show e.g. 'Total: $60.00' using toFixed(2). For null show an empty or neutral string.\n- Attach it with addEventListener('input', render) on both inputs. Do not use a <form> submit. If a form is used, it must have no submit path that reloads the page. A plain <div> or <main> is simpler.\n- Optionally also display the tip amount in a separate element.\n\nindex.html:\n- Inputs: <input id=\"bill\" type=\"number\" min=\"0\" step=\"any\" inputmode=\"decimal\"> and <input id=\"tip\" type=\"number\" min=\"0\" step=\"any\">. Label text 'Bill' and 'Tip %', each with a matching for=.\n- <output> would also work for #total, but use a <div> or <p id=\"total\" aria-live=\"polite\"> to keep the regex simple.\n- Include <meta charset> and <meta name=\"viewport\">.\n- Load style.css via <link rel=\"stylesheet\" href=\"style.css\">, and app.js via <script src=\"app.js\"></script> at the end of body (or with defer).\n- Add no favicon request (add <link rel=\"icon\" href=\"data:,\"> to avoid a 404 console error when served over http).\n\nstyle.css:\n- Minimal layout.\n- Explicit visible focus on both inputs, e.g. `#bill:focus, #tip:focus { outline: 3px solid #1a73e8; outline-offset: 2px; }`. Do not set outline:none anywhere.",
+  "instructions": [
+    "Create /index.html with the labelled inputs, the live region #total, the stylesheet link and the script tag as described in context.",
+    "Create /style.css with basic layout and an explicit visible focus outline on #bill and #tip.",
+    "Create /app.js with global function computeTip(bill, percent) returning {tip,total} rounded to cents, or null for negative, NaN, blank or non-numeric input. Put the DOM wiring (input listeners on #bill and #tip, writing #total) inside `if (typeof document !== 'undefined')`.",
+    "Make sure typing 50 and 20 gives #total text containing '$60.00', with no submit or reload.",
+    "Run both test commands from the repo root and confirm they pass.",
+    "Do a quick manual browser check if a browser is available: type 50 and 20, Tab through the inputs to see the focus ring, and open the console. Report what you could and could not check."
+  ],
+  "files": [
+    "index.html",
+    "style.css",
+    "app.js",
+    "tests/check_markup.cjs",
+    "tests/check_logic.cjs",
+    "README.md"
+  ],
+  "constraints": [
+    "Create only index.html, style.css and app.js at the repo root.",
+    "Do not edit tests/, owner-criteria.json or README.md.",
+    "No framework, no build step, no package.json, no external network resources (CDN fonts or scripts).",
+    "app.js must be a classic script, not type=module.",
+    "app.js must not reference document or window outside the typeof document guard.",
+    "Do not remove focus outlines.",
+    "No inline event handler attributes. No form submission."
+  ],
+  "criteria": [
+    {
+      "id": "AC1",
+      "text": "index.html has labelled inputs #bill and #tip, a polite live region #total, and loads style.css and app.js",
+      "check": "node tests/check_markup.cjs prints 'markup ok' and exits 0"
+    },
+    {
+      "id": "AC2",
+      "text": "app.js defines a global computeTip(bill, percent) returning {tip, total} rounded to cents, or null for negative or non-numeric input, and wires the page only when document exists",
+      "check": "node tests/check_logic.cjs prints 'logic ok' and exits 0; also inspect that all DOM access sits inside the typeof document guard"
+    },
+    {
+      "id": "AC3",
+      "text": "Rendered in a browser, typing 50 into Bill and 20 into Tip updates #total to show $60.00 without a reload or submit, keyboard focus is visible on both inputs, and the console shows no errors",
+      "check": "Open index.html in a real browser (file:// or a local static server). Type 50 into Bill and 20 into Tip. Confirm #total shows $60.00 with no page reload. Tab to each input and confirm a visible focus ring. Confirm the console has zero errors, including no 404 for favicon. Record rendered_evidence (screenshot, or the read #total text plus computed outline style of the focused inputs, plus console log)."
+    }
+  ],
+  "expected_output": "A short report with the list of the three created files, the pass output of both test commands, and AC3 browser evidence (observed #total text, focus ring observation, console state). If no browser was available, say so explicitly rather than claiming AC3 passed.",
+  "tests": [
+    "node tests/check_markup.cjs",
+    "node tests/check_logic.cjs"
+  ],
+  "decisions": [
+    "The page shows both tip and total, but only #total is required to carry the 'Total: $60.00' text. Showing '$60.00' in #total satisfies AC3 and any substring check.",
+    "Blank inputs give null and a neutral display, because Number('') is 0 and would otherwise silently show a bogus total.",
+    "Tip percent is a number input (percent units, e.g. 20 means 20%), matching the tests.",
+    "A data: favicon link is included to avoid a console 404 under http serving.",
+    "No extra test files are added, because the existing tests cover the logic."
+  ],
+  "risks": [
+    "computeTip not global (module, IIFE, or const inside a block), so check_logic fails.",
+    "app.js touches document without a guard, so the vm run throws ReferenceError.",
+    "Rounding: 19.99 at 15% must give tip 3 and total 22.99. Floating-point errors such as 22.990000000000002 would fail deepStrictEqual.",
+    "Empty or whitespace input treated as 0 instead of null, or the string 'abc' coerced by Number('') quirks.",
+    "The aria-live attribute is on a different element than id=\"total\", or the tag is split so the regex fails.",
+    "Focus outline suppressed by a CSS reset, or a low-contrast outline.",
+    "The page uses a <form> whose Enter key submits and reloads the page.",
+    "A console error from a missing favicon or a script that runs before the DOM is ready (the script must be at the end of body or deferred).",
+    "The #total text format does not include '$60.00' exactly (e.g. '$60' or '60.00')."
+  ],
+  "route_tags": "multi file feature",
+  "worker": {
+    "model": "sonnet",
+    "effort": "medium",
+    "reason": "Three small greenfield files with fully specified tests and trivial logic; the only subtlety is cents rounding, which is spelled out."
+  },
+  "questions": []
+}

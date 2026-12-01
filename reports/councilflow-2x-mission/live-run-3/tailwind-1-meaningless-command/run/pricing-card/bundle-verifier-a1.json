@@ -1,0 +1,192 @@
+{
+  "schema": "cf-bundle-1",
+  "task_id": "pricing-card",
+  "role": "verifier",
+  "attempt": 1,
+  "categories": [
+    "frontend"
+  ],
+  "registry_sha256": "2ac9d55ca013ec39002708fc48e2142bd6dad44b7b66dc0f5e55cfa1b9dbecc0",
+  "agent": "flow-verifier-frontend",
+  "preload_manifest": [
+    "antislop:antislop",
+    "antislop:antislop-human",
+    "antislop:antislop-layoutmobile",
+    "antislop:antislop-ui",
+    "impeccable",
+    "web-design-guidelines"
+  ],
+  "requirements": [
+    "rendered_evidence"
+  ],
+  "capabilities": [
+    {
+      "id": "independent-verification",
+      "name": "Independent verification methodology",
+      "kind": "builtin",
+      "preload_name": null,
+      "mandatory": true,
+      "limitations": "In-repo instructions inside the Verifier agent files, enforced by the nonce-bound verdict gate. Not an external skill.",
+      "state": "resolved",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": false,
+        "loaded": "unverified",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "not_configured"
+      }
+    },
+    {
+      "id": "impeccable",
+      "name": "Impeccable",
+      "kind": "skill",
+      "preload_name": "impeccable",
+      "mandatory": true,
+      "limitations": "One skill with several modes (design, critique, polish, harden); preloading does not select a mode.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\skills\\impeccable\\SKILL.md",
+      "sha256": "267b3f74f7b056dd3d47133e635dfe700c35ee7988fe75e0706ae1946ee168a4",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "web-design-guidelines",
+      "name": "Web Design Guidelines",
+      "kind": "skill",
+      "preload_name": "web-design-guidelines",
+      "mandatory": true,
+      "limitations": "Reviews UI source against the Web Interface Guidelines; it does not render the page.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\skills\\web-design-guidelines\\SKILL.md",
+      "sha256": "f4647ca866a3accf763777f83e7682954f0187cd6bea7eea0399796652414e8f",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "antislop",
+      "name": "Anti-Slop Engineering (antislop core)",
+      "kind": "skill",
+      "preload_name": "antislop:antislop",
+      "mandatory": true,
+      "limitations": "Owner-designated source for Anti-Slop Engineering; the separate specialist antislop-* skills remain distinct entries.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\plugins\\cache\\anti-slop\\antislop\\4.0.1\\skills\\antislop\\SKILL.md",
+      "sha256": "4b34211bd7b4445a3f9908cd13e03e61486ec29a7b3ead45e4c043591ce2e36a",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "antislop-ui",
+      "name": "antislop-ui (Anti-Slop UI)",
+      "kind": "skill",
+      "preload_name": "antislop:antislop-ui",
+      "mandatory": true,
+      "limitations": "The owner left the Anti-Slop UI source open; this plugin skill is the only Anti-Slop UI skill found and is used as such. Ship-quality UI work needs a DESIGN.md; see docs.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\plugins\\cache\\anti-slop\\antislop\\4.0.1\\skills\\antislop-ui\\SKILL.md",
+      "sha256": "829ef7d21122c213f9284e60cdc2534c5099ce39db4a323f9a3d910c521e58f8",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "antislop-human",
+      "name": "antislop-human",
+      "kind": "skill",
+      "preload_name": "antislop:antislop-human",
+      "mandatory": true,
+      "limitations": "Contrast, keyboard, focus and state rules.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\plugins\\cache\\anti-slop\\antislop\\4.0.1\\skills\\antislop-human\\SKILL.md",
+      "sha256": "71f91039c03c09a85afebcb2ea3f5109b83d80f5f60306c49a0e03f32d11cc1a",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "antislop-layoutmobile",
+      "name": "antislop-layoutmobile",
+      "kind": "skill",
+      "preload_name": "antislop:antislop-layoutmobile",
+      "mandatory": true,
+      "limitations": "Always part of the frontend bundle: a fixed agent preload cannot vary with task text.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\plugins\\cache\\anti-slop\\antislop\\4.0.1\\skills\\antislop-layoutmobile\\SKILL.md",
+      "sha256": "c16b72b857033831b53b91f36b24d7d47a0ef33bed5906025559aa7ca20cc3ab",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "browser-verification",
+      "name": "Rendered browser verification",
+      "kind": "requirement",
+      "preload_name": null,
+      "mandatory": true,
+      "limitations": "Requires the Verifier verdict to carry non-empty `rendered_evidence`. cf.py cannot tell that the evidence came from a real browser.",
+      "state": "resolved",
+      "errors": [],
+      "requirement": "rendered_evidence",
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": false,
+        "loaded": "unverified",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "not_configured"
+      }
+    }
+  ],
+  "blocked": false,
+  "blocked_by": [],
+  "ts": 1796112841.379
+}

@@ -1,0 +1,18 @@
+{
+  "schema": "cf-host-evidence-1",
+  "task_id": "tip",
+  "role": "planner",
+  "attempt": 0,
+  "agent": "councilflow:flow-planner",
+  "dispatches_seen": 1,
+  "occurrence": 1,
+  "log_line": 554,
+  "expected_preload": [],
+  "preloaded_by_host": [],
+  "missing": [],
+  "unexpected": [],
+  "effective_model": "claude-sonnet-5-5",
+  "agent_id": "a26be7ddd245bb8e4",
+  "source": "claude --debug-file: '[Agent: ...] Preloaded skill' and 'dispatching to ... model='",
+  "preload_ok": true
+}

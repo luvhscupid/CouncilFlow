@@ -1,0 +1,161 @@
+diff --git a/storage.py b/storage.py
+new file mode 100644
+index 0000000..8b82919
+--- /dev/null
++++ b/storage.py
+@@ -0,0 +1,25 @@
++import json
++import os
++
++
++def load(path):
++    # Unreadable or wrong-shape files count as empty, so the next save overwrites them.
++    try:
++        with open(path, encoding="utf-8") as f:
++            data = json.load(f)
++    except (OSError, ValueError):
++        return []
++    if isinstance(data, list) and all(
++        isinstance(i, dict) and isinstance(i.get("text"), str) and isinstance(i.get("done"), bool)
++        for i in data
++    ):
++        return data
++    return []
++
++
++def save(path, items):
++    # shortcut: fixed .tmp name and no locking, concurrent writers can lose updates, upgrade to a lock or sqlite if multi-writer matters
++    tmp = path + ".tmp"
++    with open(tmp, "w", encoding="utf-8") as f:
++        json.dump(items, f)
++    os.replace(tmp, path)
+diff --git a/tests/test_storage.py b/tests/test_storage.py
+new file mode 100644
+index 0000000..83eeb0b
+--- /dev/null
++++ b/tests/test_storage.py
+@@ -0,0 +1,78 @@
++import os
++import sys
++import tempfile
++import unittest
++from unittest import mock
++
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
++
++import storage
++import todo
++
++
++class StorageTest(unittest.TestCase):
++    def setUp(self):
++        tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(tmp.cleanup)
++        self.dir = tmp.name
++        self.path = os.path.join(self.dir, "todos.db")
++
++    def test_round_trip(self):
++        data = [{"text": "milk", "done": True}, {"text": "eggs", "done": False}]
++        storage.save(self.path, data)
++        self.assertEqual(storage.load(self.path), data)
++
++    def test_missing_file(self):
++        self.assertEqual(storage.load(self.path), [])
++
++    def test_garbage_bytes(self):
++        with open(self.path, "wb") as f:
++            f.write(b"\x00garbage{not a store")
++        self.assertEqual(storage.load(self.path), [])
++
++    def test_wrong_shape(self):
++        for body in ('{"a":1}', "[1,2]", '[{"text":1,"done":false}]'):
++            with open(self.path, "w") as f:
++                f.write(body)
++            self.assertEqual(storage.load(self.path), [], body)
++
++    def test_no_tmp_left_over(self):
++        storage.save(self.path, [])
++        self.assertTrue(os.path.isfile(self.path))
++        self.assertFalse(os.path.exists(self.path + ".tmp"))
++
++    def test_todo_persists_via_env(self):
++        with mock.patch.dict(os.environ, {"TODO_STORE": self.path}):
++            self.assertEqual(todo.add("milk"), 1)
++            self.assertEqual(todo.add("eggs"), 2)
++            todo.done(1)
++            self.assertEqual(
++                storage.load(self.path),
++                [{"text": "milk", "done": True}, {"text": "eggs", "done": False}],
++            )
++            self.assertEqual(todo.items(), storage.load(self.path))
++            with self.assertRaises(IndexError):
++                todo.done(9)
++
++    def test_todo_add_after_garbage(self):
++        with open(self.path, "wb") as f:
++            f.write(b"\x00garbage{not a store")
++        with mock.patch.dict(os.environ, {"TODO_STORE": self.path}):
++            self.assertEqual(todo.add("tea"), 1)
++        self.assertEqual(storage.load(self.path), [{"text": "tea", "done": False}])
++
++    def test_unset_is_in_memory(self):
++        env = {k: v for k, v in os.environ.items() if k != "TODO_STORE"}
++        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(todo, "_items", []):
++            cwd = os.getcwd()
++            os.chdir(self.dir)
++            try:
++                self.assertEqual(todo.add("x"), 1)
++                self.assertEqual(todo.items(), [{"text": "x", "done": False}])
++            finally:
++                os.chdir(cwd)
++            self.assertEqual(os.listdir(self.dir), [])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/todo.py b/todo.py
+index 835e661..0ef1984 100644
+--- a/todo.py
++++ b/todo.py
+@@ -1,16 +1,36 @@
+-"""In-memory todo list."""
++"""Todo list stored in the file named by TODO_STORE.
++
++When TODO_STORE is unset or empty the list is in-memory only and no file is written.
++"""
++
++import os
++
++import storage
+ 
+ _items = []
+ 
+ 
++def _path():
++    return os.environ.get("TODO_STORE")
++
++
+ def add(text):
+-    _items.append({"text": text, "done": False})
+-    return len(_items)
++    path = _path()
++    items = storage.load(path) if path else _items
++    items.append({"text": text, "done": False})
++    if path:
++        storage.save(path, items)
++    return len(items)
+ 
+ 
+ def done(n):
+-    _items[n - 1]["done"] = True
++    path = _path()
++    items = storage.load(path) if path else _items
++    items[n - 1]["done"] = True
++    if path:
++        storage.save(path, items)
+ 
+ 
+ def items():
+-    return list(_items)
++    path = _path()
++    return storage.load(path) if path else list(_items)

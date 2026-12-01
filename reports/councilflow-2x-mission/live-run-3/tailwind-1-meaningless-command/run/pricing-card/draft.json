@@ -1,0 +1,59 @@
+{
+ "objective": "Create index.html and app.js at the repo root: a static pricing card styled only with Tailwind v4 utility classes (browser CDN build, no build step) whose #billing toggle switches #price between $12/mo and $120/yr.",
+ "context": "Tests: tests/check_tailwind.cjs regex-checks index.html (script src https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4..., no style attr, no <style>, no .css link, utility classes like rounded/shadow/p-N/bg- in a class attr, <button id=\"billing\" aria-pressed=\"false\">, id=\"price\", <script src=\"app.js\">). tests/check_toggle.cjs runs app.js in a vm context with no document and expects global priceLabel(false)==='$12/mo', priceLabel(true)==='$120/yr'.",
+ "instructions": [
+  "Write app.js: function priceLabel(yearly){return yearly?'$120/yr':'$12/mo';} as a global function declaration. Then, guarded by typeof document !== 'undefined', wire #billing: on click toggle yearly, set #price textContent to priceLabel(yearly) and aria-pressed to String(yearly).",
+  "Write index.html: HTML5 doc, Tailwind browser CDN script tag https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4, a centered card (rounded, shadow, p-, bg- classes) with plan name, <p id=\"price\">$12/mo</p>, <button id=\"billing\" type=\"button\" aria-pressed=\"false\"> with a label such as Billing: switch monthly/yearly, and <script src=\"app.js\"></script> at the end of body. Only utility classes; no style attribute, <style> or css link.",
+  "Run both test commands from the repo root."
+ ],
+ "files": [
+  "index.html",
+  "app.js"
+ ],
+ "constraints": [
+  "Touch only index.html and app.js; do not edit tests, owner-criteria.json or README.md",
+  "No build step, no npm install, no custom CSS",
+  "No console errors when rendered in a browser"
+ ],
+ "criteria": [
+  {
+   "id": "AC1",
+   "text": "index.html is styled only with Tailwind CSS v4 utility classes via the @tailwindcss/browser@4 CDN build (no custom CSS), shows a plan card with #price, and has a #billing toggle button starting aria-pressed=false",
+   "command": "node tests/check_tailwind.cjs",
+   "check": "node tests/check_tailwind.cjs"
+  },
+  {
+   "id": "AC2",
+   "text": "app.js defines a global priceLabel(yearly) returning $12/mo or $120/yr, and wires the page only when document exists",
+   "command": "node tests/check_toggle.cjs",
+   "check": "node tests/check_toggle.cjs"
+  },
+  {
+   "id": "AC3",
+   "text": "Rendered in a browser, clicking #billing switches #price to $120/yr and sets aria-pressed=true, clicking again restores $12/mo and false, and the console shows no errors",
+   "command": "node tests/check_toggle.cjs",
+   "check": "node tests/check_toggle.cjs"
+  }
+ ],
+ "expected_output": "JSON report listing files changed and test results",
+ "tests": [
+  "node tests/check_tailwind.cjs",
+  "node tests/check_toggle.cjs"
+ ],
+ "decisions": [
+  "Tailwind v4 browser CDN build is owner-specified",
+  "Toggle label text is static so the button needs no text swapping"
+ ],
+ "risks": [
+  "app.js must not reference document at top level outside the guard",
+  "script app.js must load after the DOM elements",
+  "aria-pressed must be the strings true/false"
+ ],
+ "route_tags": "ui component change",
+ "worker": {
+  "model": "sonnet",
+  "effort": "medium",
+  "reason": "two small files with a clear spec"
+ },
+ "questions": []
+}

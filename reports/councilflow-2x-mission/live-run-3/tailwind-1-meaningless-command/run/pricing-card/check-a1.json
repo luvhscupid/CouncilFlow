@@ -1,0 +1,35 @@
+{
+  "schema": "cf-check-1",
+  "task_id": "pricing-card",
+  "attempt": 1,
+  "kind": "command_check",
+  "verified_by": "cf.py check",
+  "independent": false,
+  "result": "PASS",
+  "criteria": [
+    {
+      "id": "AC1",
+      "command": "node tests/check_tailwind.cjs",
+      "exit": 0,
+      "result": "pass",
+      "evidence": "exit 0: tailwind markup ok"
+    },
+    {
+      "id": "AC2",
+      "command": "node tests/check_toggle.cjs",
+      "exit": 0,
+      "result": "pass",
+      "evidence": "exit 0: toggle ok"
+    },
+    {
+      "id": "AC3",
+      "command": "node tests/check_toggle.cjs",
+      "exit": 0,
+      "result": "pass",
+      "evidence": "exit 0: toggle ok"
+    }
+  ],
+  "corrections": [],
+  "packet_sha256": "4c98a884389ae08707ff06117b705d3da19d30e80ccc4d4de37bfc44050379c2",
+  "report_sha256": "ff0cc7c8afa23bed1d9ed79c17b5ed06b69d16a991e1a6b20a8026b115d0da37"
+}

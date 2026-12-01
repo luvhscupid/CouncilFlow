@@ -1,0 +1,69 @@
+{
+  "task_id": "pricing-card",
+  "attempt": 1,
+  "nonce": "a4d1f4262e940cac6bddfbe74e6e7196",
+  "verdict": "PASS",
+  "criteria": [
+    {
+      "id": "AC1",
+      "result": "pass",
+      "evidence": "node tests/check_tailwind.cjs exit 0. index.html:7 loads https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4. Only class attributes are used, with no style attribute, <style> or css link. The #billing button starts aria-pressed=\"false\". In headless Edge, Tailwind actually applied: main has border-radius 8px, a box-shadow and a white background, and the screenshot shows a styled centered card."
+    },
+    {
+      "id": "AC2",
+      "result": "pass",
+      "evidence": "node tests/check_toggle.cjs exit 0. app.js:1 declares a global function priceLabel returning '$120/yr' or '$12/mo'. All document access (app.js:3-11) sits inside the typeof document !== 'undefined' guard."
+    },
+    {
+      "id": "AC3",
+      "result": "pass",
+      "evidence": "Real Edge 158 headless, driven over CDP against file:///.../repo/index.html. Initial state was '$12/mo | false'. After click 1: '$120/yr | true'. After click 2: '$12/mo | false'. A real mouse event gave '$120/yr | true', and the Enter key gave '$12/mo | false'. Console had zero errors and no exceptions. The only entries were 4 Edge 'Tracking Prevention blocked access to storage' warnings for the CDN script, which are not page errors. No horizontal overflow (scrollWidth equals innerWidth)."
+    }
+  ],
+  "command_assessments": [
+    {
+      "id": "AC1",
+      "meaningful": true,
+      "reason": "The regex test fails if the CDN script, utility classes, button attributes, price id or app.js script tag are missing, or if a style attribute, <style> or css link is present. It does not prove Tailwind renders, so I checked computed styles in a browser."
+    },
+    {
+      "id": "AC2",
+      "meaningful": true,
+      "reason": "It runs app.js in a vm with no document. This fails if priceLabel is missing or wrong, or if a top-level document reference throws. It would not catch a bad guard body."
+    },
+    {
+      "id": "AC3",
+      "meaningful": false,
+      "reason": "The packet's command for AC3 (check_toggle.cjs) is identical to AC2. It never renders a page, clicks, reads aria-pressed or reads the console, so it would pass even if the click wiring were broken. AC3 is verified only by my own browser run."
+    }
+  ],
+  "commands": [
+    {
+      "cmd": "node tests/check_tailwind.cjs",
+      "exit": 0
+    },
+    {
+      "cmd": "node tests/check_toggle.cjs",
+      "exit": 0
+    },
+    {
+      "cmd": "headless msedge.exe + CDP script (scratchpad drive.cjs): load index.html, click, mouse click, Enter, read console",
+      "exit": 0
+    }
+  ],
+  "rendered_evidence": [
+    "Headless Edge 158 loaded index.html with the Tailwind CDN script. A <style> element was injected, the card's computed border-radius is 8px, and a shadow is applied.",
+    "Initial render: price '$12/mo', aria-pressed 'false'.",
+    "Click once: price '$120/yr', aria-pressed 'true'. Click again: '$12/mo', 'false'.",
+    "CDP mouse click on the button gave '$120/yr'/'true'. Enter key with the button focused gave '$12/mo'/'false'.",
+    "Console: no errors or exceptions, 4 Edge Tracking Prevention warnings for the CDN script only.",
+    "Screenshot: a centered white card with 'Pro plan', '$12/mo' and a dark full-width button with a visible focus ring. No overflow."
+  ],
+  "regressions": [],
+  "corrections": [],
+  "optional": [
+    "The AC3 command duplicates AC2 and cannot verify rendered behavior. Replace it with a DOM-level check, such as a jsdom-style or headless-browser test.",
+    "The risks (guarded document access, script loaded after the DOM, aria-pressed as strings) are all met. The script is at the end of body and uses String(yearly).",
+    "Scope: git status shows only index.html and app.js as new files, plus the untracked .councilflow/ directory. tests/, README.md and owner-criteria.json are unmodified."
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "schema": "cf-dispatch-1",
+  "task_id": "pricing-card",
+  "attempt": 1,
+  "role": "verifier",
+  "nonce": "a4d1f4262e940cac6bddfbe74e6e7196",
+  "packet_sha256": "4c98a884389ae08707ff06117b705d3da19d30e80ccc4d4de37bfc44050379c2",
+  "report_sha256": "ff0cc7c8afa23bed1d9ed79c17b5ed06b69d16a991e1a6b20a8026b115d0da37",
+  "check_sha256": "c35c0b8edfc18be43d0347f75d25fe15fde46e656b2c0cb4cb741bfdd0d268d7",
+  "issued_ts": 1796112845.12
+}

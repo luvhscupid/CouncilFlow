@@ -1,0 +1,22 @@
+{
+  "schema": "cf-adhd-1",
+  "task_id": "pricing-card",
+  "trigger": false,
+  "reason": "not triggered: owner_specified_approach",
+  "decision_points": [
+    {
+      "question": "How to load Tailwind v4 without a build step",
+      "approaches": [
+        "@tailwindcss/browser@4 CDN script",
+        "Tailwind CLI build to a static CSS file"
+      ],
+      "impact": [
+        "architecture",
+        "workflow"
+      ]
+    }
+  ],
+  "blockers": [
+    "owner_specified_approach"
+  ]
+}

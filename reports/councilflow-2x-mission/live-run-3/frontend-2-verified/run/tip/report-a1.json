@@ -1,0 +1,21 @@
+{
+  "task_id": "tip",
+  "attempt": 1,
+  "status": "done",
+  "changed_files": [
+    "index.html",
+    "style.css",
+    "app.js"
+  ],
+  "commands": [
+    {
+      "cmd": "node tests/check_markup.cjs",
+      "exit": 0
+    },
+    {
+      "cmd": "node tests/check_logic.cjs",
+      "exit": 0
+    }
+  ],
+  "notes": "Stdout: 'markup ok', 'logic ok'. AC3 was checked by inspection and a node check only, because no browser was run. computeTip(50,20).total.toFixed(2) gives '60.00'. app.js listens for 'input' on both inputs, and style.css has input:focus-visible with a 3px outline. Page code treats an empty bill or tip as '$0.00'."
+}

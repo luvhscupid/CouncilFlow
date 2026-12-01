@@ -1,0 +1,305 @@
+{
+  "schema": "cf-bundle-1",
+  "task_id": "tw2-pricing",
+  "role": "worker",
+  "attempt": 1,
+  "categories": [
+    "frontend"
+  ],
+  "registry_sha256": "2ac9d55ca013ec39002708fc48e2142bd6dad44b7b66dc0f5e55cfa1b9dbecc0",
+  "agent": "flow-worker-frontend-tailwind",
+  "preload_manifest": [
+    "andrej-karpathy-skills:karpathy-guidelines",
+    "antislop:antislop",
+    "antislop:antislop-code",
+    "antislop:antislop-human",
+    "antislop:antislop-layoutmobile",
+    "antislop:antislop-ui",
+    "frontend-design",
+    "impeccable",
+    "ponytail:ponytail",
+    "react",
+    "tailwind",
+    "ui-ux-pro-max",
+    "website-stack"
+  ],
+  "requirements": [],
+  "capabilities": [
+    {
+      "id": "ponytail-ultra",
+      "name": "Ponytail (ultra level)",
+      "kind": "skill",
+      "preload_name": "ponytail:ponytail",
+      "mandatory": true,
+      "limitations": "Ultra is a level of the single ponytail skill, not a separate skill. Preloading delivers the skill text; the agent file's first instruction selects level ultra. Whether the level took effect is not host-verifiable.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\plugins\\cache\\ponytail\\ponytail\\5.3.3\\skills\\ponytail\\SKILL.md",
+      "sha256": "f18008471528f0adde90a560d053f85935eed5cee26c447b7177ad24472bcf32",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "karpathy-guidelines",
+      "name": "Karpathy Guidelines",
+      "kind": "skill",
+      "preload_name": "andrej-karpathy-skills:karpathy-guidelines",
+      "mandatory": true,
+      "limitations": "Installed from the owner-named upstream at its current main commit. Pinned by SKILL.md hash.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\plugins\\cache\\karpathy-skills\\andrej-karpathy-skills\\1.0.0\\skills\\karpathy-guidelines\\SKILL.md",
+      "sha256": "e2553e9b66299fbca399804d6c44dfa44b2384b979ca5bf8b933b4916bb3141b",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "frontend-design",
+      "name": "Frontend Design",
+      "kind": "skill",
+      "preload_name": "frontend-design",
+      "mandatory": true,
+      "limitations": "Local user-level copy; upstream byte equality not checked.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\skills\\frontend-design\\SKILL.md",
+      "sha256": "e59a7839ca3b631947dbd6320fad7ee966f14d2e6556d3e0afd9a1b072be50f1",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "impeccable",
+      "name": "Impeccable",
+      "kind": "skill",
+      "preload_name": "impeccable",
+      "mandatory": true,
+      "limitations": "One skill with several modes (design, critique, polish, harden); preloading does not select a mode.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\skills\\impeccable\\SKILL.md",
+      "sha256": "267b3f74f7b056dd3d47133e635dfe700c35ee7988fe75e0706ae1946ee168a4",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "ui-ux-pro-max",
+      "name": "Pro Max UI",
+      "kind": "skill",
+      "preload_name": "ui-ux-pro-max",
+      "mandatory": true,
+      "limitations": "Local user-level copy; upstream byte equality not checked.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\skills\\ui-ux-pro-max\\SKILL.md",
+      "sha256": "816af983e1b65c93e593cc8ab728f7e2c37221eb8eda5a6085d9eb14710aadd2",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "website-stack",
+      "name": "Website Stack",
+      "kind": "skill",
+      "preload_name": "website-stack",
+      "mandatory": true,
+      "limitations": "Resolved to the user's installed skill only; no upstream repository was named, so provenance beyond the local file is unverified.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\skills\\website-stack\\SKILL.md",
+      "sha256": "a495c11537b3659f5933274e027204734f0dcaa85fb90eb35efb5bc0b41f0d4d",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "tailwind",
+      "name": "Tailwind-related skill",
+      "kind": "skill",
+      "preload_name": "tailwind",
+      "mandatory": true,
+      "limitations": "Owner-designated local skill; provenance beyond the local file is unverified. Applies only when criteria or files mention Tailwind, through the -tailwind agent variant.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\skills\\tailwind\\SKILL.md",
+      "sha256": "7c772585f930341a53a13545b58c072d60017f4882391aa5461f482e3824b9e8",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "react",
+      "name": "React 19 rules (with Tailwind)",
+      "kind": "skill",
+      "preload_name": "react",
+      "mandatory": true,
+      "limitations": "Owner chose 'tailwind + react' for Tailwind tasks; it rides the same -tailwind agent variant.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\skills\\react\\SKILL.md",
+      "sha256": "d4746062d6ffca15ca0eb13f937730176dc0aa15a844d3ce4f4ebbe839fd444f",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "antislop",
+      "name": "Anti-Slop Engineering (antislop core)",
+      "kind": "skill",
+      "preload_name": "antislop:antislop",
+      "mandatory": true,
+      "limitations": "Owner-designated source for Anti-Slop Engineering; the separate specialist antislop-* skills remain distinct entries.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\plugins\\cache\\anti-slop\\antislop\\4.0.1\\skills\\antislop\\SKILL.md",
+      "sha256": "4b34211bd7b4445a3f9908cd13e03e61486ec29a7b3ead45e4c043591ce2e36a",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "antislop-code",
+      "name": "antislop-code",
+      "kind": "skill",
+      "preload_name": "antislop:antislop-code",
+      "mandatory": true,
+      "limitations": "Comment hygiene only.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\plugins\\cache\\anti-slop\\antislop\\4.0.1\\skills\\antislop-code\\SKILL.md",
+      "sha256": "86bc6f4827ce0703e03a31997c0056abc0e2e10bc2411b6eabbf3b6ce58ec03d",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "antislop-ui",
+      "name": "antislop-ui (Anti-Slop UI)",
+      "kind": "skill",
+      "preload_name": "antislop:antislop-ui",
+      "mandatory": true,
+      "limitations": "The owner left the Anti-Slop UI source open; this plugin skill is the only Anti-Slop UI skill found and is used as such. Ship-quality UI work needs a DESIGN.md; see docs.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\plugins\\cache\\anti-slop\\antislop\\4.0.1\\skills\\antislop-ui\\SKILL.md",
+      "sha256": "829ef7d21122c213f9284e60cdc2534c5099ce39db4a323f9a3d910c521e58f8",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "antislop-human",
+      "name": "antislop-human",
+      "kind": "skill",
+      "preload_name": "antislop:antislop-human",
+      "mandatory": true,
+      "limitations": "Contrast, keyboard, focus and state rules.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\plugins\\cache\\anti-slop\\antislop\\4.0.1\\skills\\antislop-human\\SKILL.md",
+      "sha256": "71f91039c03c09a85afebcb2ea3f5109b83d80f5f60306c49a0e03f32d11cc1a",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    },
+    {
+      "id": "antislop-layoutmobile",
+      "name": "antislop-layoutmobile",
+      "kind": "skill",
+      "preload_name": "antislop:antislop-layoutmobile",
+      "mandatory": true,
+      "limitations": "Always part of the frontend bundle: a fixed agent preload cannot vary with task text.",
+      "state": "resolved",
+      "path": "<home>\\.claude\\plugins\\cache\\anti-slop\\antislop\\4.0.1\\skills\\antislop-layoutmobile\\SKILL.md",
+      "sha256": "c16b72b857033831b53b91f36b24d7d47a0ef33bed5906025559aa7ca20cc3ab",
+      "errors": [],
+      "evidence": {
+        "available": true,
+        "resolved": true,
+        "configured": true,
+        "loaded": "observed_in_host_debug_log",
+        "applied": "unverified",
+        "verified": "unverified",
+        "status": "configured_resolved_runtime_load_unverified"
+      }
+    }
+  ],
+  "blocked": false,
+  "blocked_by": [],
+  "ts": 1796113236.999
+}

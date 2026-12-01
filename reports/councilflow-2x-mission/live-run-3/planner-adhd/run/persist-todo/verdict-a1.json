@@ -1,0 +1,74 @@
+{
+  "task_id": "persist-todo",
+  "attempt": 1,
+  "nonce": "2228439df7aa0d570fef64d69d342e50",
+  "verdict": "PASS",
+  "criteria": [
+    {
+      "id": "AC1",
+      "result": "pass",
+      "evidence": "python tests/check_persist.py -> 'persist ok', exit 0 (my rerun). todo.py:_path() reads TODO_STORE per call and add/done/items go through storage.load/save, so the data lives in the file between processes."
+    },
+    {
+      "id": "AC2",
+      "result": "pass",
+      "evidence": "python tests/check_corrupt.py -> 'corrupt ok', exit 0 (my rerun). storage.py:load catches (OSError, ValueError) and returns [] for wrong shape. Manual extra: store '{\"a\":1}' gave list exit 0 with empty output, then add t exit 0, and the store was rewritten as [{\"text\":\"t\",\"done\":false}]. '{}' and '42' also list as empty with exit 0."
+    },
+    {
+      "id": "AC3",
+      "result": "pass",
+      "evidence": "python -m unittest discover -s tests -> Ran 9 tests, OK, exit 0 (my rerun). tests/test_storage.py covers round-trip, missing file, garbage bytes, wrong shape (3 bodies), no .tmp left behind, env persistence with IndexError kept, add after garbage, and unset-as-in-memory (it checks that a chdir'd temp dir stays empty)."
+    }
+  ],
+  "command_assessments": [
+    {
+      "id": "AC1",
+      "meaningful": true,
+      "reason": "The check runs add, add, done and list as separate subprocesses and asserts '1. [x] milk' and '2. [ ] eggs'. With an in-memory list the final list would be empty, so it fails when persistence is broken."
+    },
+    {
+      "id": "AC2",
+      "meaningful": true,
+      "reason": "It writes garbage bytes to the store, then asserts list exits 0 with empty stdout and add exits 0. An unguarded json.load or SQLite open would raise and fail it."
+    },
+    {
+      "id": "AC3",
+      "meaningful": true,
+      "reason": "The old test_todo still exercises the in-memory path. The new tests assert real on-disk behaviour: load, save, the .tmp cleanup, the shape rejection and the env round trip. Removing the shape check or the os.replace would fail them. The environment is restored with mock.patch.dict."
+    }
+  ],
+  "commands": [
+    {
+      "cmd": "python tests/check_persist.py",
+      "exit": 0
+    },
+    {
+      "cmd": "python tests/check_corrupt.py",
+      "exit": 0
+    },
+    {
+      "cmd": "python -m unittest discover -s tests",
+      "exit": 0
+    },
+    {
+      "cmd": "manual: TODO_STORE unset, cli.py add x then list; list is empty, exit 0, git status shows no new file",
+      "exit": 0
+    },
+    {
+      "cmd": "manual: store '{\"a\":1}', cli.py list (empty) then add t; both exit 0, store rewritten valid, no leftover .tmp",
+      "exit": 0
+    },
+    {
+      "cmd": "manual: TODO_STORE set, cli.py done 9",
+      "exit": 1
+    }
+  ],
+  "regressions": [],
+  "corrections": [],
+  "optional": [
+    "Risk checks. Wrong-shape JSON ({}, 42, [1], and '[{\"text\":1,...}]' via the unit test) loads as [], so cli.py's it['done'] never sees bad data. A bad 'done N' still raises IndexError with a traceback, exit 1, as before. The lost-update race is documented in the shortcut comment in storage.py:save. TODO_STORE is read per call, and the empty-string case behaves as unset (cli.py add y wrote no file).",
+    "Scope. The diff touches only todo.py, storage.py and tests/test_storage.py. cli.py, test_todo.py and the check scripts are unchanged. The .councilflow/ directory is untracked workflow data, not a source change.",
+    "The report says a transient-OSError overwrite risk was accepted. The code only has the comment 'Unreadable ... count as empty' in storage.py:load. The risk could be stated more explicitly in a comment, but this is non-blocking.",
+    "test_unset_is_in_memory patches todo._items, so state does not leak between tests. test_todo.py still shares the module-level _items, as it did before."
+  ]
+}

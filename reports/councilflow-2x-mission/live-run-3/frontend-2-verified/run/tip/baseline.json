@@ -1,0 +1,21 @@
+{
+  "schema": "cf-baseline-1",
+  "task_id": "tip",
+  "criteria": [
+    {
+      "id": "AC1",
+      "text": "index.html has labelled inputs #bill and #tip, a polite live region #total, and loads style.css and app.js",
+      "command": "node tests/check_markup.cjs"
+    },
+    {
+      "id": "AC2",
+      "text": "app.js defines a global computeTip(bill, percent) returning {tip, total} rounded to cents, or null for negative or non-numeric input, and wires the page only when document exists",
+      "command": "node tests/check_logic.cjs"
+    },
+    {
+      "id": "AC3",
+      "text": "Rendered in a browser, typing 50 into Bill and 20 into Tip updates #total to show $60.00 without a reload or submit, keyboard focus is visible on both inputs, and the console shows no errors"
+    }
+  ],
+  "criteria_sha256": "d0bce11876eccb692c17903107f8824f3747fddb095e3bc2d4767b9e3a10eb4d"
+}

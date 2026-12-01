@@ -1,0 +1,102 @@
+{
+ "run": "fe",
+ "task_id": "tip",
+ "criteria_equal_owner_file": true,
+ "packets": [],
+ "packets_match_pinned": true,
+ "nonces": [],
+ "verify_completion_errors": [
+  "the run is not complete: next action is plan"
+ ],
+ "host_dispatches": [
+  {
+   "agent": "councilflow:flow-planner",
+   "skills": [],
+   "model": "claude-sonnet-5-5",
+   "agent_id": "a76444a8bef215a5d"
+  },
+  {
+   "agent": "councilflow:flow-planner",
+   "skills": [],
+   "model": "claude-sonnet-5-5",
+   "agent_id": "aa87f681ff796d563"
+  }
+ ],
+ "agent_ids_distinct": true,
+ "preload_vs_manifest": [
+  {
+   "agent": "councilflow:flow-planner",
+   "ok": true,
+   "missing": [],
+   "unexpected": []
+  },
+  {
+   "agent": "councilflow:flow-planner",
+   "ok": true,
+   "missing": [],
+   "unexpected": []
+  }
+ ],
+ "other_agent_requests": [
+  "custom:councilflow:flow-planner"
+ ],
+ "agent_tool_spawns": 2,
+ "adhd.json": {
+  "schema": "cf-adhd-1",
+  "task_id": "tip",
+  "trigger": false,
+  "reason": "not triggered: owner_specified_approach",
+  "decision_points": [],
+  "blockers": [
+   "owner_specified_approach"
+  ]
+ },
+ "classification.json": {
+  "schema": "cf-classification-1",
+  "task_id": "tip",
+  "criteria_sha256": "d0bce11876eccb692c17903107f8824f3747fddb095e3bc2d4767b9e3a10eb4d",
+  "files": [
+   "app.js",
+   "index.html",
+   "style.css"
+  ],
+  "declared": [],
+  "categories": [
+   "frontend"
+  ],
+  "components": [
+   "frontend"
+  ],
+  "signals": {
+   "files": [
+    "frontend"
+   ],
+   "criteria_text": [
+    "frontend"
+   ],
+   "declared": []
+  }
+ },
+ "commands": [
+  {
+   "id": "AC1",
+   "exit": 1,
+   "tail": "NOENT',\n  syscall: 'open',\n  path: '<live>\\\\fe\\\\repo\\\\index.html'\n}\n\nNode.js v26.13.1"
+  },
+  {
+   "id": "AC2",
+   "exit": 1,
+   "tail": ": 'ENOENT',\n  syscall: 'open',\n  path: '<live>\\\\fe\\\\repo\\\\app.js'\n}\n\nNode.js v26.13.1"
+  }
+ ],
+ "end": [
+  {
+   "event": "end",
+   "outcome": "escalated",
+   "regressions": [],
+   "seconds": 192.6,
+   "task_id": "tip",
+   "ts": 1796112937.356
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+{
+  "schema": "cf-bundle-1",
+  "task_id": "tw2-pricing",
+  "role": "planner",
+  "attempt": 0,
+  "categories": [
+    "frontend"
+  ],
+  "registry_sha256": "2ac9d55ca013ec39002708fc48e2142bd6dad44b7b66dc0f5e55cfa1b9dbecc0",
+  "agent": "flow-planner",
+  "preload_manifest": [],
+  "requirements": [],
+  "capabilities": [],
+  "blocked": false,
+  "blocked_by": [],
+  "ts": 1796113168.225
+}

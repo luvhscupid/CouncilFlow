@@ -1,0 +1,22 @@
+{
+  "schema": "cf-host-evidence-1",
+  "task_id": "persist-todo",
+  "role": "planner",
+  "attempt": 0,
+  "agent": "councilflow:flow-planner-adhd",
+  "dispatches_seen": 2,
+  "occurrence": 2,
+  "log_line": 986,
+  "expected_preload": [
+    "adhd"
+  ],
+  "preloaded_by_host": [
+    "adhd"
+  ],
+  "missing": [],
+  "unexpected": [],
+  "effective_model": "claude-sonnet-5-5",
+  "agent_id": "a33ef28ae961cbf77",
+  "source": "claude --debug-file: '[Agent: ...] Preloaded skill' and 'dispatching to ... model='",
+  "preload_ok": true
+}

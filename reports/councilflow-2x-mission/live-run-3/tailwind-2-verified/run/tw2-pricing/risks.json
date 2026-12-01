@@ -1,0 +1,7 @@
+[
+  "A stray style=\" or .css\" substring anywhere in index.html (even in text or comments) fails check_tailwind.",
+  "If priceLabel is not a top-level function declaration, or app.js touches document unguarded, check_toggle throws in the bare vm.",
+  "Node tests pass but the real page may break: wrong script order, a wrong CDN URL, or the button/price ids not matching what app.js queries. Verifier must do a real browser run.",
+  "Console errors from the CDN being unreachable (no network) would make AC3 fail or be inconclusive.",
+  "aria-pressed must be the string \"true\"/\"false\", not a boolean property."
+]

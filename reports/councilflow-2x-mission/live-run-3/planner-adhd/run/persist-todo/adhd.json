@@ -1,0 +1,22 @@
+{
+  "schema": "cf-adhd-1",
+  "task_id": "persist-todo",
+  "trigger": true,
+  "reason": "an unresolved decision with several materially different approaches and an impact area: How should the todo list be persisted to the TODO_STORE file?",
+  "decision_points": [
+    {
+      "question": "How should the todo list be persisted to the TODO_STORE file?",
+      "approaches": [
+        "JSON file rewritten atomically on every change",
+        "SQLite via the standard sqlite3 module",
+        "Append-only JSON-lines event log"
+      ],
+      "impact": [
+        "architecture",
+        "design",
+        "flexibility"
+      ]
+    }
+  ],
+  "blockers": []
+}

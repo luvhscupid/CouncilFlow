@@ -1,0 +1,22 @@
+{
+  "schema": "cf-host-evidence-1",
+  "task_id": "persist-todo",
+  "role": "verifier",
+  "attempt": 1,
+  "agent": "councilflow:flow-verifier",
+  "dispatches_seen": 1,
+  "occurrence": 1,
+  "log_line": 1806,
+  "expected_preload": [
+    "antislop:antislop"
+  ],
+  "preloaded_by_host": [
+    "antislop:antislop"
+  ],
+  "missing": [],
+  "unexpected": [],
+  "effective_model": "claude-sonnet-5-5",
+  "agent_id": "aa63a6f187ddcfaf3",
+  "source": "claude --debug-file: '[Agent: ...] Preloaded skill' and 'dispatching to ... model='",
+  "preload_ok": true
+}

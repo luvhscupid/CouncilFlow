@@ -1,0 +1,27 @@
+{
+  "schema": "cf-classification-1",
+  "task_id": "persist-todo",
+  "criteria_sha256": "3de8327ef4c18ae4a013568efa92dd9e308e7e050fa84d02ab21f2fcd42407bb",
+  "files": [
+    "cli.py",
+    "storage.py",
+    "tests/test_storage.py",
+    "todo.py"
+  ],
+  "declared": [],
+  "categories": [
+    "backend"
+  ],
+  "components": [
+    "backend"
+  ],
+  "signals": {
+    "files": [
+      "backend"
+    ],
+    "criteria_text": [
+      "backend"
+    ],
+    "declared": []
+  }
+}

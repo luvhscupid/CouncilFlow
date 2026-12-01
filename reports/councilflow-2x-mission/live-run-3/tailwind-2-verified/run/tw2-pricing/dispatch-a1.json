@@ -1,0 +1,11 @@
+{
+  "schema": "cf-dispatch-1",
+  "task_id": "tw2-pricing",
+  "attempt": 1,
+  "role": "verifier",
+  "nonce": "c376842055e08d2caeced6bae592b3da",
+  "packet_sha256": "d1064f4ad2bacb0c4bbb09c6093c83f0644dd29a2d0b29cd997d2891fc854cdc",
+  "report_sha256": "d3618a8c1d95a6e406df8b651499ec8460e42ad4dece539881465cf5d18e9b1b",
+  "check_sha256": null,
+  "issued_ts": 1796113275.762
+}

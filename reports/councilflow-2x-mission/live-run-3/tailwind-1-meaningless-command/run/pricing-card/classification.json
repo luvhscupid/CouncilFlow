@@ -1,0 +1,25 @@
+{
+  "schema": "cf-classification-1",
+  "task_id": "pricing-card",
+  "criteria_sha256": "41dd619258aad3f9c5aa6d916bc55e1a3c50a17033aa27716fc92cf1023f52de",
+  "files": [
+    "app.js",
+    "index.html"
+  ],
+  "declared": [],
+  "categories": [
+    "frontend"
+  ],
+  "components": [
+    "frontend"
+  ],
+  "signals": {
+    "files": [
+      "frontend"
+    ],
+    "criteria_text": [
+      "frontend"
+    ],
+    "declared": []
+  }
+}

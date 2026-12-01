@@ -1,0 +1,20 @@
+{
+  "task_id": "pricing-card",
+  "attempt": 1,
+  "status": "done",
+  "changed_files": [
+    "<live>/tw/repo/index.html",
+    "<live>/tw/repo/app.js"
+  ],
+  "commands": [
+    {
+      "cmd": "node tests/check_tailwind.cjs",
+      "exit": 0
+    },
+    {
+      "cmd": "node tests/check_toggle.cjs",
+      "exit": 0
+    }
+  ],
+  "notes": "Not run in a real browser, so AC3 (click behavior, console errors) is covered only by code inspection and the vm test. Plan name 'Pro plan' is a placeholder; no features or other copy were added."
+}

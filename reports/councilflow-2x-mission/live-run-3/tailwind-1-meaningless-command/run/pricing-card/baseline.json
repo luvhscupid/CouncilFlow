@@ -1,0 +1,22 @@
+{
+  "schema": "cf-baseline-1",
+  "task_id": "pricing-card",
+  "criteria": [
+    {
+      "id": "AC1",
+      "text": "index.html is styled only with Tailwind CSS v4 utility classes via the @tailwindcss/browser@4 CDN build (no custom CSS), shows a plan card with #price, and has a #billing toggle button starting aria-pressed=false",
+      "command": "node tests/check_tailwind.cjs"
+    },
+    {
+      "id": "AC2",
+      "text": "app.js defines a global priceLabel(yearly) returning $12/mo or $120/yr, and wires the page only when document exists",
+      "command": "node tests/check_toggle.cjs"
+    },
+    {
+      "id": "AC3",
+      "text": "Rendered in a browser, clicking #billing switches #price to $120/yr and sets aria-pressed=true, clicking again restores $12/mo and false, and the console shows no errors",
+      "command": "node tests/check_toggle.cjs"
+    }
+  ],
+  "criteria_sha256": "41dd619258aad3f9c5aa6d916bc55e1a3c50a17033aa27716fc92cf1023f52de"
+}

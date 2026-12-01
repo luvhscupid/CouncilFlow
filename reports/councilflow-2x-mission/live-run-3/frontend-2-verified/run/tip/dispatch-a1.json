@@ -1,0 +1,11 @@
+{
+  "schema": "cf-dispatch-1",
+  "task_id": "tip",
+  "attempt": 1,
+  "role": "verifier",
+  "nonce": "d22ed5f1ced4cc30845ce9c9f6df0bf1",
+  "packet_sha256": "64e7b12f3c870e7d630b258661c285b10c8f316911016a97894235db6f8d3a85",
+  "report_sha256": "3a7946f49528163677a4cfe7af6314d730de025cf4ae45192e69337e619a78d0",
+  "check_sha256": null,
+  "issued_ts": 1796113293.06
+}

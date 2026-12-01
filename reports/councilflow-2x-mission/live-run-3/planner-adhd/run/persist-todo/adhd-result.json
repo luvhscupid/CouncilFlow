@@ -1,0 +1,15 @@
+{
+  "candidates": [
+    "1. Whole-list JSON snapshot, atomic temp+os.replace, shape-validated load (N4 V9 F9, weighted 7.25)",
+    "2. Append-only JSONL event log with tolerant replay (N7 V7 F8, weighted 7.25)",
+    "3. sqlite3 with DatabaseError move-aside-and-recreate (N5 V7 F8, weighted 6.55)",
+    "4. Plain text line per todo, done-prefix marker (trap: loses state fidelity, newline injection)",
+    "5. Add-ons judged traps or over-engineering: O_EXCL lockfile with stale timeout, dual-file backup, magic header plus checksum, .corrupt quarantine, mutation-log-only CLI"
+  ],
+  "selected": "Option 1: JSON snapshot rewritten atomically via a same-directory .tmp file and os.replace. load() returns [] on OSError, ValueError or wrong shape. When TODO_STORE is unset, the in-memory list is kept.",
+  "rationale": "It meets AC1 to AC3 with the least code (about 20 lines of storage.py). done(n) needs no replay or schema. A single except plus a shape check handles corruption, and the next add overwrites and self-heals. It avoids SQLite's lazy-failure, Windows file-handle and 'locked is a DatabaseError' pitfalls. It also avoids the JSONL glued-garbage-line data loss and its replay and compaction cost. The known cost is that concurrent writers can lose updates, which is documented as a shortcut.",
+  "parallel_evidence": [
+    "Diverge agents run in parallel in one block: a81c5cbc976fc8276 (3am on-call), a932e9ba548b2eb1f (competitor/attacker), a602105a3c904e0c6 (speedrunner), a1a601251a8639bf7 ($0 budget 1 hour), a5b511a4a69562788 (biology)",
+    "Deepen agents run in parallel in one block: a16559725021a79d5 (Option 1 JSON atomic), ade81fd32b3d3b598 (Option 3 JSONL log), adcce812cd6a6c015 (Option 2 sqlite)"
+  ]
+}
