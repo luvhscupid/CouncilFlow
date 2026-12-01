@@ -249,7 +249,7 @@ def expand(categories) -> set[str]:
 
 def triggered(cap: dict, haystack: str, facts: dict) -> bool:
     t = cap.get("trigger")
-    if not t:
+    if not t or cap["id"] in facts.get("force", ()):
         return True
     if "keywords" in t and re.search(t["keywords"], haystack, re.I):
         return True
@@ -309,7 +309,22 @@ def required_bundle(reg: dict, role: str, categories, haystack: str = "", facts:
     return out
 
 
-def agent_for(role: str, categories, adhd: bool = False) -> str:
+def variants_of(bundle: list[dict]) -> list[str]:
+    """Keyword-triggered, preloadable skills change the fixed preload list, so they get their own agent variant."""
+    return sorted({c["variant"] for c in bundle if c.get("kind") == "skill" and c["status"] == "resolved"
+                   and (c.get("trigger") or {}).get("keywords") and c.get("variant")})
+
+
+def conditional_variants(reg: dict, role: str, category: str) -> dict[str, list[str]]:
+    cats = expand([category])
+    out: dict[str, list[str]] = {}
+    for c in reg["capabilities"]:
+        if c["type"] == "methodology" and role in c.get("roles", []) and c.get("kind") == "skill" and c["status"] == "resolved"                 and (c.get("trigger") or {}).get("keywords") and c.get("variant") and (c["categories"] == "*" or cats & set(c["categories"])):
+            out.setdefault(c["variant"], []).append(c["id"])
+    return out
+
+
+def agent_for(role: str, categories, adhd: bool = False, variants=()) -> str:
     cats = set(categories)
     if role == "planner":
         return "flow-planner-adhd" if adhd else "flow-planner"
@@ -323,7 +338,8 @@ def agent_for(role: str, categories, adhd: bool = False) -> str:
         suffix = "documentation"
     else:
         suffix = "backend"
-    return f"flow-{role}" if suffix == "backend" else f"flow-{role}-{suffix}"
+    base = f"flow-{role}" if suffix == "backend" else f"flow-{role}-{suffix}"
+    return base + "".join(f"-{v}" for v in sorted(variants))
 
 
 def preload_names(bundle: list[dict]) -> list[str]:
@@ -484,13 +500,13 @@ BROWSER_STEP = ("0. **Rendered behaviour is part of your job for this task.** Op
                 "alone cannot pass a UI criterion.\n")
 
 
-def render_agent(reg: dict, role: str, variant: str, templates: Path | None = None) -> tuple[str, str]:
+def render_agent(reg: dict, role: str, variant: str, templates: Path | None = None, force=()) -> tuple[str, str]:
     t = (templates or TEMPLATES) / f"{role}.md"
     fm_text, body = re.match(r"---\n(.*?)\n---\n(.*)", t.read_text(encoding="utf-8"), re.S).groups()
     adhd = role == "planner" and variant == "adhd"
     cats = [] if role == "planner" else [variant]
-    bundle = required_bundle(reg, role, cats, "", {"adhd_trigger": adhd})
-    name = agent_for(role, cats, adhd=adhd)
+    bundle = required_bundle(reg, role, cats, "", {"adhd_trigger": adhd, "force": set(force)})
+    name = agent_for(role, cats, adhd=adhd, variants=variants_of(bundle))
     fm = parse_frontmatter("---\n" + fm_text + "\n---\n")
     lines = ["---", f"name: {name}", f"description: {fm['description']} Category: {variant}."]
     tools = fm["tools"]
@@ -510,7 +526,18 @@ def render_agent(reg: dict, role: str, variant: str, templates: Path | None = No
 
 
 def render_all(reg: dict, templates: Path | None = None) -> dict[str, str]:
-    return dict(render_agent(reg, role, v, templates) for role, vs in VARIANTS.items() for v in vs)
+    from itertools import combinations
+    out = {}
+    for role, vs in VARIANTS.items():
+        for v in vs:
+            groups = conditional_variants(reg, role, v) if role != "planner" else {}
+            names = sorted(groups)
+            for k in range(len(names) + 1):
+                for combo in combinations(names, k):
+                    force = [cid for n in combo for cid in groups[n]]
+                    name, text = render_agent(reg, role, v, templates, force)
+                    out[name] = text
+    return out
 
 
 # ---- host evidence: what Claude Code's own debug log says about each subagent dispatch

@@ -746,7 +746,7 @@ def resolve_run(d: Path, role: str, registry=None, home=None, agents=None) -> di
     elif role == "planner":
         raise ValueError("no adhd.json; the Lead must apply the ADHD trigger rule first (`cf.py adhd`)")
     bundle = cfcaps.required_bundle(reg, role, cls["categories"], haystack(d, base, cls), facts)
-    agent = cfcaps.agent_for(role, cls["categories"], adhd=bool(facts.get("adhd_trigger")))
+    agent = cfcaps.agent_for(role, cls["categories"], adhd=bool(facts.get("adhd_trigger")), variants=cfcaps.variants_of(bundle))
     blocked_by, caps_out = [], []
     pre = d / "preflight.json"
     try:
@@ -882,8 +882,9 @@ def stage3_errors(d: Path, n: int, packet: dict, verdict: dict, registry=None) -
         except (OSError, ValueError):
             errors.append(f"no {f.name}: the {role} bundle was never resolved for attempt {n}")
             continue
-        facts = {"adhd_trigger": False}
-        want = cfcaps.agent_for(role, cls["categories"])
+        base = load_baseline(d)
+        want = cfcaps.agent_for(role, cls["categories"], variants=cfcaps.variants_of(
+            cfcaps.required_bundle(reg, role, cls["categories"], haystack(d, base, cls))))
         if b.get("blocked") or b.get("registry_sha256") != reg["_sha256"] or b.get("categories") != cls["categories"] \
                 or b.get("attempt") != n or b.get("agent") != want:
             errors.append(f"{f.name} is blocked, stale, or for another category/agent (expected agent {want})")

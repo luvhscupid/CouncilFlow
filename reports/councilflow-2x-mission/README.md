@@ -100,3 +100,12 @@ Branch `site-luxe-honesty-ledger`, HEAD `dbdd086`, no commits created, nothing p
 | Live failure → retry → verified | PASS | H | — |
 | Frontend/full-stack bundles usable | BLOCKED | registry | unresolved sources (A) |
 | Tailwind / pixel tasks | BLOCKED | registry | unresolved sources (A) |
+
+## Update, same day: remaining sources named by the owner
+
+- Tailwind tasks: `tailwind` + `react` (local user skills, pinned by hash; upstream not named). Trigger: "tailwind" in criteria or files, frontend categories only.
+- `antislop-pixel`: antislop plugin updated to 4.0.1 (commit 6437589, miqdadbadjuber/anti-slop) with owner approval; all antislop skills re-pinned.
+- Accessibility/UX review: `antislop-human` (already in the frontend Verifier bundle); the separate unresolved entry was removed.
+- Keyword-triggered skills now get generated agent variants (20 agents in total), because a subagent's `skills:` list is fixed at dispatch.
+
+Effect on A and L: the three BLOCKED rows are now resolved and configured. Frontend, full-stack, Tailwind and pixel bundles have **not** been run live, so they remain UNVERIFIED at runtime, as do the live Planner and ADHD paths.

@@ -208,6 +208,22 @@ class BundleTests(CapCase):
         self.assertEqual(b["categories"], ["fullstack"])
         self.assertEqual((b["agent"], b["preload_manifest"]), ("flow-worker-fullstack", ["m-base", "m-front"]))
 
+    def test_resolve_picks_the_keyword_variant_agent_and_completion_expects_it(self):
+        path = self.tmp / "skills" / "m-tw" / "SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_text("---\nname: m-tw\ndescription: t\n---\nbody\n", encoding="utf-8")
+        self.reg_edit(lambda r: r["capabilities"].append({
+            "id": "m-tw", "name": "m-tw", "type": "methodology", "kind": "skill", "mandatory": True, "status": "resolved",
+            "roles": ["worker"], "categories": ["backend"], "trigger": {"keywords": "tailwind"}, "variant": "tailwind",
+            "location": {"kind": "file", "path": str(path), "name": "m-tw"}, "preload_name": "m-tw", "pinned_sha256": sha(path), "limitations": "t"}))
+        (self.tmp / "agents" / "flow-worker-tailwind.md").write_text(
+            "---\nname: flow-worker-tailwind\ntools: Read\nskills:\n  - m-base\n  - m-tw\n---\nbody\n", encoding="utf-8")
+        self.criteria = [{"id": "AC1", "text": "script output uses tailwind class names", "command": "python -c \"pass\""}]
+        code, b = self.resolve("worker")
+        self.assertEqual((code, b["agent"], b["preload_manifest"]), (0, "flow-worker-tailwind", ["m-base", "m-tw"]))
+        (self.tmp / "agents" / "flow-worker-tailwind.md").unlink()
+        self.assertEqual(self.s3("resolve", self.dir, "--role", "worker")[0], 2)  # no variant agent, no dispatch
+
     def test_every_capability_state_is_recorded_and_load_is_never_claimed(self):
         _, b = self.resolve("worker")
         for c in b["capabilities"]:
@@ -725,6 +741,21 @@ class GeneratedAgentTests(unittest.TestCase):
                 name = cfcaps.agent_for(role, [cat])
                 self.assertEqual(cfcaps.check_agent_file(ti.ROOT / "plugins/councilflow/agents", name, bundle), [], (role, cat))
 
+    def test_keyword_skills_get_their_own_fixed_preload_variant(self):
+        reg = cfcaps.load_registry()
+        agents = ti.ROOT / "plugins/councilflow/agents"
+        for text, want_agent, extra in (("the page uses tailwind classes", "flow-worker-frontend-tailwind", {"tailwind", "react"}),
+                                        ("pixel-perfect header", "flow-worker-frontend-pixel", {"antislop:antislop-pixel"}),
+                                        ("tailwind pixel-perfect header", "flow-worker-frontend-pixel-tailwind", {"tailwind", "react", "antislop:antislop-pixel"}),
+                                        ("the page shows the heading", "flow-worker-frontend", set())):
+            bundle = cfcaps.required_bundle(reg, "worker", ["frontend"], text)
+            name = cfcaps.agent_for("worker", ["frontend"], variants=cfcaps.variants_of(bundle))
+            self.assertEqual(name, want_agent, text)
+            self.assertEqual(cfcaps.check_agent_file(agents, name, bundle), [], text)
+            self.assertEqual(extra & set(cfcaps.preload_names(bundle)), extra)
+        bundle = cfcaps.required_bundle(reg, "worker", ["backend"], "tailwind")
+        self.assertEqual(cfcaps.variants_of(bundle), [])  # Tailwind skills apply to frontend work only
+
     def test_registry_is_the_only_list_of_skills(self):
         reg = cfcaps.load_registry()
         known = {c["preload_name"] for c in reg["capabilities"] if c.get("preload_name")}
@@ -772,12 +803,24 @@ class RealEnvironmentTests(unittest.TestCase):
     def test_unresolved_sources_are_listed_with_reasons_and_never_substituted(self):
         reg = cfcaps.load_registry()
         unresolved = {c["id"]: c for c in reg["capabilities"] if c["status"] == "unresolved"}
-        for cid in ("tailwind", "antislop-pixel", "accessibility-ux-review"):
-            self.assertIn(cid, unresolved)  # still open: no owner-named source, or not installed
         for c in unresolved.values():
             self.assertTrue(c["mandatory"])  # never silently downgraded to optional
             self.assertNotIn("location", c)  # nothing was substituted
             self.assertTrue(c["unresolved_reason"].strip())
+
+    def test_second_round_owner_decisions(self):
+        reg = cfcaps.load_registry()
+        ids = {c["id"] for c in reg["capabilities"]}
+        self.assertNotIn("accessibility-ux-review", ids)  # owner: antislop-human is the a11y/UX method
+        self.assertIn("accessibility/UX review", cfcaps.by_id(reg, "antislop-human")["owner_decision"])
+        self.assertIn("verifier", cfcaps.by_id(reg, "antislop-human")["roles"])
+        for cid in ("tailwind", "react"):  # owner: tailwind + react on Tailwind tasks
+            c = cfcaps.by_id(reg, cid)
+            self.assertEqual((c["status"], c["variant"], c["trigger"]["keywords"]), ("resolved", "tailwind", "tailwind"))
+        px = cfcaps.by_id(reg, "antislop-pixel")
+        self.assertEqual((px["status"], px["preload_name"]), ("resolved", "antislop:antislop-pixel"))
+        self.assertTrue(all("miqdadbadjuber/anti-slop" in c["source"] and "4.0.1" in c["source"]
+                            for c in reg["capabilities"] if c["id"].startswith("antislop")))
 
     def test_owner_decisions_are_recorded_in_the_registry(self):
         reg = cfcaps.load_registry()
