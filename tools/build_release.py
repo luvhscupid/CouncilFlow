@@ -76,7 +76,8 @@ def safe_name(name: str) -> bool:
 # Tests of the experimental prototypes in experiments/multi-agent-evolution/ are host-only too.
 HOST_ONLY = {"tests/test_claude_plugin.py", "tests/test_journal.py", "tests/test_routing_package.py",
              "tests/test_experience.py", "tests/test_role_capabilities.py",
-             "tests/test_flow_v2.py", "tests/test_flow_dashboard.py"}  # CouncilFlow 2.0 lives in plugins/
+             "tests/test_flow_v2.py", "tests/test_flow_dashboard.py",
+             "tests/test_flow_capabilities.py", "tests/test_flow_integrity.py"}  # CouncilFlow 2.x lives in plugins/
 
 
 def excluded(name: str) -> bool:
