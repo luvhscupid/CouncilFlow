@@ -1,6 +1,6 @@
 {
   "archive": "dist/council-flow.zip",
-  "sha256": "0dda2a500a920150b08f4039a899af1c157da5a0b5cfd1297fa81b3347b20adc",
+  "sha256": "9b957c4948e53b9e010f175cec343ce005f1534acf2eb3ac599c737ba1f3b6e0",
   "entries": 258,
   "files": [
     {
@@ -235,8 +235,8 @@
     },
     {
       "path": "README.md",
-      "size": 10411,
-      "sha256": "77caa0dd466600d120ddb6af35b3cf68d3652f62023268ae2d1a3df867ef3545"
+      "size": 13873,
+      "sha256": "0e505328a28ffd88fa83e45dd5128ea2d39297082ad5d49e92672804cf09284a"
     },
     {
       "path": "RELEASE.md",
