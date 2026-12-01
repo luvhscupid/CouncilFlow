@@ -440,7 +440,9 @@ def memory_probe(p: dict, ctx: dict) -> dict:
     errors = []
     if str(st.get("status")) != "ready":
         errors.append(f"index status is {st.get('status')!r}, not ready")
-    if os.path.normcase(os.path.normpath(str(st.get("root_path", "")))) != os.path.normcase(os.path.normpath(str(root))):
+    # realpath: Windows can report the same directory as RUNNER~1 or runneradmin
+    same = lambda p: os.path.normcase(os.path.realpath(str(p)))
+    if same(st.get("root_path", "")) != same(root):
         errors.append(f"index root {st.get('root_path')!r} != repo root {str(root)!r}")
     stamp = st.get("last_scan_at") or (st.get("watch") or {}).get("last_scan_at") or st.get("indexed_at")
     try:

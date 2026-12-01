@@ -1,6 +1,6 @@
 {
   "archive": "dist/council-flow.zip",
-  "sha256": "2575fcee5f4274bb99e828fa40250b9534108d1768e659992ba13d25cb3ca8b2",
+  "sha256": "bf13a91ae16d15909f96102c0ff5f99320db221df4fcd4cc50ea205a99deb7ab",
   "entries": 260,
   "files": [
     {
@@ -225,8 +225,8 @@
     },
     {
       "path": ".github/workflows/verify-portable-release.yml",
-      "size": 6051,
-      "sha256": "eff6ecd13910044cb501817a2c9a4ed84ca25ae31e535d48cedec01c5a434831"
+      "size": 6358,
+      "sha256": "54e289d69df91a8052c9d8d88ca38c591aa98f3ca2de64efca33831523323805"
     },
     {
       "path": "AGENTS.md",
