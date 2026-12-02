@@ -4,7 +4,8 @@ The registry (capabilities.json) is the single source for infrastructure and met
 derives everything else from it: which capabilities a role needs for a task, whether each one is really available,
 whether the role's agent file preloads exactly that bundle, and whether the infrastructure answers. It never
 dispatches agents and never claims a skill was *loaded*: the host exposes no proof, so the strongest state it records
-is `configured_resolved_runtime_load_unverified`.
+is `configured_resolved_runtime_load_unverified`. That is CONFIGURED and PRELOADED (named in the agent's manifest) only;
+OBSERVED needs host or router evidence and APPLIED needs a Verifier-cited verdict entry (see cf.py capability-report).
 """
 from __future__ import annotations
 
@@ -25,8 +26,9 @@ AGENTS = HERE.parents[2] / "agents"
 CATEGORIES = ("backend", "frontend", "fullstack", "infrastructure", "documentation")
 ROLES = ("planner", "worker", "verifier")
 CODING = ("backend", "frontend", "fullstack", "infrastructure")
-STATES = ("available", "resolved", "configured")  # `loaded`, `applied`, `verified` need host or Verifier evidence
+STATES = ("available", "resolved", "configured")  # `configured` = in the agent's preload manifest, not loaded; `loaded`, `applied`, `verified` need host or Verifier evidence
 LOAD_STATUS = "configured_resolved_runtime_load_unverified"
+NO_PRELOAD_STATUS = "resolved_not_a_preloaded_skill"
 
 
 def _sha(b: bytes) -> str:
@@ -94,6 +96,10 @@ def load_registry(path=None) -> dict:
                 errors.append(f"{cid}: a resolved skill needs location and preload_name")
         if c.get("type") == "infrastructure" and not isinstance(c.get("probes"), list):
             errors.append(f"{cid}: infrastructure needs probes")
+        for f in ("observation", "application"):  # name an evidence source, or `unknown: <reason>`
+            v = c.get(f)
+            if not isinstance(v, str) or not v.strip() or re.fullmatch(r"unknown\W*", v.strip(), re.I):
+                errors.append(f"{cid}: {f} must name an evidence source or say `unknown: <reason>`")
     if errors:
         raise ValueError("; ".join(errors))
     reg["_sha256"], reg["_path"] = _sha(raw), str(p)

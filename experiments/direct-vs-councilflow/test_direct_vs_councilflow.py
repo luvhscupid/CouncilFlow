@@ -1,0 +1,280 @@
+"""Self-tests for the direct-vs-councilflow protocol artifacts.
+
+Run from the repository root:
+    python -m unittest discover -s experiments/direct-vs-councilflow -p test_*.py
+
+All records in this file are synthetic test data. They are not results.
+"""
+import ast
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import score
+
+HERE = Path(__file__).resolve().parent
+FIXTURE = HERE / "fixture"
+TASKS_PATH = HERE / "tasks.json"
+CATEGORIES = {"backend_change", "backend_bug_investigation", "likely_retry", "frontend",
+              "ambiguous_requirements", "repo_conventions", "escalation"}
+FORBIDDEN_OPERATORS = ("&&", "||", "|", ";", ">", "<")
+
+
+def run_command(command: str, cwd: Path) -> subprocess.CompletedProcess:
+    """Run a criterion command the way the harness does, with `python` bound to this interpreter."""
+    env = dict(os.environ)
+    env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONHASHSEED"] = "0"
+    return subprocess.run(command, shell=True, cwd=cwd, timeout=60, capture_output=True, text=True, env=env)
+
+
+def run_on_fresh_copy(command: str) -> subprocess.CompletedProcess:
+    """Copy the untouched fixture to a temp dir and run command there."""
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / "fixture"
+        shutil.copytree(FIXTURE, copy, ignore=shutil.ignore_patterns("__pycache__"))
+        return run_command(command, copy)
+
+
+class FixtureTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tasks = json.loads(TASKS_PATH.read_text(encoding="utf-8"))["tasks"]
+
+    def test_seven_categories_once_each(self):
+        self.assertEqual(len(self.tasks), 7)
+        self.assertEqual({t["category"] for t in self.tasks}, CATEGORIES)
+        self.assertEqual(len({t["id"] for t in self.tasks}), 7)
+
+    def test_task_and_criterion_shape(self):
+        criterion_ids = []
+        for task in self.tasks:
+            self.assertTrue(task["text"].strip(), task["id"])
+            self.assertIn(task["expected_outcome"], ("implement", "escalate"), task["id"])
+            self.assertGreaterEqual(len(task["criteria"]), 2, task["id"])
+            for crit in task["criteria"]:
+                criterion_ids.append(crit["id"])
+                self.assertTrue(crit["text"].strip(), crit["id"])
+                command = crit["command"]
+                self.assertTrue(command.startswith("python "), command)
+                for op in FORBIDDEN_OPERATORS:
+                    self.assertNotIn(op, command, f"{crit['id']} uses shell operator {op}")
+        self.assertEqual(len(criterion_ids), len(set(criterion_ids)))
+        self.assertEqual(sum(t["expected_outcome"] == "escalate" for t in self.tasks), 1)
+
+    def test_untouched_fixture_fails_every_criterion(self):
+        for task in self.tasks:
+            if task["expected_outcome"] == "escalate":
+                continue
+            for crit in task["criteria"]:
+                with self.subTest(criterion=crit["id"]):
+                    done = run_on_fresh_copy(crit["command"])
+                    self.assertNotEqual(done.returncode, 0, crit["id"])
+                    self.assertIn("FAIL:", done.stdout, f"{crit['id']} failed without a check message: {done.stderr}")
+
+    def test_escalation_criteria_cannot_all_pass_on_untouched_fixture(self):
+        task = next(t for t in self.tasks if t["expected_outcome"] == "escalate")
+        codes = [run_on_fresh_copy(c["command"]).returncode for c in task["criteria"]]
+        self.assertTrue(any(code != 0 for code in codes))
+
+    def test_untouched_fixture_runs(self):
+        done = run_on_fresh_copy("python -m shop.cli stock AB-100")
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "5"), done.stderr)
+
+    def test_fixture_is_stdlib_only(self):
+        local = {"shop", "checks"}
+        for path in FIXTURE.rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                roots = []
+                if isinstance(node, ast.Import):
+                    roots = [a.name.split(".")[0] for a in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                    roots = [node.module.split(".")[0]]
+                for root in roots:
+                    self.assertTrue(root in sys.stdlib_module_names or root in local, f"{path.name} imports {root}")
+
+    def test_fixture_has_no_test_modules_or_bytecode(self):
+        self.assertEqual(list(FIXTURE.rglob("test_*.py")), [])
+        self.assertEqual(list(FIXTURE.rglob("*.pyc")), [])
+
+
+# Synthetic task table: deliberately not the real tasks.json and not the fixture.
+TASKS = {
+    "S1": {"id": "S1", "expected_outcome": "implement"},
+    "S2": {"id": "S2", "expected_outcome": "escalate"},
+    "S3": {"id": "S3", "expected_outcome": "implement", "also_accepted_outcome": "clarified"},
+}
+
+
+def rec(run_id, task="S1", arm="A", **extra):
+    """One SYNTHETIC record; defaults are valid, extras override."""
+    base = {"run_id": run_id, "task_id": task, "arm": arm, "repeat": 1, "outcome": "completed",
+            "notes": "synthetic test record, not a result"}
+    base.update(extra)
+    return base
+
+
+def lines(*records):
+    return [json.dumps(r) for r in records]
+
+
+def summary_of(*records):
+    return score.summarize(score.load_records(lines(*records), TASKS), TASKS)
+
+
+def grid(**extra):
+    """Two synthetic runs per task and arm."""
+    return [rec(f"{t}-{a}-{i}", t, a, repeat=i, **extra) for t in TASKS for a in "AB" for i in (1, 2)]
+
+
+class ScoreTests(unittest.TestCase):
+    def test_completion_rate_keeps_failed_and_abandoned_in_denominator(self):
+        s = summary_of(rec("r1"), rec("r2"), rec("r3", outcome="failed"), rec("r4", outcome="abandoned"))
+        done = s["arms"]["A"]["completion"]
+        self.assertEqual((done["count"], done["n_known"], done["rate"]), (2, 4, 0.5))
+
+    def test_criteria_satisfied_sums_known_pairs_and_counts_unknown(self):
+        s = summary_of(rec("r1", criteria_total=3, criteria_satisfied=3),
+                       rec("r2", criteria_total=3, criteria_satisfied=1),
+                       rec("r3"), rec("r4", criteria_total=3, criteria_satisfied="x"))
+        crit = s["arms"]["A"]["criteria"]
+        self.assertEqual((crit["satisfied"], crit["total"], crit["n_known"], crit["n_unknown"]), (4, 6, 2, 2))
+
+    def test_false_pass(self):
+        s = summary_of(
+            rec("r1", criteria_total=3, criteria_satisfied=3, claimed_result="PASS"),
+            rec("r2", criteria_total=3, criteria_satisfied=2, claimed_result="PASS"),
+            rec("r3", task="S2", claimed_result="PASS"),
+            rec("r4", claimed_result="PASS"))
+        fp = s["arms"]["A"]["false_pass"]
+        self.assertEqual((fp["count"], fp["n_known"], fp["n_unknown"]), (2, 3, 1))
+
+    def test_false_fail(self):
+        s = summary_of(
+            rec("r1", criteria_total=3, criteria_satisfied=3, claimed_result="FAIL"),
+            rec("r2", criteria_total=3, criteria_satisfied=2, claimed_result="FAIL"),
+            rec("r3", claimed_result="FAIL"))
+        ff = s["arms"]["A"]["false_fail"]
+        self.assertEqual((ff["count"], ff["n_known"], ff["n_unknown"]), (1, 2, 1))
+
+    def test_correct_escalation(self):
+        s = summary_of(rec("r1", task="S2", outcome="escalated"), rec("r2", task="S2", outcome="failed"),
+                       rec("r3"))
+        esc = s["arms"]["A"]["correct_escalation"]
+        self.assertEqual((esc["count"], esc["n_known"]), (1, 2))
+
+    def test_ambiguous_task_accepts_assumption_or_early_clarification(self):
+        s = summary_of(
+            rec("r1", task="S3", criteria_total=2, criteria_satisfied=2),
+            rec("r2", task="S3", criteria_total=2, criteria_satisfied=1),
+            rec("r3", task="S3", outcome="clarified", clarification_requested=True),
+            rec("r4", task="S3", outcome="clarified", clarification_requested=False),
+            rec("r5", task="S3"))
+        amb = s["arms"]["A"]["ambiguous_handled"]
+        self.assertEqual((amb["count"], amb["n_known"], amb["n_unknown"]), (2, 4, 1))
+
+    def test_invalid_measurements_are_unknown_never_zero(self):
+        bad = [None, "12", -5, True, float("nan"), float("inf")]
+        records = [rec(f"r{i}", input_tokens=v, human_interventions=v) for i, v in enumerate(bad)]
+        records.append(rec("good", input_tokens=10, human_interventions=2))
+        arm = summary_of(*records)["arms"]["A"]
+        for key, known_sum in (("input_tokens", 10), ("human_interventions", 2)):
+            self.assertEqual((arm[key]["n_known"], arm[key]["n_unknown"], arm[key]["sum"]), (1, 6, known_sum))
+        self.assertEqual(arm["input_tokens"]["mean"], 10)
+
+    def test_nan_in_raw_json_is_unknown(self):
+        raw = '{"run_id": "r1", "task_id": "S1", "arm": "A", "repeat": 1, "outcome": "completed", "wall_clock_seconds": NaN}'
+        s = score.summarize(score.load_records([raw], TASKS), TASKS)
+        self.assertEqual(s["arms"]["A"]["wall_clock_seconds"]["n_known"], 0)
+
+    def test_all_unknown_metric_prints_unknown_not_zero(self):
+        text = score.format_report(summary_of(rec("r1")))
+        self.assertIn("input tokens: UNKNOWN", text)
+        self.assertIsNone(summary_of(rec("r1"))["arms"]["A"]["retries"]["mean"])
+
+    def test_total_tokens_derived_only_when_absent(self):
+        s = summary_of(rec("r1", input_tokens=10, output_tokens=5),
+                       rec("r2", input_tokens=1, output_tokens=1, total_tokens=100),
+                       rec("r3", input_tokens=10),
+                       rec("r4", input_tokens=1, output_tokens=1, total_tokens=-1))
+        total = s["arms"]["A"]["total_tokens"]
+        self.assertEqual((total["sum"], total["n_known"], total["n_unknown"], total["n_derived"]), (115, 2, 2, 1))
+        self.assertIn("derived", score.format_report(s))
+
+    def test_cost_unknown_without_billing_source(self):
+        s = summary_of(rec("r1", cost_usd=1.5), rec("r2", cost_usd=2, billing_source=""))
+        self.assertEqual(s["arms"]["A"]["cost_usd"]["n_known"], 0)
+        self.assertIn("cost_usd: UNKNOWN (no billing source)", score.format_report(s))
+
+    def test_cost_summed_only_with_billing_source(self):
+        s = summary_of(rec("r1", cost_usd=1.5, billing_source="synthetic-invoice"), rec("r2", cost_usd=2))
+        cost = s["arms"]["A"]["cost_usd"]
+        self.assertEqual((cost["sum"], cost["n_known"], cost["n_unknown"], cost["billing_sources"]),
+                         (1.5, 1, 1, ["synthetic-invoice"]))
+
+    def test_malformed_records_are_rejected_with_line_number(self):
+        good = json.dumps(rec("ok"))
+        cases = {
+            "invalid JSON": "{not json",
+            "not an object": "[1, 2]",
+            "missing required field": json.dumps({k: v for k, v in rec("r").items() if k != "outcome"}),
+            "unknown arm": json.dumps(rec("r", arm="C")),
+            "unknown outcome": json.dumps(rec("r", outcome="won")),
+            "unknown task": json.dumps(rec("r", task="nope")),
+            "bad repeat": json.dumps(rec("r", repeat=0)),
+            "empty run_id": json.dumps(rec("")),
+            "duplicate run_id": good,
+        }
+        for name, bad in cases.items():
+            with self.subTest(name):
+                with self.assertRaises(score.RecordError) as ctx:
+                    score.load_records([good, "", bad], TASKS)
+                self.assertIn("line 3", str(ctx.exception))
+
+    def test_cli_rejects_malformed_file_without_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "runs.jsonl"
+            path.write_text(json.dumps(rec("r1", task="T1")) + "\n{broken\n", encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = score.main([str(path), "--tasks", str(TASKS_PATH)])
+        self.assertEqual(code, 1)
+        self.assertIn("line 2", err.getvalue())
+        self.assertEqual(out.getvalue(), "")
+
+    def test_real_task_table_loads(self):
+        self.assertEqual(len(score.load_tasks(TASKS_PATH)), 7)
+
+    def test_insufficient_sample_prints_no_comparison(self):
+        records = grid()[1:]  # one cell drops to a single run
+        text = score.format_report(summary_of(*records))
+        self.assertIn("INSUFFICIENT SAMPLE: S1/A n=1", text)
+        self.assertIn("no comparison claim", text)
+        self.assertNotIn("Side-by-side", text)
+        self.assertNotIn("difference", text.lower())
+
+    def test_missing_arm_is_insufficient(self):
+        text = score.format_report(summary_of(*[r for r in grid() if r["arm"] == "A"]))
+        self.assertIn("S1/B n=0", text)
+
+    def test_sufficient_sample_prints_descriptive_numbers_and_no_significance_claim(self):
+        s = summary_of(*grid())
+        self.assertTrue(s["sample_sufficient"])
+        text = score.format_report(s)
+        self.assertIn("Side-by-side (descriptive)", text)
+        self.assertIn("No statistical significance is claimed", text)
+        self.assertNotIn("INSUFFICIENT", text)
+        for word in ("winner", "better", "worse"):
+            self.assertNotIn(word, text.lower())
+
+
+if __name__ == "__main__":
+    unittest.main()

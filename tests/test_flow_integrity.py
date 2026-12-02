@@ -57,18 +57,21 @@ def make_env(tmp, extra_caps=(), skip=()):
         path = skill(cid)
         c = {"id": cid, "name": cid, "type": "methodology", "kind": "skill", "mandatory": True, "status": "resolved", "roles": roles,
              "categories": cats, "location": {"kind": "file", "path": str(path), "name": cid}, "preload_name": cid,
-             "pinned_sha256": sha(path), "limitations": "test"}
+             "pinned_sha256": sha(path), "limitations": "test",
+             "observation": "unknown: test fixture", "application": "unknown: test fixture"}
         c.update(kw)
         return c
     caps = [
         {"id": "infra", "name": "infra", "type": "infrastructure", "mandatory": True, "status": "resolved",
          "categories": ["backend", "frontend", "fullstack", "infrastructure", "documentation"], "roles": ["planner", "worker", "verifier"],
-         "probes": [{"name": "up", "kind": "command", "argv": [__import__("sys").executable, "-c", "print('up')"], "expect": "^up"}], "limitations": "test"},
+         "probes": [{"name": "up", "kind": "command", "argv": [__import__("sys").executable, "-c", "print('up')"], "expect": "^up"}], "limitations": "test",
+         "observation": "unknown: test fixture", "application": "unknown: test fixture"},
         cap("m-base", ["worker", "verifier"], ["backend", "frontend", "infrastructure"]),
         cap("m-front", ["worker"], ["frontend"]),
         cap("m-adhd", ["planner"], "*", trigger={"fact": "adhd_trigger"}),
         {"id": "m-missing", "name": "m-missing", "type": "methodology", "kind": "skill", "mandatory": True, "status": "unresolved",
-         "unresolved_reason": "test: no source", "roles": ["worker"], "categories": ["documentation"], "limitations": "test"},
+         "unresolved_reason": "test: no source", "roles": ["worker"], "categories": ["documentation"], "limitations": "test",
+         "observation": "unknown: test fixture", "application": "unknown: test fixture"},
         *extra_caps,
     ]
     reg = tmp / "registry.json"

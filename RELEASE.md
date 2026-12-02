@@ -1,6 +1,41 @@
 # CouncilFlow release
 
-## Current-checkout release candidate
+## Release contract (authoritative)
+
+This section wins over every older section below on the current release line,
+the package identity and the verification status.
+
+**Current line.** The 2.x Claude Code plugin under `plugins/councilflow/`, invoked
+as `/councilflow:flow <task>` (Lead, Planner, Worker, Verifier). Codex support
+for 2.x is not implemented.
+
+**Package identity.** `plugins/councilflow/.claude-plugin/plugin.json` is the
+single source of truth: name `councilflow`, version `2.2.0`, license `MIT`
+(matching the `LICENSE` file). By Owner decision the package version follows the
+2.x workflow contract line (previously `0.1.0`).
+
+**Archive.** `dist/councilflow-claude-plugin.zip` with sibling
+`dist/councilflow-claude-plugin.zip.sha256`, built by
+`python tools/build_claude_plugin.py build` from `plugins/councilflow/`.
+
+**v1 (frozen legacy).** The Codex skill `$council-flow`, archive
+`dist/council-flow.zip` built by `python tools/build_release.py`. It is kept
+unchanged; the 2.x plugin imports its semantic router.
+
+**Verification status.** Offline suites only: `python -m unittest discover -s tests -v`,
+including `tests/test_flow_*.py` and `tests/test_claude_plugin.py`. Live host
+behaviour is only what `docs/councilflow-2.0.md` (Status and evidence) records:
+real `claude -p "/councilflow:flow ..."` runs ended verified, and two ended
+escalated. Not proven: full-stack and pixel bundles run live, Headroom
+compression inside a live run, skill application, and any cost saving.
+`plugins/councilflow/skills/flow/scripts/cf.py` checks that `rendered_evidence`
+and `parallel_evidence` are present, not where they came from.
+
+**Known limitations.** CouncilFlow is instruction-based and not a sandbox. The
+dispatch nonce is correlation, not authentication, and roles are not
+authenticated: anyone who can edit the run directory can bypass the checks.
+
+## v1 Codex-native release candidate (frozen legacy; superseded as current line by the contract above)
 
 The documentation-maintenance rebuild is verified in
 `reports/documentation-release-sync/package-verification.json` (outside the ZIP).
@@ -74,10 +109,11 @@ with seven E-checks PASS and E1/E2/E4 UNVERIFIED. Live Codex and Claude
 Code/xKiro adapter compatibility remains LIVE_UNVERIFIED. No new hook or live
 trial is claimed. See the packaged efficiency reference for explicit CLI use.
 
-## Historical Claude Code plugin package (feature/claude-code-plugin)
+## Historical Claude Code plugin package (feature/claude-code-plugin; superseded by the 2.x contract above)
 
-The current release scope is Codex-native. The historical plugin source and ZIP
-are records of a possible Claude Code extension. Historical package:
+This section is the historical record of the earlier `/councilflow:run` v1 plugin
+package. v1 is frozen and the current 2.x contract is the first section above.
+Historical package:
 `dist/councilflow-claude-plugin.zip` with sibling `.sha256`, built
 deterministically by `python tools/build_claude_plugin.py build` from
 `plugins/councilflow/`. Verified offline: `claude plugin validate`, plugin

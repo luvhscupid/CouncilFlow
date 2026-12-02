@@ -221,7 +221,8 @@ class BundleTests(CapCase):
         self.reg_edit(lambda r: r["capabilities"].append({
             "id": "m-tw", "name": "m-tw", "type": "methodology", "kind": "skill", "mandatory": True, "status": "resolved",
             "roles": ["worker"], "categories": ["backend"], "trigger": {"keywords": "tailwind"}, "variant": "tailwind",
-            "location": {"kind": "file", "path": str(path), "name": "m-tw"}, "preload_name": "m-tw", "pinned_sha256": sha(path), "limitations": "t"}))
+            "location": {"kind": "file", "path": str(path), "name": "m-tw"}, "preload_name": "m-tw", "pinned_sha256": sha(path), "limitations": "t",
+            "observation": "unknown: test fixture", "application": "unknown: test fixture"}))
         (self.tmp / "agents" / "flow-worker-tailwind.md").write_text(
             "---\nname: flow-worker-tailwind\ntools: Read\nskills:\n  - m-base\n  - m-tw\n---\nbody\n", encoding="utf-8")
         self.criteria = [{"id": "AC1", "text": "script output uses tailwind class names", "command": "python -c \"pass\""}]
@@ -394,7 +395,8 @@ class BundleTests(CapCase):
     def test_verifier_bundle_requirements_and_rendered_evidence(self):
         self.reg_edit(lambda r: r["capabilities"].append({
             "id": "m-browser", "name": "m-browser", "type": "methodology", "kind": "requirement", "mandatory": True, "status": "resolved",
-            "roles": ["verifier"], "categories": ["backend"], "requirement": "rendered_evidence", "limitations": "test"}))
+            "roles": ["verifier"], "categories": ["backend"], "requirement": "rendered_evidence", "limitations": "test",
+            "observation": "unknown: test fixture", "application": "unknown: test fixture"}))
         nonce = self.to_verifier()
         self.verdict_file(1, nonce=nonce)
         self.assertIn("rendered_evidence", self.end_verified()[2])
@@ -560,7 +562,8 @@ class MemoryProbeTests(CapCase):
     def test_preflight_blocks_when_the_memory_probe_fails(self):
         self.reg_edit(lambda r: r["capabilities"].append(
             {"id": "mem", "name": "mem", "type": "infrastructure", "mandatory": True, "status": "resolved", "categories": ["backend"],
-             "roles": ["worker"], "probes": [{"name": "fresh", "kind": "memory_status_file"}], "limitations": "t"}))
+             "roles": ["worker"], "probes": [{"name": "fresh", "kind": "memory_status_file"}], "limitations": "t",
+             "observation": "unknown: test fixture", "application": "unknown: test fixture"}))
         self.classify()
         code, out, _ = self.s3("preflight", self.dir, "--repo-root", self.repo)
         self.assertEqual(code, 2)
