@@ -1022,6 +1022,10 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict]) -> dict:
                 elif code != 0:
                     row["reason"] = f"inconclusive: the control run on the unreverted copy exited {code}, not 0"
             rows.append(row)
+        # bytecode the control run wrote would outlive a same-second, same-size revert (pyc checks mtime+size only)
+        for cache in [p for p in copy.rglob("__pycache__") if p.is_dir() and not p.is_symlink()]:
+            if cache.resolve().is_relative_to(copy.resolve()):  # never follow a symlink out of the copy
+                shutil.rmtree(cache, ignore_errors=True)
         for f, content in old.items():
             t = copy / f
             if not t.parent.resolve().is_relative_to(copy.resolve()):  # a symlinked directory must not lead outside the copy
