@@ -774,6 +774,18 @@ class HostEvidenceTests(CapCase):
         self.assertEqual(cf.host_evidence(self.tmp, "worker", 1, log, occurrence=1)["agent_id"], "first")
         self.assertEqual(cf.host_evidence(self.tmp, "worker", 2, log)["agent_id"], "second")
 
+    def test_f8_a_dispatch_is_matched_by_agent_id_before_log_line(self):
+        for n in (1, 2):
+            jdump(self.tmp / f"bundle-worker-a{n}.json", {"task_id": "T", "agent": "flow-worker", "preload_manifest": ["s"], "capabilities": []})
+        one = "[Agent: councilflow:flow-worker] Preloaded skill 's'\n[API REQUEST] x source=agent:custom:councilflow:flow-worker\n"
+        log = lambda i: one + f"agent_completion agentId={i} agentType=councilflow:flow-worker\n"
+        first = cf.host_evidence(self.tmp, "worker", 1, log("first"))
+        second = cf.host_evidence(self.tmp, "worker", 2, log("second"))  # its own new log: same line, another agent
+        self.assertEqual((second["agent_id"], second["log_line"]), ("second", first["log_line"]))
+        (self.tmp / "host-evidence-worker-a2.json").unlink()
+        with self.assertRaisesRegex(ValueError, "already recorded"):  # attempt 1's dispatch, moved down one line
+            cf.host_evidence(self.tmp, "worker", 2, "unrelated\n" + log("first"))
+
     def test_no_dispatch_of_that_agent_in_the_log_is_an_error_not_a_pass(self):
         self.bundle_for("flow-worker-frontend", ["x"])
         log = self.tmp / "debug.log"

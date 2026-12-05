@@ -52,6 +52,15 @@ asks for `--occurrence` when two dispatches are free; benchmark rescoring puts t
 workspace last on the import path; redaction handles quoted values and URL passwords
 with `/`, and leaves `*_TOKENS` counts and `*_SOCK` paths alone.
 
+**Third review (of b0e4a7d).** `start-snapshot.json` (HEAD, plus hashes of only the files
+that differ from it, plus ignored paths) replaces `untracked.json`: a listed file unchanged
+since `cf.py start` is refused, and one that already differed from the base cannot
+discriminate merely by being reverted. Case-only renames and submodule paths are refused; a
+`--base` that is not a commit exits 2 without writing a mutation file; host evidence matches
+by agent id, then log line; redaction covers secrets nested in quoted values and escaped
+quotes. A URL password containing a raw `/` (invalid per RFC 3986) is no longer redacted,
+so `host:port/path@x` URLs stay intact.
+
 **Custom registries.** Since 2.2 every capability in `capabilities.json` needs
 `observation` and `application`: each names its evidence source or says
 `unknown: <reason>`. A registry written for 2.1 is rejected with a message naming

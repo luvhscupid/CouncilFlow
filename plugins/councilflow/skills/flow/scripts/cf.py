@@ -945,33 +945,34 @@ def _git(root: Path, *args) -> subprocess.CompletedProcess:
 
 
 def start_snapshot(cwd: Path) -> dict | None:
-    """The working tree as `cf.py start` found it, before any Worker ran: a sha256 for every tracked, staged and untracked
-    file, plus ignored paths by name (whole ignored directories collapsed). The mutation check uses it to tell the Worker's
-    change from state that was already there. None outside a git repository."""
+    """The working tree as `cf.py start` found it, before any Worker ran: the HEAD commit, a sha256 (None if deleted) for
+    every file that differed from it (staged, edited, untracked), and ignored paths by name (ignored directories
+    collapsed). Every other file equals HEAD, so it costs nothing to record. None outside a git repository."""
     try:
         top = _git(cwd, "rev-parse", "--show-toplevel")
         if top.returncode != 0:
             return None
         root = Path(top.stdout.decode("utf-8", "replace").strip()).resolve()
-        listed = _git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+        head = _git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+        head = head.stdout.decode().strip() if head.returncode == 0 else None
+        changed = _git(root, "diff", "--name-only", "--no-renames", "-z", "HEAD", "--") if head else \
+            _git(root, "ls-files", "--cached", "-z")  # no commit yet: everything staged differs
+        untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
         ignored = _git(root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
     except OSError:
         return None
-    if listed.returncode != 0 or ignored.returncode != 0:
+    if any(r.returncode != 0 for r in (changed, untracked, ignored)):
         return None
-    files = {}
-    # shortcut: hashes every non-ignored file once per run; slow on huge trees. Upgrade to git's stat cache if needed.
-    for n in sorted(set(listed.stdout.decode("utf-8", "replace").split("\0")) - {""}):
-        p = root / n
-        files[n] = file_sha(p) if p.is_file() and not p.is_symlink() else None  # None: a submodule, symlink or deleted file
-    return {"schema": "cf-start-snapshot-1", "root": str(root), "files": files,
+    names = {n for r in (changed, untracked) for n in r.stdout.decode("utf-8", "replace").split("\0") if n}
+    files = {n: file_sha(root / n) if (root / n).is_file() and not (root / n).is_symlink() else None for n in sorted(names)}
+    return {"schema": "cf-start-snapshot-2", "root": str(root), "head": head, "files": files,
             "ignored": sorted(n for n in ignored.stdout.decode("utf-8", "replace").split("\0") if n)}
 
 
 def _snapshot_for(d: Path, repo) -> dict | None:
     """start-snapshot.json when it describes this repository root, else None (another root's state proves nothing)."""
     snap = _try(d / "start-snapshot.json")
-    ok = isinstance(snap, dict) and snap.get("schema") == "cf-start-snapshot-1" and isinstance(snap.get("files"), dict) \
+    ok = isinstance(snap, dict) and snap.get("schema") == "cf-start-snapshot-2" and isinstance(snap.get("files"), dict) \
         and isinstance(snap.get("ignored"), list) and all(isinstance(e, str) for e in snap["ignored"]) \
         and os.path.normcase(str(snap.get("root"))) == os.path.normcase(str(Path(repo).resolve()))
     return snap if ok else None
@@ -1035,17 +1036,24 @@ def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict], s
         if (t.read_bytes() if t.is_file() else None) == old[f]:
             return invalid(f"changed file {f!r} does not differ from {base}: it was not changed, does not exist, or the change "
                            "is already committed (then rerun with --base <commit before the change>)")
-        if f in snap_files and snap_files[f] is not None and snap_files[f] == now:
-            return invalid(f"changed file {f!r} is unchanged since `cf.py start`: it differed from {base} before the Worker ran, "
-                           "so it is not the Worker's change")
-        at_start = snap_fold.get(f.casefold())  # a case rename of a pre-existing file is still that file
         base_sha = _sha(old[f]) if old[f] is not None else None
         if snapshot is None:
             if old[f] is None:
                 doubtful.add(f)
-        elif at_start is not None and snap_files[at_start] != base_sha \
-                or any(f == e.rstrip("/") or f.startswith(e.rstrip("/") + "/") for e in snapshot["ignored"]):
-            doubtful.add(f)  # staged, edited, untracked or ignored before the Worker ran
+            continue
+        at_start = snap_fold.get(f.casefold())  # a case rename of a pre-existing file is still that file
+        if at_start is not None:
+            start_sha = snap_files[at_start]
+        elif snapshot.get("head"):  # not listed: the file was exactly as in the start HEAD (or absent from it)
+            h = _git(root, "cat-file", "--filters", f"{snapshot['head']}:./{f}")
+            start_sha = _sha(h.stdout) if h.returncode == 0 else None
+        else:
+            start_sha = None
+        if start_sha == now:  # also a file already deleted (or absent) at start that is still gone
+            return invalid(f"changed file {f!r} is unchanged since `cf.py start`, so it is not the Worker's change "
+                           f"(if the change was committed before the run started, rerun with --base)")
+        if start_sha != base_sha or any(f == e.rstrip("/") or f.startswith(e.rstrip("/") + "/") for e in snapshot["ignored"]):
+            doubtful.add(f)  # staged, edited, untracked, ignored or committed differently before the Worker ran
     try:
         res = _probe_copy(root, old, criteria, doubtful)
     except Exception as exc:  # an ordinary failure is recorded, never counted as a probe that ran; it still needs a guard
@@ -1460,7 +1468,7 @@ def host_evidence(d: Path, role: str, attempt: int, log_text: str, occurrence: i
         raise ValueError(f"the debug log shows no dispatch of {agent}")
     # a dispatch already recorded for another attempt of this role is that attempt's evidence, never this one's
     # the same dispatch: equal agent ids when both are known; otherwise the same opening log line (the id appears only once
-    # a dispatch completes). Across different log files a line number alone can collide or shift: then pass --occurrence.
+    # a dispatch completes). Across different log files a line number alone can collide: that is refused, never guessed.
     records = [(f.name, h) for f in d.glob(f"host-evidence-{role}-a*.json")
                if f.name != f"host-evidence-{role}-a{attempt}.json" and (h := _load_or_empty(f))]
 
@@ -1472,8 +1480,9 @@ def host_evidence(d: Path, role: str, attempt: int, log_text: str, occurrence: i
         return None
     if occurrence:
         run_ = runs[occurrence - 1]
-        if claimed_by(run_):
-            raise ValueError(f"dispatch {occurrence} of {agent} is already recorded in {claimed_by(run_)}")
+        if claimed_by(run_):  # a line match without ids cannot be told from reuse: fail closed
+            raise ValueError(f"dispatch {occurrence} of {agent} is already recorded in {claimed_by(run_)}; if that "
+                             "was another log file, re-record the earlier attempt from a log that shows its agent id")
     else:
         free = [r for r in runs if not claimed_by(r)]
         if not free:

@@ -73,7 +73,9 @@ class ExecCase(Flow):
         git("init", "-q")
         git("add", ".")
         git("commit", "-q", "-m", "base")
-        for name, text in (worker_files or {"calc.py": "def add(a, b):\n    return a + b\n"}).items():
+        worker = worker_files or {"calc.py": "def add(a, b):\n    return a + b\n"}
+        self.pre_worker = [(repo / n, (repo / n).read_bytes() if (repo / n).is_file() else None) for n in worker]
+        for name, text in worker.items():
             (repo / name).write_text(text, encoding="utf-8")
         return repo
 

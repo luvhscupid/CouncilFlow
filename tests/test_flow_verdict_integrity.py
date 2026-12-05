@@ -411,6 +411,7 @@ class ChangedFilesTests(Flow):
         git("init", "-q")
         git("add", ".")
         git("commit", "-q", "-m", "base")
+        self.pre_worker = [(repo / "calc.py", (repo / "calc.py").read_bytes())]
         (repo / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(repo)  # `check` runs the criterion commands from the invoking directory
