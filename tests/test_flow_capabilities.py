@@ -221,7 +221,8 @@ class BundleTests(CapCase):
         self.reg_edit(lambda r: r["capabilities"].append({
             "id": "m-tw", "name": "m-tw", "type": "methodology", "kind": "skill", "mandatory": True, "status": "resolved",
             "roles": ["worker"], "categories": ["backend"], "trigger": {"keywords": "tailwind"}, "variant": "tailwind",
-            "location": {"kind": "file", "path": str(path), "name": "m-tw"}, "preload_name": "m-tw", "pinned_sha256": sha(path), "limitations": "t"}))
+            "location": {"kind": "file", "path": str(path), "name": "m-tw"}, "preload_name": "m-tw", "pinned_sha256": sha(path), "limitations": "t",
+            "observation": "unknown: test fixture", "application": "unknown: test fixture"}))
         (self.tmp / "agents" / "flow-worker-tailwind.md").write_text(
             "---\nname: flow-worker-tailwind\ntools: Read\nskills:\n  - m-base\n  - m-tw\n---\nbody\n", encoding="utf-8")
         self.criteria = [{"id": "AC1", "text": "script output uses tailwind class names", "command": "python -c \"pass\""}]
@@ -394,7 +395,8 @@ class BundleTests(CapCase):
     def test_verifier_bundle_requirements_and_rendered_evidence(self):
         self.reg_edit(lambda r: r["capabilities"].append({
             "id": "m-browser", "name": "m-browser", "type": "methodology", "kind": "requirement", "mandatory": True, "status": "resolved",
-            "roles": ["verifier"], "categories": ["backend"], "requirement": "rendered_evidence", "limitations": "test"}))
+            "roles": ["verifier"], "categories": ["backend"], "requirement": "rendered_evidence", "limitations": "test",
+            "observation": "unknown: test fixture", "application": "unknown: test fixture"}))
         nonce = self.to_verifier()
         self.verdict_file(1, nonce=nonce)
         self.assertIn("rendered_evidence", self.end_verified()[2])
@@ -560,7 +562,8 @@ class MemoryProbeTests(CapCase):
     def test_preflight_blocks_when_the_memory_probe_fails(self):
         self.reg_edit(lambda r: r["capabilities"].append(
             {"id": "mem", "name": "mem", "type": "infrastructure", "mandatory": True, "status": "resolved", "categories": ["backend"],
-             "roles": ["worker"], "probes": [{"name": "fresh", "kind": "memory_status_file"}], "limitations": "t"}))
+             "roles": ["worker"], "probes": [{"name": "fresh", "kind": "memory_status_file"}], "limitations": "t",
+             "observation": "unknown: test fixture", "application": "unknown: test fixture"}))
         self.classify()
         code, out, _ = self.s3("preflight", self.dir, "--repo-root", self.repo)
         self.assertEqual(code, 2)
@@ -730,6 +733,58 @@ class HostEvidenceTests(CapCase):
         self.assertEqual(sorted(rec["unexpected"]), ["antislop:antislop", "antislop:antislop-code", "ponytail:ponytail"])
         loaded = {c["id"]: c["evidence"]["loaded"] for c in jload(self.dir / "bundle-worker-a1.json")["capabilities"]}
         self.assertEqual(loaded["never-preloaded"], "not_observed")
+
+    def test_a_later_attempt_never_inherits_an_earlier_dispatch(self):
+        """F7: attempt 1 has preload evidence, attempt 2 has no dispatch in the log; attempt 2 must stay unknown."""
+        manifest = sorted(["andrej-karpathy-skills:karpathy-guidelines", "antislop:antislop", "antislop:antislop-code", "ponytail:ponytail"])
+        self.bundle_for("flow-worker", manifest)
+        b = jload(self.dir / "bundle-worker-a1.json")
+        jdump(self.dir / "bundle-worker-a2.json", {**b, "attempt": 2})
+        jdump(self.dir / "packet-a2.json", {**jload(self.dir / "packet-a1.json"), "attempt": 2})
+        log = self.tmp / "debug.log"
+        log.write_text(self.LOG, encoding="utf-8")
+        self.assertEqual(run("host-evidence", self.dir, "--role", "worker", "--attempt", 1, "--debug-log", log)[0], 0)
+        for extra in ((), ("--occurrence", 1)):
+            code, _, err = run("host-evidence", self.dir, "--role", "worker", "--attempt", 2, "--debug-log", log, *extra)
+            self.assertEqual(code, 2, extra)
+            self.assertIn("host-evidence-worker-a1.json", err)
+        self.assertFalse((self.dir / "host-evidence-worker-a2.json").exists())
+        # a second dispatch in the log is attempt 2's own evidence, and recording attempt 1 again stays idempotent
+        log.write_text(self.LOG + self.LOG.replace("claude-sonnet-5-5", "claude-opus-5-5"), encoding="utf-8")
+        self.assertEqual(run("host-evidence", self.dir, "--role", "worker", "--attempt", 2, "--debug-log", log)[0], 0)
+        rec = jload(self.dir / "host-evidence-worker-a2.json")
+        self.assertEqual((rec["occurrence"], rec["effective_model"]), (2, "claude-opus-5-5"))
+        code, _, err = run("host-evidence", self.dir, "--role", "worker", "--attempt", 1, "--debug-log", log, "--occurrence", 1)
+        self.assertEqual(code, 0, err)
+
+    def test_r5_a_dispatch_is_keyed_by_its_log_line_and_two_free_dispatches_need_an_occurrence(self):
+        """R5: the agent id appears only once a dispatch completes, so it cannot be the key; picking the last free
+        dispatch would swap attempts recorded out of order."""
+        for n in (1, 2):
+            jdump(self.tmp / f"bundle-worker-a{n}.json", {"task_id": "T", "agent": "flow-worker", "preload_manifest": ["s"], "capabilities": []})
+        one = "[Agent: councilflow:flow-worker] Preloaded skill 's'\n[API REQUEST] x source=agent:custom:councilflow:flow-worker\n"
+        done = lambda i: f"agent_completion agentId={i} agentType=councilflow:flow-worker\n"
+        self.assertIsNone(cf.host_evidence(self.tmp, "worker", 1, one)["agent_id"])  # recorded before it completed
+        with self.assertRaisesRegex(ValueError, "already recorded"):
+            cf.host_evidence(self.tmp, "worker", 2, one + done("abc"))
+        (self.tmp / "host-evidence-worker-a1.json").unlink()
+        log = one + done("first") + one + done("second")
+        with self.assertRaisesRegex(ValueError, r"2 unrecorded dispatches .* pass --occurrence N for attempt 1"):
+            cf.host_evidence(self.tmp, "worker", 1, log)
+        self.assertEqual(cf.host_evidence(self.tmp, "worker", 1, log, occurrence=1)["agent_id"], "first")
+        self.assertEqual(cf.host_evidence(self.tmp, "worker", 2, log)["agent_id"], "second")
+
+    def test_f8_a_dispatch_is_matched_by_agent_id_before_log_line(self):
+        for n in (1, 2):
+            jdump(self.tmp / f"bundle-worker-a{n}.json", {"task_id": "T", "agent": "flow-worker", "preload_manifest": ["s"], "capabilities": []})
+        one = "[Agent: councilflow:flow-worker] Preloaded skill 's'\n[API REQUEST] x source=agent:custom:councilflow:flow-worker\n"
+        log = lambda i: one + f"agent_completion agentId={i} agentType=councilflow:flow-worker\n"
+        first = cf.host_evidence(self.tmp, "worker", 1, log("first"))
+        second = cf.host_evidence(self.tmp, "worker", 2, log("second"))  # its own new log: same line, another agent
+        self.assertEqual((second["agent_id"], second["log_line"]), ("second", first["log_line"]))
+        (self.tmp / "host-evidence-worker-a2.json").unlink()
+        with self.assertRaisesRegex(ValueError, "already recorded"):  # attempt 1's dispatch, moved down one line
+            cf.host_evidence(self.tmp, "worker", 2, "unrelated\n" + log("first"))
 
     def test_no_dispatch_of_that_agent_in_the_log_is_an_error_not_a_pass(self):
         self.bundle_for("flow-worker-frontend", ["x"])

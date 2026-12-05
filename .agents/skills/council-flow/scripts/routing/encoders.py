@@ -46,7 +46,7 @@ class FastEmbedEncoder:
         if not isinstance(model_name, str) or not model_name.strip():
             raise ValueError("FastEmbed model name must be nonempty text")
         self.model_name = model_name
-        self.encoder_id = "fastembed-" + model_name
+        self.encoder_id = "fastembed-" + model_name.replace("/", ".")  # contract ids reject "/"
         self._model = None
 
     def encode(self, text: str) -> tuple[float, ...]:

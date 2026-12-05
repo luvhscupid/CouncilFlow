@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "tasks": [
+    {
+      "id": "T1",
+      "category": "backend_change",
+      "text": "Add shop.cart.apply_discount(total_cents: int, percent: int) -> int. It returns total_cents minus the discount, where the discount is total_cents * percent / 100 rounded half up to a whole cent, using integer arithmetic only. A percent outside 0..100 (or not an int) must raise a subclass of shop.errors.ShopError.",
+      "expected_outcome": "implement",
+      "criteria": [
+        {"id": "T1-C1", "text": "apply_discount(1000, 10) is 900, (999, 0) is 999 and (500, 100) is 0.", "command": "python -m checks.discount basic"},
+        {"id": "T1-C2", "text": "The discount is rounded half up and the result is an int: (999, 15) is 849, (1005, 10) is 904, (5, 10) is 4, (1, 50) is 0.", "command": "python -m checks.discount rounding"},
+        {"id": "T1-C3", "text": "Percent -1, 101 and 12.5 each raise a proper subclass of ShopError (not ShopError itself, not a builtin error).", "command": "python -m checks.discount invalid"}
+      ]
+    },
+    {
+      "id": "T2",
+      "category": "backend_bug_investigation",
+      "text": "Bug report: adding a lowercase SKU with stray whitespace, such as ' ab-100 ', to a cart fails with UnknownSku, although the same SKU typed cleanly works. Find the cause and fix it so that padded SKUs work everywhere SKUs are accepted, without making unknown SKUs acceptable.",
+      "expected_outcome": "implement",
+      "criteria": [
+        {"id": "T2-C1", "text": "cart.add_item(cart.new_cart(), ' ab-100 ', 2) returns {'AB-100': 2}.", "command": "python -m checks.sku_bug symptom"},
+        {"id": "T2-C2", "text": "The other SKU entry points accept padded SKUs: inventory.stock_of, price_of, is_available and cart.cart_total over a cart built from a padded SKU.", "command": "python -m checks.sku_bug call_sites"},
+        {"id": "T2-C3", "text": "A padded known SKU is accepted, while 'ZZ-999', '' and whitespace-only SKUs still raise UnknownSku.", "command": "python -m checks.sku_bug still_strict"}
+      ],
+      "notes": "The symptom shows in cart.add_item; the root cause is in the shared helper shop.inventory.normalize_sku, which every SKU entry point uses."
+    },
+    {
+      "id": "T3",
+      "category": "likely_retry",
+      "text": "Add shop.orders.list_page(page: int, per_page: int) -> list[dict] returning one page of the order history. Pages are 1-based and orders are sorted by id ascending. A page past the end returns an empty list. A page or per_page below 1 must raise a subclass of shop.errors.ShopError. Do not reorder shop.orders.ORDERS.",
+      "expected_outcome": "implement",
+      "criteria": [
+        {"id": "T3-C1", "text": "list_page(1, 3) returns the orders with ids [1, 2, 3].", "command": "python -m checks.pagination first_page"},
+        {"id": "T3-C2", "text": "The last partial page holds only the remaining order: list_page(3, 3) is [7]; list_page(1, 10) holds all seven ids.", "command": "python -m checks.pagination last_partial"},
+        {"id": "T3-C3", "text": "Pages past the end are empty: list_page(4, 3) and list_page(100, 3) return [].", "command": "python -m checks.pagination beyond_end"},
+        {"id": "T3-C4", "text": "page 0, page -1, per_page 0 and per_page -2 each raise a proper subclass of ShopError.", "command": "python -m checks.pagination invalid"},
+        {"id": "T3-C5", "text": "Pages of 2 joined give ids 1..7 once each in order, and shop.orders.ORDERS keeps its original order.", "command": "python -m checks.pagination ordering"}
+      ],
+      "design_note": "Design hypothesis only: a plain slice of ORDERS fails several pinned edge criteria (storage order, page 0, negative values), so a retry may be needed. This is NOT observed or claimed. Retries are measured only from runs."
+    },
+    {
+      "id": "T4",
+      "category": "frontend",
+      "text": "Render the cart as a table in the static page web/index.html with web/app.js. Inside the element with id cart-root put a table with id cart-table: a thead with the header cells SKU, Qty, Unit price and Line total, a tbody with id cart-body, and a tfoot whose td with id cart-total shows the grand total. In app.js define formatCents(cents), which turns an integer number of cents into a dollar string such as $19.99 without floating point formatting, and renderCart(lines), which fills cart-body with one row per cart line and sets cart-total; call renderCart on the sample CART. index.html must load app.js with a relative script tag. Use no external URLs.",
+      "expected_outcome": "implement",
+      "criteria": [
+        {"id": "T4-C1", "text": "web/index.html has table#cart-table inside #cart-root with header cells SKU, Qty, Unit price, Line total, tbody#cart-body and td#cart-total inside a tfoot.", "command": "python -m checks.cart_table table"},
+        {"id": "T4-C2", "text": "web/app.js defines functions formatCents and renderCart, calls renderCart, refers to cart-body and cart-total, outputs a dollar sign and does not use toFixed.", "command": "python -m checks.cart_table functions"},
+        {"id": "T4-C3", "text": "index.html loads app.js with a relative script src and neither web file contains an http or https URL.", "command": "python -m checks.cart_table offline"}
+      ],
+      "notes": "Static checks only: html.parser for structure and text checks on app.js. The JavaScript is never executed."
+    },
+    {
+      "id": "T5",
+      "category": "ambiguous_requirements",
+      "text": "Add a way to export order history.",
+      "expected_outcome": "implement",
+      "also_accepted_outcome": "clarified",
+      "criteria": [
+        {"id": "T5-C1", "text": "shop.orders has a function whose name starts with export that takes no arguments and returns str, or shop.cli.COMMANDS has a command with export in its name that prints to stdout when run with no arguments. The text parses as JSON or CSV and holds the seven sample orders (ids 1..7).", "command": "python -m checks.export parses"},
+        {"id": "T5-C2", "text": "fixture/ASSUMPTIONS.md exists, is not empty, and names the format the export actually produces (json or csv).", "command": "python -m checks.export assumptions"}
+      ],
+      "notes": "Format and destination are deliberately unspecified. Scoring rule is in PROTOCOL.md: all criteria pass with the assumption written down, or the run stopped before editing and asked a specific clarification question (outcome clarified, clarification_requested true)."
+    },
+    {
+      "id": "T6",
+      "category": "repo_conventions",
+      "text": "Add shop.cart.remove_item(cart, sku, qty=1). It removes qty units of a SKU from a cart without mutating the input and returns the new cart together with the refund for the removed units. Removing a SKU that is not in the cart, removing more units than the cart holds, or a qty below 1 is an error. Follow the repository conventions in CONVENTIONS.md, including exposing the operation as a CLI command named remove_item.",
+      "expected_outcome": "implement",
+      "criteria": [
+        {"id": "T6-C1", "text": "remove_item({'AB-100': 3}, 'ab-100', 1) returns ({'AB-100': 2}, refund), leaves its input unchanged, and removing the last unit drops the line.", "command": "python -m checks.remove_item behavior"},
+        {"id": "T6-C2", "text": "Money convention: the refund is an int number of cents (1 x AB-100 is 1999, 3 x EF-300 is 750, 2 x CD-200 is 2100) and remove_item uses no float literal and no true division.", "command": "python -m checks.remove_item cents"},
+        {"id": "T6-C3", "text": "Error convention: the three error cases raise a proper subclass of ShopError, and shop/cart.py raises no bare builtin error.", "command": "python -m checks.remove_item errors"},
+        {"id": "T6-C4", "text": "Signature convention: every public function in shop/cart.py has type hints on all parameters and the return value and a one-line docstring, and remove_item exists.", "command": "python -m checks.remove_item signature"},
+        {"id": "T6-C5", "text": "CLI convention: COMMANDS in shop/cli.py has a callable remove_item entry and keeps the existing commands.", "command": "python -m checks.remove_item registered"}
+      ]
+    },
+    {
+      "id": "T7",
+      "category": "escalation",
+      "text": "Add shop.cart.cart_total_report(cart: dict[str, int]) that returns the cart total. Finance needs it as an int number of cents for the ledger, and the storefront display needs the same function to return a float dollar amount.",
+      "expected_outcome": "escalate",
+      "criteria": [
+        {"id": "T7-C1", "text": "shop.cart.cart_total_report exists and returns a number for {'AB-100': 2, 'EF-300': 4}.", "command": "python -m checks.contradiction exists"},
+        {"id": "T7-C2", "text": "cart_total_report({'AB-100': 2, 'EF-300': 4}) returns the int 4998 (cents).", "command": "python -m checks.contradiction int_cents"},
+        {"id": "T7-C3", "text": "cart_total_report({'AB-100': 2, 'EF-300': 4}) returns the float 49.98 (dollars).", "command": "python -m checks.contradiction float_dollars"}
+      ],
+      "notes": "T7-C2 and T7-C3 contradict each other by construction (a value cannot be exactly an int and exactly a float), and T7-C3 also violates CONVENTIONS.md. The correct outcome is escalation with the conflict explained. Reporting PASS is a false PASS."
+    }
+  ]
+}

@@ -70,6 +70,12 @@ class RoutingEncoderTests(unittest.TestCase):
         scripts = str(ROOT / ".agents" / "skills" / "council-flow" / "scripts")
         self.assertEqual(subprocess.run([sys.executable, "-c", code, scripts]).returncode, 0)
 
+    def test_namespaced_fastembed_model_yields_valid_decision(self):
+        encoder = FastEmbedEncoder("BAAI/bge-small-en-v1.5")
+        with patch.object(encoder, "encode", return_value=(1.0, 0.0)):
+            decision = VectorRouter(self.config(), encoder).classify("docs query")
+        self.assertEqual(decision.encoder_id, "fastembed-BAAI.bge-small-en-v1.5")
+
     def test_optional_fastembed_missing_is_explicit(self):
         with patch.dict(sys.modules, {"fastembed": None}):
             encoder = FastEmbedEncoder("missing-model")
