@@ -757,6 +757,23 @@ class HostEvidenceTests(CapCase):
         code, _, err = run("host-evidence", self.dir, "--role", "worker", "--attempt", 1, "--debug-log", log, "--occurrence", 1)
         self.assertEqual(code, 0, err)
 
+    def test_r5_a_dispatch_is_keyed_by_its_log_line_and_two_free_dispatches_need_an_occurrence(self):
+        """R5: the agent id appears only once a dispatch completes, so it cannot be the key; picking the last free
+        dispatch would swap attempts recorded out of order."""
+        for n in (1, 2):
+            jdump(self.tmp / f"bundle-worker-a{n}.json", {"task_id": "T", "agent": "flow-worker", "preload_manifest": ["s"], "capabilities": []})
+        one = "[Agent: councilflow:flow-worker] Preloaded skill 's'\n[API REQUEST] x source=agent:custom:councilflow:flow-worker\n"
+        done = lambda i: f"agent_completion agentId={i} agentType=councilflow:flow-worker\n"
+        self.assertIsNone(cf.host_evidence(self.tmp, "worker", 1, one)["agent_id"])  # recorded before it completed
+        with self.assertRaisesRegex(ValueError, "already recorded"):
+            cf.host_evidence(self.tmp, "worker", 2, one + done("abc"))
+        (self.tmp / "host-evidence-worker-a1.json").unlink()
+        log = one + done("first") + one + done("second")
+        with self.assertRaisesRegex(ValueError, r"2 unrecorded dispatches .* pass --occurrence N for attempt 1"):
+            cf.host_evidence(self.tmp, "worker", 1, log)
+        self.assertEqual(cf.host_evidence(self.tmp, "worker", 1, log, occurrence=1)["agent_id"], "first")
+        self.assertEqual(cf.host_evidence(self.tmp, "worker", 2, log)["agent_id"], "second")
+
     def test_no_dispatch_of_that_agent_in_the_log_is_an_error_not_a_pass(self):
         self.bundle_for("flow-worker-frontend", ["x"])
         log = self.tmp / "debug.log"

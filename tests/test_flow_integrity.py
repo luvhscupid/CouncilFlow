@@ -193,6 +193,12 @@ class Flow(RunCase):
         if assess:
             data["command_assessments"] = [{"id": c["id"], "meaningful": meaningful, "reason": "exercises the criterion"}
                                            for c in criteria if "command" in c]
+            mut = self.dir / f"mutation-a{n}.json"
+            if mut.is_file() and json.loads(mut.read_text(encoding="utf-8")).get("status") == "unavailable":
+                # no git here, so nothing shows the command fails without the change: a PASS must say it is a guard
+                for a in data["command_assessments"]:
+                    a.update(regression_guard=True, reason="no git repository, so the mutation check could not run; "
+                                                           "the command guards the criterion")
         jdump(self.dir / f"verdict-a{n}.json", data)
         return data
 
@@ -684,9 +690,12 @@ class MutationGateTests(Flow):
     def test_a_file_new_in_the_change_is_removed_from_the_copy(self):
         repo = self.git_repo({"calc.py": "def add(a, b):\n    return a + b\n", "extra.py": "X = 1\n"})
         new = {"id": "AC3", "text": "extra exists", "command": "python -c \"import extra\""}
-        res = cf.mutation_probe(repo, "HEAD", ["calc.py", "./extra.py"], [new, self.IMPORTS])
+        res = cf.mutation_probe(repo, "HEAD", ["calc.py", "./extra.py"], [new, self.IMPORTS], [])  # start saw no untracked file
         self.assertEqual((res["status"], res["reverted"]), ("ran", ["calc.py", "extra.py"]))
         self.assertEqual([(r["id"], r["discriminates"]) for r in res["criteria"]], [("AC3", True), ("AC2", False)])
+        for before in (None, ["extra.py"]):  # no snapshot, or extra.py was already there: its deletion proves nothing
+            row = cf.mutation_probe(repo, "HEAD", ["calc.py", "extra.py"], [new], before)["criteria"][0]
+            self.assertEqual((row["discriminates"], row["needs_guard"]), (None, True), before)
         self.assertTrue((repo / "extra.py").is_file())
         bad = cf.mutation_probe(repo, "HEAD", ["../outside.py"], [new])
         self.assertEqual(bad["status"], "invalid_report")  # never writes outside the copy, and never `unavailable` (F2)
@@ -713,12 +722,20 @@ class MutationGateTests(Flow):
         self.assertIn("--base", res["reason"])  # the committed-change case still gets the hint
         self.assertIn("pass --base", cf.mutation_probe(repo, "no-such-ref", ["calc.py"], [self.ADD])["reason"])
 
-    def test_no_git_is_unavailable_and_does_not_block(self):
+    def test_no_git_is_unavailable_and_blocks_a_pass_without_regression_guards(self):
         nonce = self.to_verifier()  # the temp dir is not a git repository
         m = self.mutation()
         self.assertEqual((m["status"], m["criteria"]), ("unavailable", []))
         self.assertTrue(m["reason"].strip())
-        self.verdict_file(1, nonce=nonce)
+        # a Worker can cause `unavailable` (core.bare, a deleted .git), so it never counts as evidence (R3)
+        v = self.verdict_file(1, nonce=nonce)
+        for a in v["command_assessments"]:
+            a.pop("regression_guard")
+        jdump(self.dir / "verdict-a1.json", v)
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 2)
+        self.assertIn("the mutation check was unavailable", err)
+        self.verdict_file(1, nonce=nonce)  # the helper guards each command criterion with a reason
         code, _, err = self.end_verified()
         self.assertEqual(code, 0, err)
         ev = json.loads(self.log.read_text(encoding="utf-8").splitlines()[-1])["evidence"]

@@ -71,9 +71,9 @@ where a figure is not reported for a part of the work is UNKNOWN for that metric
   workspace's `checks/`: it copies the pristine checks from this repository's
   `fixture/checks/` into a separate oracle directory, copies the final workspace into
   a separate scoring directory, and runs each pinned criterion with `python -I` and
-  the oracle first on the import path, so an edited, deleted or shadowing `checks`
-  package, `checks.py` or `sitecustomize.py` in the workspace cannot change the
-  score. Both arms are scored by the same oracle (its `oracle_sha256` is printed and
+  the oracle first and the workspace copy last on the import path, so an edited,
+  deleted or shadowing `checks` package, `checks.py`, `sitecustomize.py` or a module
+  named like a standard-library one in the workspace cannot change the score. Both arms are scored by the same oracle (its `oracle_sha256` is printed and
   goes in the run manifest). A missing oracle module or a command outside the pinned
   form stops rescoring with an error; it is never replaced by the workspace's copy.
   The result is written to `criteria_satisfied`. The arm's own claim goes to

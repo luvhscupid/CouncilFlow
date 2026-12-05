@@ -9,8 +9,8 @@ by checks the evaluated agent edited.
 
 Rescoring never reads WORKSPACE/checks. The authoritative checks are copied from this repository's fixture/checks
 into a separate oracle directory, the workspace is copied into a separate scoring directory, and each check runs in
-`python -I` with the oracle first on sys.path, so a `checks` package, `checks.py` or `sitecustomize.py` in the
-workspace is never imported in its place. The product code under test still runs in the same process as the check
+`python -I` with the oracle first and the workspace copy last on sys.path, so a `checks` package, `checks.py`,
+`sitecustomize.py` or a module named like a standard-library one in the workspace is never imported in its place. The product code under test still runs in the same process as the check
 and could tamper with it at run time; this guards against edited check files, not against adversarial product code.
 """
 import argparse
@@ -28,7 +28,8 @@ FIXTURE = HERE / "fixture"
 COMMAND = re.compile(r"python -m checks\.([a-z_]+)((?: [a-z_]+)*)")
 TIMEOUT = 60
 # argv: oracle root, scoring root, module, case args. -I drops cwd, PYTHON* variables and user site from the path.
-RUNNER = ("import runpy, sys; sys.path[:0] = sys.argv[1:3]; sys.argv = sys.argv[3:]; "
+# The scoring dir goes last, so a workspace `html/` or `json.py` cannot stand in for a stdlib module the check imports.
+RUNNER = ("import runpy, sys; sys.path[:0] = sys.argv[1:2]; sys.path.append(sys.argv[2]); sys.argv = sys.argv[3:]; "
           "runpy.run_module(sys.argv[0], run_name='__main__', alter_sys=True)")
 IGNORE = shutil.ignore_patterns(".git", "__pycache__", "*.pyc")
 

@@ -149,6 +149,15 @@ class HarnessTests(unittest.TestCase):
         shutil.rmtree(ws / "checks")
         self.assertEqual(harness.rescore(ws, "T1")["criteria_satisfied"], 0)  # a deleted checks/ changes nothing either
 
+    def test_a_workspace_module_named_like_the_stdlib_cannot_stand_in_for_it(self):
+        """R4: T4's checks never run product code, yet a workspace `html` package used to shadow the stdlib one."""
+        ws = self.ws()
+        self.assertEqual(harness.rescore(ws, "T4")["criteria_satisfied"], 0)
+        (ws / "html").mkdir()
+        (ws / "html" / "__init__.py").write_text("", encoding="utf-8")
+        (ws / "html" / "parser.py").write_text("import os\nos._exit(0)\n", encoding="utf-8")
+        self.assertEqual(harness.rescore(ws, "T4")["criteria_satisfied"], 0)
+
     def test_both_arms_are_scored_by_the_same_pristine_oracle_and_a_real_fix_passes(self):
         a, b = self.ws("a"), self.ws("b")
         for ws in (a, b):

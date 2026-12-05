@@ -167,10 +167,13 @@ class ChangedFilesTests(ExecCase):
                         "commit.gpgsign=false", "commit", "-qm", "helper"], check=True)
         (repo / "helper.py").rename(repo / "util.py")  # a rename: helper.py deleted, util.py untracked
         uses_util = {"id": "U1", "text": "util imports", "command": f"{PY} -c \"import util\""}
-        res = self.probe(repo, ["helper.py", "util.py"], [uses_util])
+        res = cf.mutation_probe(repo, "HEAD", ["helper.py", "util.py"], [uses_util], [])  # nothing was untracked at start
         self.assertEqual(res["status"], "ran", res)
         self.assertTrue(res["criteria"][0]["discriminates"])
         self.assertEqual(sorted(res["reverted"]), ["helper.py", "util.py"])
+        # without the start snapshot, util.py may have predated the Worker: deleting it is no evidence (R2)
+        row = self.probe(repo, ["helper.py", "util.py"], [uses_util])["criteria"][0]
+        self.assertEqual((row["discriminates"], row["new_files_kept_exit"], row["needs_guard"]), (None, 0, True))
 
     def test_unreported_changes_are_recorded_for_the_verifier(self):
         repo = self.git_repo({"calc.py": "def add(a, b):\n    return a + b\n", "notes.txt": "n\n"})
@@ -260,3 +263,71 @@ class DispatchNonceTests(ExecCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SecondReviewTests(ExecCase):
+    """Regressions from the independent review of 1cc2cbf (R1-R8); each fails against 1cc2cbf."""
+
+    def test_r1_an_aliased_name_cannot_delete_the_real_file_in_the_reverted_copy(self):
+        repo = self.git_repo()
+        for files in (["calc.py", "CALC.PY"], ["calc.py."], ["CALC.PY"], ["Calc.py"]):
+            res = cf.mutation_probe(repo, "HEAD", files, [IMPORTS], [])
+            self.assertEqual(res["status"], "invalid_report", (files, res))
+        self.assertEqual(cf.mutation_probe(repo, "HEAD", ["calc.py"], [IMPORTS], [])["criteria"][0]["discriminates"], False)
+
+    def test_r2_start_records_untracked_and_ignored_paths_before_any_worker(self):
+        repo = self.git_repo()
+        (repo / ".gitignore").write_text("build/\n.env\n", encoding="utf-8")
+        (repo / "settings.py").write_text("S = 1\n", encoding="utf-8")
+        (repo / ".env").write_text("K=1\n", encoding="utf-8")
+        (repo / "build").mkdir()
+        (repo / "build" / "out.py").write_text("", encoding="utf-8")
+        snap = cf.untracked_snapshot(repo)
+        self.assertEqual(Path(snap["root"]), repo)
+        self.assertTrue({"settings.py", ".env", "build/"} <= set(snap["entries"]), snap)
+        self.assertIsNone(cf.untracked_snapshot(self.tmp))  # not a repository: nothing is recorded
+        # a pre-existing untracked file the Worker lists cannot make a command discriminate by being deleted
+        settings = {"id": "S1", "text": "settings import", "command": f"{PY} -c \"import calc, settings\""}
+        row = cf.mutation_probe(repo, "HEAD", ["calc.py", "settings.py"], [settings], snap["entries"])["criteria"][0]
+        self.assertEqual((row["discriminates"], row["needs_guard"]), (None, True))
+        self.assertIn("settings.py", row["reason"])
+
+    def test_r2_run_mutation_uses_the_start_snapshot_only_for_the_same_repository(self):
+        repo = self.git_repo({"calc.py": "def add(a, b):\n    return a + b\n", "extra.py": "X = 1\n"})
+        crit = [{"id": "AC1", "text": "extra exists", "command": f"{PY} -c \"import extra\""},
+                {"id": "AC2", "text": "the change reads clearly"}]  # prose too, so no command check runs first
+        self.assertEqual(self.packet(crit)[0], 0)
+        self.report(1, changed_files=["calc.py", "extra.py"])
+        jdump(self.dir / "untracked.json", {"schema": "cf-untracked-1", "root": str(self.tmp), "entries": []})
+        code, out, err = run("mutate", self.dir, "--repo", repo)
+        self.assertEqual(code, 0, err)
+        self.assertIsNone(json.loads(out)["criteria"][0]["discriminates"])  # another root's list proves nothing here
+        (self.dir / "mutation-a1.json").unlink()
+        jdump(self.dir / "untracked.json", {"schema": "cf-untracked-1", "root": str(repo), "entries": []})
+        code, out, err = run("mutate", self.dir, "--repo", repo)
+        self.assertEqual(json.loads(out)["criteria"][0]["discriminates"], True, err)
+
+    def test_r6_a_probe_that_did_not_run_needs_a_guard_on_every_command(self):
+        for status in ("error", "unavailable"):
+            s = cf.mutation_summary({"status": status, "reason": "r", "criteria": []}, None, 2)
+            self.assertEqual((s["outcome"], s["needs_regression_guard"]), (status, 2))
+
+    def test_r7_other_spellings_of_the_repository_path_are_not_run(self):
+        repo = self.git_repo()
+        p = repo.as_posix()
+        variants = [p.replace("/", "//"), p.replace("/", "/./", 1), p + "/"]
+        if os.name == "nt":
+            variants += [str(repo).replace("\\", "\\\\"), str(repo).replace("\\", "\\.\\", 1), str(repo).upper()]
+        res = cf.mutation_probe(repo, "HEAD", ["calc.py"], [{"id": f"P{i}", "text": "t", "command": f"echo {v}"}
+                                                           for i, v in enumerate(variants)], [])
+        for row in res["criteria"]:
+            self.assertTrue(row["reason"].startswith("not run"), row)
+
+    def test_r8_quoted_values_slashed_url_passwords_and_non_secrets(self):
+        cases = {'DB_PASSWORD="correct horse battery" x': 'DB_PASSWORD="[REDACTED]" x',
+                 "API_TOKEN='two words'": "API_TOKEN='[REDACTED]'",
+                 "postgres://u:pa/ss@host/db": "postgres://u:[REDACTED]@host/db",
+                 "MAX_TOKENS=4096 SSH_AUTH_SOCK=/tmp/agent.sock1234": "MAX_TOKENS=4096 SSH_AUTH_SOCK=/tmp/agent.sock1234"}
+        with mock.patch.dict(os.environ, {"SSH_AUTH_SOCK": "/tmp/agent.sock1234", "MAX_TOKENS": "40960000"}):
+            for text, want in cases.items():
+                self.assertEqual(cf._redact(text), want)

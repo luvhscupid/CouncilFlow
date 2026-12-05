@@ -43,6 +43,15 @@ evidence to one dispatch and reports the router route as `declared`; a dispatch
 record without a nonce is malformed; redaction covers more secret names, `NAME=value`
 assignments, URL passwords and common token shapes. Details: `docs/councilflow-2.0.md`.
 
+**Second review (of 1cc2cbf).** Also fail-closed: a listed file must match its name on
+disk exactly (no case or trailing-dot alias); `cf.py start` records untracked files in
+`untracked.json`, and deleting a new file that may predate the Worker no longer counts
+as discrimination; `unavailable` now blocks like `error` (a run outside git needs a
+regression guard on every command criterion); host evidence is keyed by log line and
+asks for `--occurrence` when two dispatches are free; benchmark rescoring puts the
+workspace last on the import path; redaction handles quoted values and URL passwords
+with `/`, and leaves `*_TOKENS` counts and `*_SOCK` paths alone.
+
 **Custom registries.** Since 2.2 every capability in `capabilities.json` needs
 `observation` and `application`: each names its evidence source or says
 `unknown: <reason>`. A registry written for 2.1 is rejected with a message naming
