@@ -309,7 +309,7 @@ class SecondReviewTests(ExecCase):
 
     def test_r6_a_probe_that_did_not_run_needs_a_guard_on_every_command(self):
         for status in ("error", "unavailable"):
-            s = cf.mutation_summary({"status": status, "reason": "r", "criteria": []}, None, 2)
+            s = cf.mutation_summary({"status": status, "reason": "r", "criteria": []}, None, {"criteria": [{"command": "x"}] * 2})
             self.assertEqual((s["outcome"], s["needs_regression_guard"]), (status, 2))
 
     def test_r7_other_spellings_of_the_repository_path_are_not_run(self):

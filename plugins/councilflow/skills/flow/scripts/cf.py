@@ -59,6 +59,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "run" / "scripts"))
 sys.path.insert(0, str(HERE))
 import cfcaps  # noqa: E402  (registry, classification, bundles, probes)
+import cfmutation  # noqa: E402  (what mutation evidence means)
+from cfmutation import has_cmd as _has_cmd, summary as mutation_summary  # noqa: E402
 
 WORKER_TIERS = {("opus", "high"), ("opus", "medium"), ("sonnet", "high"), ("sonnet", "medium")}
 TIER_RANK = {("sonnet", "medium"): 0, ("sonnet", "high"): 1, ("opus", "medium"): 2, ("opus", "high"): 3}
@@ -403,10 +405,6 @@ def build_packet(draft: dict, task_id: str, engine: str = "aurelio") -> tuple[di
     return packet, raised
 
 
-def _has_cmd(c: dict) -> bool:
-    return isinstance(c.get("command"), str) and bool(c["command"].strip())
-
-
 def all_commands(packet: dict) -> bool:
     return all(_has_cmd(c) for c in packet["criteria"])
 
@@ -491,45 +489,19 @@ def validate_check(d: Path, n: int, packet: dict) -> tuple[list[str], str | None
     return errors, (c.get("result") if not errors else None)
 
 
-def validate_mutation(d: Path, n: int, packet: dict) -> list[str]:
-    f = _paths(d, n)["mutation"]
+def mutation_evidence(d: Path, n: int, packet: dict) -> cfmutation.Evidence:
+    """Read attempt n's mutation file and hand it to cfmutation with the current packet and report hashes."""
+    p = _paths(d, n)
     try:
-        m = _load(f)
+        m, why = _load(p["mutation"]), ""
     except (OSError, ValueError) as exc:
-        return [f"{f.name}: {exc}"]
-    errors = []
-    status = m.get("status")
-    if m.get("schema") != "cf-mutation-1" or status not in ("ran", "unavailable", "error"):
-        errors.append("mutation result is malformed (schema/status)")
-    if m.get("task_id") != packet["task_id"] or m.get("attempt") != n:
-        errors.append("mutation result task_id/attempt must match the packet")
-    pf, rf = _paths(d, n)["packet"], _paths(d, n)["report"]
-    if m.get("packet_sha256") != file_sha(pf) or m.get("report_sha256") != file_sha(rf):
-        errors.append("mutation result is stale: the packet or report changed after it ran")
-    rows, want = m.get("criteria"), [c["id"] for c in packet["criteria"] if _has_cmd(c)]
-    if status in ("unavailable", "error"):
-        if not str(m.get("reason", "")).strip():
-            errors.append(f"an {status} mutation result must state its reason")
-    elif not isinstance(rows, list) or [r.get("id") if isinstance(r, dict) else None for r in rows] != want:
-        errors.append("mutation result must list every command criterion once, in packet order")
-    elif any(not _row_consistent(r) for r in rows):
-        errors.append("mutation result rows contradict their control/baseline exit codes")
-    elif any(r.get("discriminates") is None and not str(r.get("reason", "")).strip() for r in rows):
-        errors.append("an inconclusive mutation row (discriminates null) must state its reason")
-    return errors
+        m, why = None, f"{p['mutation'].name}: {exc}"
+    shas = [file_sha(p[k]) if p[k].is_file() else None for k in ("packet", "report")]
+    return cfmutation.evaluate(m, packet, n, *shas, why)
 
 
-def _row_consistent(r: dict) -> bool:
-    """discriminates is true/false only when the control run exited 0 and the reverted run exited; otherwise null."""
-    control, base, d = r.get("control_exit", 0), r.get("baseline_exit"), r.get("discriminates")
-    want = (base != 0) if control == 0 and isinstance(base, int) else None
-    # legacy rows (no control run recorded) stored a timeout as baseline_exit null with discriminates false
-    legacy = "control_exit" not in r and base is None and d is False
-    if want and "new_files_kept_exit" in r:  # the revert discriminated only if keeping the base-absent files still fails
-        k = r["new_files_kept_exit"]
-        want = True if isinstance(k, int) and k != 0 else None
-    guard = r.get("needs_guard", False)
-    return (d is want or legacy) and isinstance(guard, bool) and (not guard or d is None)
+def validate_mutation(d: Path, n: int, packet: dict) -> list[str]:
+    return mutation_evidence(d, n, packet).errors
 
 
 def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_attempts: int = 3) -> tuple[list[str], str]:
@@ -557,23 +529,8 @@ def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_
         errors.append("the command check changed after the Verifier was dispatched")
     if needs_check and paths["check"].is_file() and isinstance(verdict, dict) and verdict.get("verdict") == "PASS"             and _load(paths["check"]).get("result") != "PASS":
         errors.append("a PASS verdict cannot stand against a failing command check")
-    mut = {}
-    if any_command(packet):
-        if rec.get("mutation_sha256") != (file_sha(paths["mutation"]) if paths["mutation"].is_file() else None):
-            errors.append("the mutation check changed after the Verifier was dispatched")
-        try:
-            mut = _load(paths["mutation"])
-        except (OSError, ValueError):
-            mut = {}
-    # fail closed: every row that did not discriminate (false, or null for any reason, legacy rows without needs_guard
-    # included), and every command when the probe errored or was unavailable, needs regression_guard. `unavailable` blocks
-    # too: the Worker can cause it (a broken .git, `core.bare`, a rewritten HEAD), so it is never proof of anything
-    if mut.get("status") in ("error", "unavailable"):
-        unproven = {c["id"]: {"needs_guard": True, "reason": f"the mutation check {'could not execute' if mut.get('status') == 'error' else 'was unavailable'}: {mut.get('reason')}"}
-                    for c in packet["criteria"] if _has_cmd(c)}
-    else:
-        unproven = {r.get("id"): r for r in mut.get("criteria", []) if isinstance(r, dict) and r.get("discriminates") is not True} \
-            if mut.get("status") == "ran" and isinstance(mut.get("criteria"), list) else {}
+    if any_command(packet) and rec.get("mutation_sha256") != (file_sha(paths["mutation"]) if paths["mutation"].is_file() else None):
+        errors.append("the mutation check changed after the Verifier was dispatched")
     if not isinstance(verdict, dict) or not hmac.compare_digest(str(verdict.get("nonce", "")), str(rec.get("nonce") or secrets.token_hex(16))):
         old = [_load_or_empty(f).get("nonce") for f in _rejected(d, n, "dispatch")]
         stale = isinstance(verdict, dict) and str(verdict.get("nonce", "")) in [o for o in old if isinstance(o, str) and o]
@@ -599,6 +556,9 @@ def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_
             by_id[a["id"]] = a
     results = {r.get("id"): r for r in verdict.get("criteria", []) if isinstance(r, dict)} if isinstance(verdict, dict) else {}
     if isinstance(verdict, dict) and verdict.get("verdict") == "PASS":
+        guarded = {i for i, a in by_id.items() if a.get("regression_guard") is True}
+        refused = cfmutation.blocked(mutation_evidence(d, n, packet), guarded, paths["mutation"].name) \
+            if any_command(packet) else {}
         for c in packet["criteria"]:
             if not str(c.get("command", "")).strip():
                 continue
@@ -607,15 +567,8 @@ def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_
                 errors.append(f"criterion {c['id']} has a command, so the Verifier must assess whether it tests the criterion")
             elif not a["meaningful"] and results.get(c["id"], {}).get("result") == "pass":
                 errors.append(f"criterion {c['id']}: a command judged not meaningful cannot support a pass")
-            elif c["id"] in unproven and a.get("regression_guard") is not True:
-                row = unproven[c["id"]]
-                if row.get("discriminates") is not False:
-                    errors.append(f"criterion {c['id']}: its mutation check is inconclusive (mutation-a{n}.json: "
-                                  f"{row.get('reason')}), so it is unproven against the change; a PASS needs command_assessments "
-                                  "regression_guard: true with a reason")
-                else:
-                    errors.append(f"criterion {c['id']}: its command also passes with the change reverted (mutation-a{n}.json), so it "
-                                  "cannot show the change; a PASS needs command_assessments regression_guard: true with a reason")
+            elif c["id"] in refused:
+                errors.append(refused[c["id"]])
     capp = verdict.get("capability_application") if isinstance(verdict, dict) else None
     cited = [e["id"] for e in capp if isinstance(e, dict) and isinstance(e.get("id"), str)] if isinstance(capp, list) else []
     if cited:
@@ -864,8 +817,7 @@ def verify_completion(d: Path, runs: Path | None = None, max_attempts: int = 3, 
                 "dispatch_sha256": file_sha(p["dispatch"]), "verdict_sha256": file_sha(p["verdict"]),
                 "check_sha256": file_sha(p["check"]) if p["check"].is_file() else None,
                 "mutation_sha256": file_sha(p["mutation"]) if p["mutation"].is_file() else None,
-                "mutation": mutation_summary(_load(p["mutation"]), _load(p["verdict"]),
-                                             sum(map(_has_cmd, _load(p["packet"])["criteria"]))) if p["mutation"].is_file() else None,
+                "mutation": mutation_summary(_load(p["mutation"]), _load(p["verdict"]), _load(p["packet"])) if p["mutation"].is_file() else None,
                 "verifier_dispatches": len(_rejected(d, n, "dispatch")) + 1,
                 "rejected_verdicts": [{"file": f.name, "verdict": _claimed(f)} for f in _rejected(d, n, "verdict")],
                 "registry_sha256": _load(d / "preflight.json")["registry_sha256"],
@@ -887,9 +839,11 @@ SECRET_NAME = re.compile(r"^(?!.*_SOCK$).*(?:TOKEN(?!S(?:$|[_-]))|SECRET|PASSWOR
                          r"(?:ACCESS|PRIVATE|SIGNING|ENCRYPTION|MASTER|SERVICE[_-]?ACCOUNT)[_-]?KEY|"
                          r"DATABASE[_-]?URL|CONN(?:ECTION)?[_-]?STR(?:ING)?|(?:^|[_-])(?:PASS|PAT|AUTH|DSN)(?:$|[_-]))", re.I)
 MIN_SECRET_LEN = 8  # shorter values would redact ordinary words
-# NAME=value, as `env` or .env files print it; a quoted value runs to its closing quote, spaces included
-_ASSIGNMENT = re.compile(r"\b([A-Za-z_][A-Za-z0-9_-]*)(\s*=\s*)(?:([\"'])(.*?)\3|([\"']?)([^\s\"']+))")
-_URL_USERINFO = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^\s:/@]*:)([^\s@]+)(@)", re.I)  # scheme://user:password@host
+# NAME=value, as `env` or .env files print it; a quoted value runs to its closing quote (escapes and spaces included,
+# bounded so an unterminated quote cannot make the scan quadratic), otherwise to the next space or quote
+_ASSIGNMENT = re.compile(r"\b([A-Za-z_][A-Za-z0-9_-]*)(\s*=\s*)(?:([\"'])((?:\\.|(?!\3)[^\\\n]){0,1024})\3|([\"']?)([^\s\"']+))")
+# scheme://user:password@host; a raw `/` cannot be in a password (RFC 3986 percent-encodes it), so host:port/path@x stays
+_URL_USERINFO = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^\s:/@]*:)([^\s@/]+)(@)", re.I)
 _PROVIDER_TOKEN = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}|xox[abprs]-[\w-]{10,}|"
                              r"AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,})")
 
@@ -902,7 +856,9 @@ def _redact(text: str) -> str:
         text = text.replace(v, "[REDACTED]")
     def assignment(m):
         q, value = (m.group(3), m.group(4)) if m.group(3) else (m.group(5), m.group(6))
-        if not SECRET_NAME.search(m.group(1)) or value == "[REDACTED]":
+        if not SECRET_NAME.search(m.group(1)):  # cmd="export API_TOKEN=..." still hides the inner assignment
+            return m.group(1) + m.group(2) + q + _ASSIGNMENT.sub(assignment, value) + q if m.group(3) else m.group(0)
+        if value == "[REDACTED]":
             return m.group(0)
         return m.group(1) + m.group(2) + q + "[REDACTED]" + (q if m.group(3) else "")
     text = _ASSIGNMENT.sub(assignment, text)
@@ -988,32 +944,50 @@ def _git(root: Path, *args) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(root), *args], capture_output=True)
 
 
-def untracked_snapshot(cwd: Path) -> dict | None:
-    """Untracked and ignored paths (whole untracked directories collapsed) before any Worker ran, so the mutation check
-    can tell a file the Worker created from one that was already there. None outside a git repository."""
+def start_snapshot(cwd: Path) -> dict | None:
+    """The working tree as `cf.py start` found it, before any Worker ran: a sha256 for every tracked, staged and untracked
+    file, plus ignored paths by name (whole ignored directories collapsed). The mutation check uses it to tell the Worker's
+    change from state that was already there. None outside a git repository."""
     try:
         top = _git(cwd, "rev-parse", "--show-toplevel")
         if top.returncode != 0:
             return None
         root = Path(top.stdout.decode("utf-8", "replace").strip()).resolve()
-        listed = _git(root, "ls-files", "--others", "--directory", "-z")
+        listed = _git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+        ignored = _git(root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
     except OSError:
         return None
-    if listed.returncode != 0:
+    if listed.returncode != 0 or ignored.returncode != 0:
         return None
-    return {"schema": "cf-untracked-1", "root": str(root),
-            "entries": sorted(n for n in listed.stdout.decode("utf-8", "replace").split("\0") if n)}
+    files = {}
+    # shortcut: hashes every non-ignored file once per run; slow on huge trees. Upgrade to git's stat cache if needed.
+    for n in sorted(set(listed.stdout.decode("utf-8", "replace").split("\0")) - {""}):
+        p = root / n
+        files[n] = file_sha(p) if p.is_file() and not p.is_symlink() else None  # None: a submodule, symlink or deleted file
+    return {"schema": "cf-start-snapshot-1", "root": str(root), "files": files,
+            "ignored": sorted(n for n in ignored.stdout.decode("utf-8", "replace").split("\0") if n)}
 
 
-def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict], untracked_before: list | None = None) -> dict:
+def _snapshot_for(d: Path, repo) -> dict | None:
+    """start-snapshot.json when it describes this repository root, else None (another root's state proves nothing)."""
+    snap = _try(d / "start-snapshot.json")
+    ok = isinstance(snap, dict) and snap.get("schema") == "cf-start-snapshot-1" and isinstance(snap.get("files"), dict) \
+        and isinstance(snap.get("ignored"), list) and all(isinstance(e, str) for e in snap["ignored"]) \
+        and os.path.normcase(str(snap.get("root"))) == os.path.normcase(str(Path(repo).resolve()))
+    return snap if ok else None
+
+
+def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict], snapshot: dict | None = None) -> dict:
     """Run each criterion command on a copy of root whose changed files are reverted to `base`.
 
     A command that still exits 0 there cannot tell the change apart from no change (`discriminates: false`). A row that
     could not show either (`discriminates: null`: a copy could not be prepared, the control run failed or timed out, the
     reverted run timed out, or the command names the repository's absolute path) carries `needs_guard: true`; both block a
     PASS without regression_guard. `invalid_report` means the Worker's changed_files cannot drive the probe.
-    `untracked_before` lists the untracked paths recorded at `cf.py start` (untracked.json); a listed file absent from base
-    counts as the Worker's only when it is not among them, and without that list none does (see _probe_copy).
+    `snapshot` is the tree recorded by `cf.py start` (start_snapshot). A listed file unchanged since then is not the Worker's
+    change (invalid_report). A listed file whose state at start already differed from base (staged, edited, untracked,
+    ignored) is `doubtful`: deleting or reverting it must not be what makes a command fail (see _probe_copy). Without a
+    snapshot every listed file absent from base is doubtful.
     This proves only that a command can fail, not that the Verifier judged the criterion correctly.
     """
     def unavailable(reason):
@@ -1028,11 +1002,19 @@ def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict], u
     except OSError:
         return unavailable("git is not installed or not on PATH")
     if _git(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").returncode != 0:
-        return unavailable(f"base {base!r} is not a commit in this repository (pass --base REF)")
+        # a typo, not an environment: nothing is written, so the Lead can rerun with the right --base
+        return {"status": "invalid_base", "reason": f"base {base!r} is not a commit in this repository (pass --base REF)",
+                "reverted": [], "criteria": []}
     errors = _changed_file_errors(changed)
     if errors:
         return invalid("; ".join(errors))
-    old = {}
+    in_base = _git(root, "ls-tree", "-r", "-z", "--full-tree", base).stdout.decode("utf-8", "replace").split("\0")
+    staged = _git(root, "ls-files", "-s", "-z").stdout.decode("utf-8", "replace").split("\0")
+    gitlinks = {e.split("\t", 1)[1] for e in in_base + staged if e.startswith("160000 ") and "\t" in e}
+    base_names = {e.split("\t", 1)[1].casefold(): e.split("\t", 1)[1] for e in in_base if "\t" in e}
+    snap_files = snapshot.get("files", {}) if snapshot else {}
+    snap_fold = {n.casefold(): n for n in snap_files}
+    old, doubtful = {}, set()
     for f in [_norm(x) for x in changed]:
         t = root / f
         if not t.resolve().is_relative_to(root):  # through a symlinked directory or a symlink itself
@@ -1042,14 +1024,29 @@ def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict], u
         if os.path.lexists(t) and not _exact_name(root, f):  # CALC.PY or calc.py. would alias calc.py on Windows/macOS
             return invalid(f"changed file {f!r} does not match the name on disk exactly (letter case, trailing dot or space); "
                            "list each file under its real name")
+        if any(f == g or f.startswith(g + "/") for g in gitlinks):
+            return invalid(f"changed file {f!r} is inside a git submodule; the mutation check reverts only this repository's files")
         r = _git(root, "cat-file", "--filters", f"{base}:./{f}")  # checkout filters, so CRLF checkouts compare equal
         old[f] = r.stdout if r.returncode == 0 else None  # None: the file does not exist in base
+        if old[f] is None and base_names.get(f.casefold(), f) != f:
+            return invalid(f"changed file {f!r} differs only in letter case from {base_names[f.casefold()]!r} in {base}; a case "
+                           "rename would read as a new file, so list the real change")
+        now = file_sha(t) if t.is_file() else None
         if (t.read_bytes() if t.is_file() else None) == old[f]:
             return invalid(f"changed file {f!r} does not differ from {base}: it was not changed, does not exist, or the change "
                            "is already committed (then rerun with --base <commit before the change>)")
+        if f in snap_files and snap_files[f] is not None and snap_files[f] == now:
+            return invalid(f"changed file {f!r} is unchanged since `cf.py start`: it differed from {base} before the Worker ran, "
+                           "so it is not the Worker's change")
+        at_start = snap_fold.get(f.casefold())  # a case rename of a pre-existing file is still that file
+        base_sha = _sha(old[f]) if old[f] is not None else None
+        if snapshot is None:
+            if old[f] is None:
+                doubtful.add(f)
+        elif at_start is not None and snap_files[at_start] != base_sha \
+                or any(f == e.rstrip("/") or f.startswith(e.rstrip("/") + "/") for e in snapshot["ignored"]):
+            doubtful.add(f)  # staged, edited, untracked or ignored before the Worker ran
     try:
-        new = [f for f, c in old.items() if c is None]
-        doubtful = set(new) if untracked_before is None else             {f for f in new if any(f == e or (e.endswith("/") and f.startswith(e)) for e in untracked_before)}
         res = _probe_copy(root, old, criteria, doubtful)
     except Exception as exc:  # an ordinary failure is recorded, never counted as a probe that ran; it still needs a guard
         return {"status": "error", "reason": f"{type(exc).__name__}: {exc}", "reverted": [], "criteria": []}
@@ -1153,7 +1150,7 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
         s = re.sub(r"/(?:\./)+", "/", re.sub(r"/+", "/", s.replace("\\", "/")))
         return s.lower() if os.name == "nt" else s
     own_path = canon(root.as_posix())
-    # `doubtful`: files absent from base that may predate the Worker; deleting them must not be what makes a command fail
+    # `doubtful`: files whose pre-Worker state already differed from base; reverting them must not be what makes a command fail
     kept_revert = {f: c for f, c in old.items() if f not in doubtful}
     rows, leftovers = [], []
     for c in criteria:
@@ -1190,9 +1187,9 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
                     if isinstance(row["new_files_kept_exit"], int) and row["new_files_kept_exit"] != 0:
                         row["discriminates"] = True
                     else:
-                        row["reason"] = ("inconclusive: the command fails only when files absent from the base are deleted "
-                                         f"({', '.join(sorted(doubtful))}), and they were untracked before the run started or "
-                                         "no untracked.json from `cf.py start` shows they were not")
+                        row["reason"] = ("inconclusive: the command fails only when these files are reverted or deleted: "
+                                         f"{', '.join(sorted(doubtful))}; they already differed from the base when `cf.py start` "
+                                         "ran (or no start-snapshot.json for this repository shows otherwise)")
                 else:
                     row["discriminates"] = rev["exit"] != 0
         if row["discriminates"] is None:
@@ -1205,29 +1202,6 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
     return out
 
 
-def mutation_summary(m: dict | None, verdict: dict | None = None, commands: int = 0) -> dict | None:
-    """Per-row outcome counts for the Owner. `outcome` is all_discriminating only when every row discriminates.
-    `commands` is the packet's command-criterion count: when the probe did not run, each of them needs a guard."""
-    if not isinstance(m, dict):
-        return None
-    rows = [r for r in m.get("criteria") or [] if isinstance(r, dict)] if isinstance(m.get("criteria"), list) else []
-    out = {"status": m.get("status"), "reason": m.get("reason"), "rows": len(rows),
-           "discriminating": sum(r.get("discriminates") is True for r in rows),
-           "non_discriminating": sum(r.get("discriminates") is False for r in rows),
-           "inconclusive": sum(r.get("discriminates") is None for r in rows)}
-    out["needs_regression_guard"] = out["rows"] - out["discriminating"]
-    if m.get("status") != "ran":
-        out["needs_regression_guard"] = max(commands, out["rows"])
-        out["outcome"] = m.get("status") if m.get("status") in ("unavailable", "error") else "malformed"
-    else:
-        out["outcome"] = "inconclusive" if out["inconclusive"] else "non_discriminating" if out["non_discriminating"] \
-            else "all_discriminating"
-    assess = verdict.get("command_assessments") if isinstance(verdict, dict) else None
-    out["guarded"] = sorted(a["id"] for a in assess if isinstance(a, dict) and isinstance(a.get("id"), str)
-                            and a.get("regression_guard") is True) if isinstance(assess, list) else []
-    return out
-
-
 def run_mutation(run_dir, repo=".", base="HEAD") -> int:
     d = Path(run_dir)
     act = next_action(d)
@@ -1236,20 +1210,19 @@ def run_mutation(run_dir, repo=".", base="HEAD") -> int:
     n = act["attempt"]
     p = _paths(d, n)
     packet, report = _load(p["packet"]), _load(p["report"])
-    snap = _try(d / "untracked.json")
-    before = snap["entries"] if isinstance(snap, dict) and snap.get("schema") == "cf-untracked-1" \
-        and isinstance(snap.get("entries"), list) and all(isinstance(e, str) for e in snap["entries"]) \
-        and os.path.normcase(str(snap.get("root"))) == os.path.normcase(str(Path(repo).resolve())) else None  # another repository's list proves nothing here
-    res = mutation_probe(Path(repo), base, report["changed_files"], [c for c in packet["criteria"] if _has_cmd(c)], before)
+    res = mutation_probe(Path(repo), base, report["changed_files"], [c for c in packet["criteria"] if _has_cmd(c)],
+                         _snapshot_for(d, repo))
     if res["status"] == "invalid_report":  # nothing is written: the report must be fixed, so a later probe sees the new one
         return _fail([f"{p['report'].name}: changed_files cannot drive the mutation check: {res['reason']}",
                       "have the Worker report exactly the files it changed, then rerun `cf.py mutate`"])
+    if res["status"] == "invalid_base":
+        return _fail([res["reason"]])
     out = {"schema": "cf-mutation-1", "task_id": packet["task_id"], "attempt": n, **res, "base": base,
            "packet_sha256": file_sha(p["packet"]), "report_sha256": file_sha(p["report"])}
     with open(p["mutation"], "x", encoding="utf-8", newline="\n") as fh:  # one mutation check per attempt, never overwritten
         fh.write(json.dumps(out, indent=2, ensure_ascii=False) + "\n")
     print(json.dumps({"status": out["status"], "reason": out["reason"], "mutation_file": str(p["mutation"]),
-                      "summary": mutation_summary(out, None, sum(map(_has_cmd, packet["criteria"]))), "unreported_changes": out.get("unreported_changes", []),
+                      "summary": mutation_summary(out, None, packet), "unreported_changes": out.get("unreported_changes", []),
                       "criteria": [{"id": r["id"], "discriminates": r["discriminates"], "needs_guard": bool(r.get("needs_guard"))}
                                    for r in out["criteria"]]}))
     return 0
@@ -1486,19 +1459,26 @@ def host_evidence(d: Path, role: str, attempt: int, log_text: str, occurrence: i
     if not runs:
         raise ValueError(f"the debug log shows no dispatch of {agent}")
     # a dispatch already recorded for another attempt of this role is that attempt's evidence, never this one's
-    # keyed by the dispatch's opening log line: stable in an append-only log, unlike agent_id, which appears only once
-    # the dispatch completes
-    claimed = {h.get("log_line"): f.name for f in d.glob(f"host-evidence-{role}-a*.json")
-               if f.name != f"host-evidence-{role}-a{attempt}.json" and (h := _load_or_empty(f))}
+    # the same dispatch: equal agent ids when both are known; otherwise the same opening log line (the id appears only once
+    # a dispatch completes). Across different log files a line number alone can collide or shift: then pass --occurrence.
+    records = [(f.name, h) for f in d.glob(f"host-evidence-{role}-a*.json")
+               if f.name != f"host-evidence-{role}-a{attempt}.json" and (h := _load_or_empty(f))]
+
+    def claimed_by(r):
+        for name, h in records:
+            ids = (r.get("agent_id"), h.get("agent_id"))
+            if (ids[0] == ids[1]) if all(ids) else r["line"] == h.get("log_line"):
+                return name
+        return None
     if occurrence:
         run_ = runs[occurrence - 1]
-        if run_["line"] in claimed:
-            raise ValueError(f"dispatch {occurrence} of {agent} is already recorded in {claimed[run_['line']]}")
+        if claimed_by(run_):
+            raise ValueError(f"dispatch {occurrence} of {agent} is already recorded in {claimed_by(run_)}")
     else:
-        free = [r for r in runs if r["line"] not in claimed]
+        free = [r for r in runs if not claimed_by(r)]
         if not free:
             raise ValueError(f"every dispatch of {agent} in the debug log is already recorded for another attempt "
-                             f"({', '.join(sorted(set(claimed.values())))}); attempt {attempt} has no dispatch in this log")
+                             f"({', '.join(sorted({n for n, _ in records}))}); attempt {attempt} has no dispatch in this log")
         if len(free) > 1:  # picking one would guess which attempt it belongs to
             raise ValueError(f"the debug log shows {len(free)} unrecorded dispatches of {agent} (occurrences "
                              f"{', '.join(str(runs.index(r) + 1) for r in free)}); pass --occurrence N for attempt {attempt}")
@@ -1828,7 +1808,7 @@ def lessons(runs, root, min_count: int = 2) -> dict:
             if mu.get("status") == "unavailable":
                 hit("mutation_unavailable", mu.get("reason", ""), task, f, mu.get("reason", ""))
             for r in items(mu, "criteria"):
-                if isinstance(r, dict) and r.get("discriminates") is False:
+                if isinstance(r, dict) and cfmutation.classify(r) == "non_discriminating":
                     hit("mutation_not_discriminating", r.get("command") or r.get("id"), task, f, f"criterion {r.get('id')}")
         for f in sorted(d.glob("bundle-*.json")):
             b = load(f)
@@ -1936,8 +1916,8 @@ def main(argv=None) -> int:
             criteria = json.loads(Path(_opt(rest, "--criteria")).read_text(encoding="utf-8"))
             d = runs.parent / task
             base, created = write_baseline(d, task, criteria)
-            if created and (snap := untracked_snapshot(Path.cwd())):
-                _write_json(d / "untracked.json", snap)
+            if created and (snap := start_snapshot(Path.cwd())):
+                _write_json(d / "start-snapshot.json", snap)
             added = _append_event(runs, {"task_id": task, "event": "start", "criteria_sha256": base["criteria_sha256"]})
             print(json.dumps({"task_id": task, "dir": str(d), "runs": str(runs), "criteria_sha256": base["criteria_sha256"],
                               "commands": [{"id": c["id"], "command": c["command"]} for c in base["criteria"] if _has_cmd(c)],
