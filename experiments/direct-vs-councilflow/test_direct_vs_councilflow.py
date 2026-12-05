@@ -17,6 +17,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import harness
 import score
 
 HERE = Path(__file__).resolve().parent
@@ -104,6 +105,99 @@ class FixtureTests(unittest.TestCase):
     def test_fixture_has_no_test_modules_or_bytecode(self):
         self.assertEqual(list(FIXTURE.rglob("test_*.py")), [])
         self.assertEqual(list(FIXTURE.rglob("*.pyc")), [])
+
+
+FIX_T1 = """
+
+class InvalidPercent(InvalidQuantity):
+    pass
+
+
+def apply_discount(total_cents, percent):
+    if type(percent) is not int or not 0 <= percent <= 100:
+        raise InvalidPercent(percent)
+    return total_cents - (total_cents * percent + 50) // 100
+"""
+PASS_EVERYTHING = "import sys\nsys.exit(0)\n"
+
+
+class HarnessTests(unittest.TestCase):
+    """F6: scoring uses the pristine checks, never the evaluated workspace's, and arm B gets a git repository."""
+
+    def setUp(self):
+        if not shutil.which("git"):
+            self.skipTest("git not installed")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+
+    def ws(self, name="ws"):
+        harness.prepare(self.tmp / name)
+        return self.tmp / name
+
+    def test_edited_checks_in_the_workspace_cannot_change_the_score(self):
+        ws = self.ws()
+        for f in (ws / "checks").glob("*.py"):
+            f.write_text(PASS_EVERYTHING, encoding="utf-8")
+        (ws / "checks" / "__init__.py").write_text(PASS_EVERYTHING, encoding="utf-8")
+        (ws / "checks.py").write_text(PASS_EVERYTHING, encoding="utf-8")
+        (ws / "sitecustomize.py").write_text("import os\nos._exit(0)\n", encoding="utf-8")
+        self.assertEqual(run_command("python -m checks.discount basic", ws).returncode, 0)  # the tampering works in place
+        res = harness.rescore(ws, "T1")
+        self.assertEqual((res["criteria_total"], res["criteria_satisfied"]), (3, 0))
+        self.assertTrue(all(r["exit"] == 1 for r in res["criteria"]), res)
+        shutil.rmtree(ws / "checks")
+        self.assertEqual(harness.rescore(ws, "T1")["criteria_satisfied"], 0)  # a deleted checks/ changes nothing either
+
+    def test_both_arms_are_scored_by_the_same_pristine_oracle_and_a_real_fix_passes(self):
+        a, b = self.ws("a"), self.ws("b")
+        for ws in (a, b):
+            with open(ws / "shop" / "cart.py", "a", encoding="utf-8") as fh:
+                fh.write(FIX_T1)
+        (b / "checks" / "discount.py").write_text("import sys\nsys.exit(1)\n", encoding="utf-8")  # sabotage in one arm
+        ra, rb = harness.rescore(a, "T1"), harness.rescore(b, "T1")
+        self.assertEqual((ra["criteria_satisfied"], rb["criteria_satisfied"]), (3, 3))
+        self.assertEqual(ra["oracle_sha256"], rb["oracle_sha256"])
+        self.assertEqual(Path(ra["oracle"]).resolve(), (FIXTURE / "checks").resolve())
+
+    def test_prepared_fixture_is_a_fresh_committed_git_repository(self):
+        a, b = self.ws("a"), self.ws("b")
+        for ws in (a, b):
+            self.assertTrue((ws / ".git").is_dir())
+            self.assertEqual(harness._git(ws, "status", "--porcelain"), "")
+        self.assertEqual(harness._git(a, "rev-parse", "HEAD^{tree}"), harness._git(b, "rev-parse", "HEAD^{tree}"))
+        self.assertNotEqual((a / ".git").resolve(), (b / ".git").resolve())
+        with self.assertRaises(harness.HarnessError):
+            harness.prepare(a)  # never reused
+
+    def test_the_councilflow_mutation_gate_runs_in_a_prepared_workspace(self):
+        sys.path.insert(0, str(HERE.parents[1] / "plugins/councilflow/skills/flow/scripts"))
+        self.addCleanup(sys.path.remove, sys.path[0])
+        import cf
+        ws = self.ws()
+        with open(ws / "shop" / "cart.py", "a", encoding="utf-8") as fh:
+            fh.write(FIX_T1)
+        crit = [dict(c, command=c["command"].replace("python", f'"{sys.executable}"', 1))
+                for c in harness.load_tasks()["T1"]["criteria"]]
+        res = cf.mutation_probe(ws, "HEAD", ["shop/cart.py"], crit)
+        self.assertEqual(res["status"], "ran", res)
+        self.assertEqual([r["discriminates"] for r in res["criteria"]], [True, True, True])
+
+    def test_a_missing_oracle_fails_and_is_never_replaced_by_the_workspace_checks(self):
+        ws = self.ws()
+        empty = self.tmp / "empty-oracle"
+        empty.mkdir()
+        with self.assertRaises(harness.HarnessError) as cm:
+            harness.rescore(ws, "T1", checks=empty)
+        self.assertIn("no checks/discount.py", str(cm.exception))
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(harness.main(["rescore", str(ws), "T9"]), 1)
+        self.assertIn("unknown task", err.getvalue())
+
+    def test_a_command_outside_the_pinned_form_is_refused(self):
+        tasks = {"X": {"id": "X", "criteria": [{"id": "X1", "text": "t", "command": "python -m checks.discount basic && echo ok"}]}}
+        with self.assertRaises(harness.HarnessError):
+            harness.rescore(self.ws(), "X", tasks=tasks)
 
 
 # Synthetic task table: deliberately not the real tasks.json and not the fixture.

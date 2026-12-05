@@ -54,17 +54,32 @@ where a figure is not reported for a part of the work is UNKNOWN for that metric
 
 ## Controls
 
-- Each run starts from a fresh copy of `fixture/` at the pinned starting commit.
-  The copy is reset or discarded between runs.
+- Each run starts in a new directory made by `python harness.py prepare DEST`: a
+  copy of `fixture/` at the pinned starting commit, initialized as its own git
+  repository with one commit (identical tree in both arms). Arm B's mutation gate
+  needs that repository; arm A gets the same one so the starting states match. The
+  directory is discarded after rescoring and never reused, so no git state carries
+  over between runs or arms.
 - No session resume, no shared memory or context files, no transfer of
   implementation knowledge between arms. That includes agent memory, caches and
   earlier transcripts. Nothing from a finished run is visible to a later run.
 - Run order is randomized with a recorded seed and interleaved across the arms.
 - The same host version and model id are pinned in a run manifest and recorded
   per run.
-- Rescoring is independent. After each run the harness, not the arm, runs the
-  pinned criterion commands on the final repository state. The result is written
-  to `criteria_satisfied`. The arm's own claim goes to `claimed_result`.
+- Rescoring is independent and uses a protected oracle. After each run the harness,
+  not the arm, runs `python harness.py rescore WORKSPACE TASK`. It never reads the
+  workspace's `checks/`: it copies the pristine checks from this repository's
+  `fixture/checks/` into a separate oracle directory, copies the final workspace into
+  a separate scoring directory, and runs each pinned criterion with `python -I` and
+  the oracle first on the import path, so an edited, deleted or shadowing `checks`
+  package, `checks.py` or `sitecustomize.py` in the workspace cannot change the
+  score. Both arms are scored by the same oracle (its `oracle_sha256` is printed and
+  goes in the run manifest). A missing oracle module or a command outside the pinned
+  form stops rescoring with an error; it is never replaced by the workspace's copy.
+  The result is written to `criteria_satisfied`. The arm's own claim goes to
+  `claimed_result`. Limit: the product code under test runs in the same process as
+  the check and could tamper with it at run time; the oracle protects against edited
+  check files, not against adversarial product code.
 - Package D lesson kept (`experiments/agent-efficiency/`): unknown stays unknown.
   Missing, null or invalid measurements are counted and excluded, never zero-filled.
 - Criterion commands run from the fixture root, one per criterion, in the form
@@ -201,14 +216,15 @@ A numeric value is valid only if it is a number (not a boolean), finite and >= 0
 1. Obtain the pinned starting commit of this repository and record its hash in the
    run manifest, together with the host version, model id, seed, time limit,
    budget cap and the arm invocation. All of these need Owner authorization first.
-2. For each run, in the randomized interleaved order, copy
-   `experiments/direct-vs-councilflow/fixture/` to a fresh directory. Never run in
-   the repository itself.
+2. For each run, in the randomized interleaved order, run
+   `python experiments/direct-vs-councilflow/harness.py prepare <new dir>`. Never run
+   in the repository itself.
 3. Run the arm there: one non-interactive headless session. Arm A gets the prompt
    text, arm B gets the identical text prefixed with `/councilflow:flow`.
 4. Collect the transcript, timing and (for B) the run directory.
-5. Rescore: from the fixture root of the final state, run every criterion command
-   from `tasks.json` and count the passes.
+5. Rescore: `python experiments/direct-vs-councilflow/harness.py rescore <dir> <task id>`.
+   Never rescore by running the commands inside the final workspace: the arm could
+   have edited its `checks/`.
 6. Write one JSONL record for the run into `results/<file>.jsonl`, using only
    values you observed. Leave a field out when you cannot observe it.
 7. Summarize: `python experiments/direct-vs-councilflow/score.py experiments/direct-vs-councilflow/results/<file>.jsonl`
@@ -221,6 +237,13 @@ A numeric value is valid only if it is a number (not a boolean), finite and >= 0
    ```
 
 ## Limitations
+
+- Selection bias: the framework, the tasks and the checks were written by the same
+  author and the same agent family that would be evaluated. Before any run is
+  authorized, an independent reviewer who did not build CouncilFlow should review
+  `tasks.json` and `fixture/checks/` for tasks or checks that favour either arm, and
+  the review should be recorded in the run manifest. Results from seven tasks do not
+  establish general superiority of either arm.
 
 - Seven tasks on a small in-memory fixture. No claim about real repositories.
 - Visible acceptance checks: both arms see the commands, so results measure

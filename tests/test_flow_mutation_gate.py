@@ -4,7 +4,7 @@ import unittest
 from unittest import mock
 
 from test_flow_exec_safety import ADD, IMPORTS, PY, ExecCase
-from test_flow_integrity import cf, jdump
+from test_flow_integrity import cf, jdump, run
 
 # passes in the unreverted copy (add is fixed there), hangs once calc.py is reverted to the buggy base
 HANGS_AFTER_REVERT = {"id": "AC3", "text": "hangs only after the revert", "command":
@@ -21,7 +21,7 @@ class InconclusiveGateTests(ExecCase):
         code, _, err = self.end_verified()
         self.assertEqual(code, 2)
         for i in ids:
-            self.assertIn(f"criterion {i}: its command {phrase}", err)
+            self.assertIn(f"criterion {i}: its {phrase}", err)
         for a in v["command_assessments"]:
             if a["id"] in ids:
                 a.update(regression_guard=True, reason="guards the behaviour the probe could not run")
@@ -38,7 +38,7 @@ class InconclusiveGateTests(ExecCase):
         row = self.mutation()["AC3"]
         self.assertEqual((row["control_exit"], row["baseline_exit"], row["discriminates"], row["needs_guard"]), (0, None, None, True))
         self.assertNotIn("needs_guard", self.mutation()["AC1"])
-        self.refused_then_guarded(crit, nonce, ["AC3"], "was not run or its reverted run timed out")
+        self.refused_then_guarded(crit, nonce, ["AC3"], "mutation check is inconclusive")
 
     def test_absolute_path_command_needs_regression_guard(self):
         repo = self.git_repo()
@@ -50,20 +50,35 @@ class InconclusiveGateTests(ExecCase):
         rows = self.mutation()
         for i in ("P0", "P1"):
             self.assertEqual((rows[i]["control_exit"], rows[i]["discriminates"], rows[i]["needs_guard"]), (None, None, True))
-        self.refused_then_guarded(crit, nonce, ["P0", "P1"], "was not run or its reverted run timed out")
+        self.refused_then_guarded(crit, nonce, ["P0", "P1"], "mutation check is inconclusive")
 
-    def test_control_failed_row_stays_non_blocking(self):
+    def test_control_failed_row_needs_regression_guard(self):
+        """F1: a failed control run shows nothing about the change, so it may not silently drop the gate."""
         repo = self.git_repo()
         self.chdir(repo)
         needs_git = {"id": "AC3", "text": "t", "command": f"{PY} -c \"import os, sys; sys.exit(0 if os.path.isdir('.git') else 1)\""}
         crit = [ADD, needs_git]
         nonce = self.to_verifier(crit, changed=["calc.py"], repo=repo)
         row = self.mutation()["AC3"]
-        self.assertEqual((row["control_exit"], row["discriminates"]), (1, None))
-        self.assertNotIn("needs_guard", row)
-        self.verdict_file(1, nonce=nonce, criteria=crit)
-        code, _, err = self.end_verified()
-        self.assertEqual(code, 0, err)
+        self.assertEqual((row["control_exit"], row["discriminates"], row["needs_guard"]), (1, None, True))
+        self.assertIn("control run on the unreverted copy exited 1", row["reason"])
+        self.refused_then_guarded(crit, nonce, ["AC3"], "mutation check is inconclusive")
+
+    def test_legacy_control_failed_row_without_needs_guard_still_blocks(self):
+        """A mutation file written before this correction (null row, no needs_guard) is held to the same rule."""
+        repo = self.git_repo()
+        self.chdir(repo)
+        crit = [ADD, IMPORTS]
+        self.to_verifier(crit, changed=["calc.py"], repo=repo)
+        path = self.dir / "mutation-a1.json"
+        m = json.loads(path.read_text(encoding="utf-8"))
+        m["criteria"][1].update(control_exit=1, baseline_exit=None, discriminates=None, reason="inconclusive: control exited 1")
+        m["criteria"][1].pop("needs_guard", None)
+        jdump(path, m)
+        packet = json.loads((self.dir / "packet-a1.json").read_text(encoding="utf-8"))
+        self.assertEqual(cf.validate_mutation(self.dir, 1, packet), [])
+        nonce = json.loads(run("dispatch", self.dir)[1])["nonce"]  # the edited file needs a fresh dispatch
+        self.refused_then_guarded(crit, nonce, ["AC2"], "mutation check is inconclusive")
 
     def test_validate_mutation_checks_needs_guard(self):
         repo = self.git_repo()

@@ -44,7 +44,7 @@ import hashlib
 import hmac
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import secrets
 import shutil
@@ -244,6 +244,8 @@ def check_report(packet: dict, report: dict) -> list[str]:
         errors.append("blocked report must state the blocker")
     if not isinstance(report.get("changed_files"), list):
         errors.append("changed_files must be a list")
+    elif status == "done" and any_command(packet):  # the mutation check reverts exactly these files
+        errors += _changed_file_errors(report["changed_files"])
     cmds = report.get("commands")
     if not isinstance(cmds, list) or any(not isinstance(c, dict) or "cmd" not in c or not isinstance(c.get("exit"), int) for c in cmds):
         errors.append("commands must be a list of {cmd, exit:int}")
@@ -542,7 +544,7 @@ def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_
     except (OSError, ValueError):
         return errors + ["no recorded Verifier dispatch (dispatch-a%d.json); run `cf.py dispatch`" % n], "invalid"
     if rec.get("schema") != "cf-dispatch-1" or rec.get("role") != "verifier" or rec.get("task_id") != packet["task_id"] \
-            or rec.get("attempt") != n:
+            or rec.get("attempt") != n or not _text(rec.get("nonce")):  # a nonce-less record would match any default
         errors.append("dispatch record is malformed or belongs to another task/attempt")
     elif "locked_outcome" in rec and rec["locked_outcome"] != "FAIL":
         errors.append("dispatch record is malformed or belongs to another task/attempt")
@@ -560,13 +562,16 @@ def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_
             mut = _load(paths["mutation"])
         except (OSError, ValueError):
             mut = {}
-    # only a mutation check that really ran can block: a row that discriminates False, or one marked needs_guard (reverted
-    # run timed out, or not run for its absolute path). `unavailable`, `error` and control-failed rows (discriminates null,
-    # no needs_guard) never block
-    unproven = {r.get("id"): r for r in mut.get("criteria", [])
-                if isinstance(r, dict) and (r.get("discriminates") is False or r.get("needs_guard") is True)} \
-        if mut.get("status") == "ran" and isinstance(mut.get("criteria"), list) else {}
-    if not isinstance(verdict, dict) or not hmac.compare_digest(str(verdict.get("nonce", "")), str(rec.get("nonce", "x"))):
+    # fail closed: every row that did not discriminate (false, or null for any reason, legacy rows without needs_guard
+    # included), and every command when the probe errored, needs regression_guard. Only `unavailable` (no git repository,
+    # no git, or a base that is not a commit: the Lead's environment, not the Worker's report) does not block
+    if mut.get("status") == "error":
+        unproven = {c["id"]: {"needs_guard": True, "reason": f"the mutation check could not execute: {mut.get('reason')}"}
+                    for c in packet["criteria"] if _has_cmd(c)}
+    else:
+        unproven = {r.get("id"): r for r in mut.get("criteria", []) if isinstance(r, dict) and r.get("discriminates") is not True} \
+            if mut.get("status") == "ran" and isinstance(mut.get("criteria"), list) else {}
+    if not isinstance(verdict, dict) or not hmac.compare_digest(str(verdict.get("nonce", "")), str(rec.get("nonce") or secrets.token_hex(16))):
         old = [_load_or_empty(f).get("nonce") for f in _rejected(d, n, "dispatch")]
         stale = isinstance(verdict, dict) and str(verdict.get("nonce", "")) in [o for o in old if isinstance(o, str) and o]
         errors.append("verdict nonce does not match the Verifier dispatch record"
@@ -601,8 +606,8 @@ def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_
                 errors.append(f"criterion {c['id']}: a command judged not meaningful cannot support a pass")
             elif c["id"] in unproven and a.get("regression_guard") is not True:
                 row = unproven[c["id"]]
-                if row.get("needs_guard") is True:
-                    errors.append(f"criterion {c['id']}: its command was not run or its reverted run timed out (mutation-a{n}.json: "
+                if row.get("discriminates") is not False:
+                    errors.append(f"criterion {c['id']}: its mutation check is inconclusive (mutation-a{n}.json: "
                                   f"{row.get('reason')}), so it is unproven against the change; a PASS needs command_assessments "
                                   "regression_guard: true with a reason")
                 else:
@@ -728,9 +733,10 @@ def _try(path) -> dict | None:
 
 
 def capability_report(d: Path, attempt: int | None = None) -> dict:
-    """Read-only. CONFIGURED (resolved for the role), PRELOADED (in the agent's preload manifest), OBSERVED (host log or
-    recorded router decision) and APPLIED (a Verifier-cited capability_application entry) are recorded separately; none
-    is inferred from another, and missing telemetry stays `unknown`. Writes nothing."""
+    """Read-only. CONFIGURED (resolved for the role), PRELOADED (in the agent's preload manifest), OBSERVED (host debug log
+    bound to this attempt's dispatch; the router's packet record is only `declared`) and APPLIED (a capability_application
+    entry of a verdict that passes check_independent_verdict) are recorded separately; none is inferred from another, and
+    missing telemetry stays `unknown`. Writes nothing."""
     d = Path(d)
     n = attempt if attempt is not None else (_latest(d) or 1)
     skipped = bool((_try(d / "planner-gate.json") or {}).get("skipped"))
@@ -751,9 +757,19 @@ def capability_report(d: Path, attempt: int | None = None) -> dict:
         pname = "packet-a1.json" if role == "planner" else f"packet-a{n}.json"
         route = (_try(d / pname) or {}).get("route")
         route = route if isinstance(route, dict) else {}
-        cited = {}
+        cited, why_unknown = {}, "no Verifier-cited capability_application entry for this Worker capability"
         if role == "worker":  # only Worker capabilities can be cited; the first well-formed entry per id counts
-            for e in (_try(d / f"verdict-a{n}.json") or {}).get("capability_application") or []:
+            verdict = _try(d / f"verdict-a{n}.json")
+            if verdict is not None:  # held to the same check as `end verified`: nonce, dispatch binding, structure
+                try:
+                    verr = check_independent_verdict(d, n, _load(_paths(d, n)["packet"]), verdict)[0]
+                except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                    verr = [str(exc)]
+                if verr:
+                    why_unknown = f"verdict-a{n}.json is not a valid verdict for this attempt: {verr[0]}"
+                    notes.append(f"{why_unknown} (it evidences no application)")
+                    verdict = None
+            for e in (verdict or {}).get("capability_application") or []:
                 if isinstance(e, dict) and _text(e.get("id")) and _text(e.get("evidence")):
                     cited.setdefault(e["id"], e["evidence"])
         infra = b.get("infrastructure")
@@ -777,17 +793,19 @@ def capability_report(d: Path, attempt: int | None = None) -> dict:
                 if not route.get("engine"):
                     obs = {"state": "unknown", "source": f"no route recorded in {pname}"}
                 else:
+                    # the packet is an editable file, so its route field is the Lead's record, not an independent observation
                     got = route["engine"] == "aurelio-labs/semantic-router" and not route.get("fallback")
-                    obs = {"state": "observed" if got else "not_observed",
-                           "source": f"{pname} route engine={route['engine']} route={route.get('route')} fallback={bool(route.get('fallback'))}"}
+                    obs = {"state": "declared" if got else "not_observed",
+                           "source": f"{pname} route engine={route['engine']} route={route.get('route')} fallback={bool(route.get('fallback'))} "
+                                     "(declared in the editable packet, not independently observed)"}
             else:
                 obs = {"state": "unknown", "source": "no retrieval/compression/event is recorded (preflight probe shows availability only)"
                        if not in_bundle else "not a preloadable skill; no host event"}
             if in_bundle and cid in cited:
                 app = {"state": "evidenced", "source": f"verdict-a{n}.json", "evidence": cited[cid]}
             else:
-                app = {"state": "unknown", "source": "no Verifier-cited capability_application entry for this Worker capability"
-                       if role == "worker" and in_bundle else "capability_application can only cite Worker capabilities"}
+                app = {"state": "unknown", "source": why_unknown if role == "worker" and in_bundle
+                       else "capability_application can only cite Worker capabilities"}
             rows.append({"task_id": b.get("task_id"), "attempt": n, "role": role, "capability": cid, "kind": kind,
                          "mandatory": bool(c.get("mandatory")), "sha256": c.get("sha256"), "bundle_ts": b.get("ts"), "source_file": bname,
                          "configured": bool(ev.get("resolved") if in_bundle else c.get("resolved")),
@@ -800,7 +818,10 @@ def capability_report(d: Path, attempt: int | None = None) -> dict:
 
 
 def capability_summary(report: dict) -> dict:
-    """Lists of `role:capability`. They are separate dimensions, not a partition: one capability can appear in several."""
+    """Lists of `role:capability`. They are separate dimensions, not a partition: one capability can appear in several.
+
+    `mandatory_satisfied` means mandatory, CONFIGURED and (for skills) PRELOADED: the bundle requirement `end verified`
+    enforces. It does not mean observed or applied; those are the other lists."""
     out = {k: [] for k in ("mandatory_satisfied", "unavailable", "configured_not_observed", "observed_application_unverified",
                            "application_evidenced")}
     for role, r in report["roles"].items():
@@ -840,7 +861,7 @@ def verify_completion(d: Path, runs: Path | None = None, max_attempts: int = 3, 
                 "dispatch_sha256": file_sha(p["dispatch"]), "verdict_sha256": file_sha(p["verdict"]),
                 "check_sha256": file_sha(p["check"]) if p["check"].is_file() else None,
                 "mutation_sha256": file_sha(p["mutation"]) if p["mutation"].is_file() else None,
-                "mutation": {k: _load(p["mutation"]).get(k) for k in ("status", "reason")} if p["mutation"].is_file() else None,
+                "mutation": mutation_summary(_load(p["mutation"]), _load(p["verdict"])) if p["mutation"].is_file() else None,
                 "verifier_dispatches": len(_rejected(d, n, "dispatch")) + 1,
                 "rejected_verdicts": [{"file": f.name, "verdict": _claimed(f)} for f in _rejected(d, n, "verdict")],
                 "registry_sha256": _load(d / "preflight.json")["registry_sha256"],
@@ -855,19 +876,31 @@ def verify_completion(d: Path, runs: Path | None = None, max_attempts: int = 3, 
 START_NOTICE = ("`cf.py check` and `cf.py mutate` run these commands through the shell with your privileges, the full "
                 "environment and network access, unsandboxed; the host permission prompt shows only the cf.py call.")
 EXEC_TIMEOUT = 120  # seconds per criterion command; read at call time so tests can patch it
-SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY|CREDENTIAL|PRIVATE[_-]?KEY", re.I)
+# Substrings anywhere in the name, plus short words only as whole `_`/`-` separated parts (PAT not PATH, AUTH not AUTHOR,
+# PASS not BYPASS). PWD is left out on purpose: on POSIX it is the working directory.
+SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTHORIZATION|API[_-]?KEY|"
+                         r"(?:ACCESS|PRIVATE|SIGNING|ENCRYPTION|MASTER|SERVICE[_-]?ACCOUNT)[_-]?KEY|"
+                         r"DATABASE[_-]?URL|CONN(?:ECTION)?[_-]?STR(?:ING)?|(?:^|[_-])(?:PASS|PAT|AUTH|DSN)(?:$|[_-])", re.I)
 MIN_SECRET_LEN = 8  # shorter values would redact ordinary words
+_ASSIGNMENT = re.compile(r"\b([A-Za-z_][A-Za-z0-9_-]*)(\s*=\s*)([\"']?)([^\s\"']+)")  # NAME=value, as `env` or .env files print it
+_URL_USERINFO = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^\s:/@]*:)([^\s@/]+)(@)", re.I)  # scheme://user:password@host
+_PROVIDER_TOKEN = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}|xox[abprs]-[\w-]{10,}|"
+                             r"AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,})")
 
 
 def _redact(text: str) -> str:
-    """Replace the values of secret-named environment variables; exact values only, not encoded or transformed ones."""
+    """Defense in depth, not detection: hide secret-named environment values (exact values only, not encoded ones),
+    values assigned to secret-named variables, URL passwords and a few well-known provider token shapes."""
     values = {v for k, v in os.environ.items() if SECRET_NAME.search(k) and len(v) >= MIN_SECRET_LEN}
     for v in sorted(values, key=len, reverse=True):
         text = text.replace(v, "[REDACTED]")
-    return text
+    text = _ASSIGNMENT.sub(lambda m: m.group(1) + m.group(2) + m.group(3) + "[REDACTED]"
+                           if SECRET_NAME.search(m.group(1)) and m.group(4) != "[REDACTED]" else m.group(0), text)
+    text = _URL_USERINFO.sub(r"\1[REDACTED]\3", text)
+    return _PROVIDER_TOKEN.sub("[REDACTED]", text)
 
 
-def _run_shell(command: str, cwd=None, timeout=None) -> tuple[int | None, str, bool]:
+def _run_shell(command: str, cwd=None, timeout=None, env=None) -> tuple[int | None, str, bool]:
     """Run a criterion command through the shell, unsandboxed. Returns (exit code or None, stdout+stderr, timed_out).
 
     On timeout the shell's process group is killed (POSIX), or its process tree via taskkill /T (Windows); descendants that
@@ -876,7 +909,7 @@ def _run_shell(command: str, cwd=None, timeout=None) -> tuple[int | None, str, b
     timeout = EXEC_TIMEOUT if timeout is None else timeout
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     try:
-        proc = subprocess.Popen(command, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        proc = subprocess.Popen(command, shell=True, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, encoding="utf-8", errors="replace", **kw)
     except OSError as exc:
         return None, f"could not start the command: {exc}", False
@@ -948,14 +981,17 @@ def _git(root: Path, *args) -> subprocess.CompletedProcess:
 def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict]) -> dict:
     """Run each criterion command on a copy of root whose changed files are reverted to `base`.
 
-    A command that still exits 0 there cannot tell the change apart from no change (`discriminates: false`).
-    A row left inconclusive (`discriminates: null`) because its reverted run timed out, or because it was not run (it
-    contains the repository's absolute path), carries `needs_guard: true` and blocks a PASS without regression_guard;
-    a row inconclusive only because the control run failed does not.
+    A command that still exits 0 there cannot tell the change apart from no change (`discriminates: false`). A row that
+    could not show either (`discriminates: null`: a copy could not be prepared, the control run failed or timed out, the
+    reverted run timed out, or the command names the repository's absolute path) carries `needs_guard: true`; both block a
+    PASS without regression_guard. `invalid_report` means the Worker's changed_files cannot drive the probe.
     This proves only that a command can fail, not that the Verifier judged the criterion correctly.
     """
     def unavailable(reason):
         return {"status": "unavailable", "reason": reason, "reverted": [], "criteria": []}
+
+    def invalid(reason):
+        return {"status": "invalid_report", "reason": reason, "reverted": [], "criteria": []}
     root = Path(root).resolve()
     try:
         if _git(root, "rev-parse", "--show-toplevel").returncode != 0:
@@ -964,96 +1000,168 @@ def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict]) -
         return unavailable("git is not installed or not on PATH")
     if _git(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").returncode != 0:
         return unavailable(f"base {base!r} is not a commit in this repository (pass --base REF)")
+    errors = _changed_file_errors(changed)
+    if errors:
+        return invalid("; ".join(errors))
     old = {}
-    rels = []
-    for x in changed:
-        f = _norm(x).rstrip("/")
-        if f and Path(f).anchor:  # an absolute path inside the repository means the same file as its relative form
-            try:
-                f = Path(f).resolve().relative_to(root).as_posix()
-            except ValueError:
-                return unavailable(f"changed file {f!r} is outside the repository")
-        rels.append(f)
-    for f in dict.fromkeys(rels):
-        if not f or ".." in f.split("/") or ":" in f:
-            return unavailable(f"changed file {f!r} is not a plain path inside the repository")
-        if (root / f).is_dir():
-            return unavailable(f"changed entry {f!r} is a directory; list the files the Worker changed")
+    for f in [_norm(x) for x in changed]:
+        t = root / f
+        if not t.resolve().is_relative_to(root):  # through a symlinked directory or a symlink itself
+            return invalid(f"changed file {f!r} resolves outside the repository through a symlink")
+        if t.is_dir():
+            return invalid(f"changed entry {f!r} is a directory; list the files the Worker changed")
         r = _git(root, "cat-file", "--filters", f"{base}:./{f}")  # checkout filters, so CRLF checkouts compare equal
         old[f] = r.stdout if r.returncode == 0 else None  # None: the file does not exist in base
-    if not old:
-        return unavailable("the report lists no changed files")
-    if all(((root / f).read_bytes() if (root / f).is_file() else None) == b for f, b in old.items()):
-        return unavailable(f"the changed files do not differ from {base} (already committed?); rerun with --base <commit before the change>")
+        if (t.read_bytes() if t.is_file() else None) == old[f]:
+            return invalid(f"changed file {f!r} does not differ from {base}: it was not changed, does not exist, or the change "
+                           "is already committed (then rerun with --base <commit before the change>)")
     try:
-        return _probe_copy(root, old, criteria)
-    except Exception as exc:  # an ordinary failure is recorded, never counted as a probe that ran
+        res = _probe_copy(root, old, criteria)
+    except Exception as exc:  # an ordinary failure is recorded, never counted as a probe that ran; it still needs a guard
         return {"status": "error", "reason": f"{type(exc).__name__}: {exc}", "reverted": [], "criteria": []}
+    res["unreported_changes"] = _unreported(root, base, old)
+    return res
+
+
+def _changed_file_errors(files) -> list[str]:
+    """Shape rules for a Worker's changed_files when a mutation check depends on them (no filesystem access)."""
+    if not isinstance(files, list) or not files:
+        return ["changed_files is empty: the mutation check reverts exactly the files the Worker lists"]
+    errors, seen = [], set()
+    for x in files:
+        if not isinstance(x, str) or not x.strip() or x != x.strip() or "\x00" in x:
+            errors.append(f"changed file {x!r} must be a non-empty path without surrounding whitespace")
+            continue
+        f = _norm(x)
+        if f.startswith("/") or ":" in f or PureWindowsPath(x).drive:
+            errors.append(f"changed file {x!r} must be relative to the repository root (no drive or leading slash)")
+        elif any(part in ("", ".", "..") for part in f.split("/")):
+            errors.append(f"changed file {x!r} must be a plain path inside the repository (no '..', '.', empty part or trailing slash; list files, not a directory)")
+        elif f in seen:
+            errors.append(f"changed file {x!r} is listed twice")
+        seen.add(f)
+    return errors
+
+
+def _unreported(root: Path, base: str, old: dict) -> list[str]:
+    """Files that differ from base but are not in the report: shown to the Verifier, never fatal (the tree may hold the
+    user's own unrelated edits). Omitting a changed file only keeps it unreverted, which cannot help a command discriminate."""
+    tracked = _git(root, "diff", "--name-only", "--relative", "-z", base, "--")
+    untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
+    names = {n for r in (tracked, untracked) if r.returncode == 0
+             for n in r.stdout.decode("utf-8", "replace").split("\0") if n}
+    return sorted(names - set(old))[:50]
+
+
+GIT_LOCATORS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_DISCOVERY_ACROSS_FILESYSTEM")
+
+
+def _copy_env(tmp: Path) -> dict:
+    """The environment for a command in a probe copy: git may neither be pointed at another repository nor climb out of tmp."""
+    env = {k: v for k, v in os.environ.items() if k.upper() not in GIT_LOCATORS}
+    env["GIT_CEILING_DIRECTORIES"] = str(tmp)  # the copy is tmp/repo; git stops before entering tmp
+    return env
+
+
+def _revert(work: Path, old: dict) -> None:
+    for f, content in old.items():
+        t = work / f
+        if not t.parent.resolve().is_relative_to(work.resolve()):  # a symlinked directory must not lead outside the copy
+            raise ValueError(f"changed file {f!r} resolves outside the copy through a symlink")
+        if t.is_symlink():
+            t.unlink()
+        if content is None:
+            if t.is_file():
+                t.unlink()
+        else:
+            t.parent.mkdir(parents=True, exist_ok=True)
+            t.write_bytes(content)
+
+
+def _fresh_run(root: Path, command: str, old: dict | None) -> dict:
+    """One command in its own fresh copy of root (reverted to `old` when given), so no run sees another run's files."""
+    tmp = Path(tempfile.mkdtemp(prefix="cf-mutation-")).resolve()
+    work = tmp / "repo"
+    out = {"exit": None, "timed_out": False, "setup_error": None, "output": ""}
+    try:
+        # shortcut: copies the whole working tree (minus .git, .councilflow and __pycache__) twice per command; slow on
+        # huge repos. Upgrade to a `git worktree` plus an overlay of untracked files if that becomes a problem.
+        shutil.copytree(root, work, symlinks=True, ignore=shutil.ignore_patterns(".git", ".councilflow", "__pycache__"))
+        if old is not None:
+            _revert(work, old)
+    except Exception as exc:
+        out["setup_error"] = f"{type(exc).__name__}: {exc}"
+    else:
+        out["exit"], out["output"], out["timed_out"] = _run_shell(command, cwd=work, env=_copy_env(tmp))
+    shutil.rmtree(tmp, ignore_errors=True)
+    out["leftover"] = str(tmp) if tmp.exists() else None  # e.g. a file a killed process still holds open on Windows
+    return out
 
 
 def _probe_copy(root: Path, old: dict, criteria: list[dict]) -> dict:
-    """Control run on the unreverted copy, then the revert, then the probe run. Only control 0 + probe int is conclusive.
-
-    Both runs share one temporary copy, so files the control run creates persist into the reverted run.
-    """
+    """Per command: a control run on a fresh unreverted copy, then a run on a fresh reverted copy. Only control 0 plus a
+    reverted exit code is conclusive; every other row is inconclusive and needs a regression guard."""
     fold = str.lower if os.name == "nt" else str
     own_paths = {fold(str(root)), fold(root.as_posix())}
-    rows = []
-    with tempfile.TemporaryDirectory(prefix="cf-mutation-", ignore_cleanup_errors=True) as tmp:
-        copy = Path(tmp) / "repo"
-        # shortcut: copies the whole working tree (minus .git, .councilflow and __pycache__, whose bytecode of the changed
-        # files could outlive the revert); slow on huge repos, and other build caches are copied as they are. Upgrade to a
-        # `git worktree` plus an overlay of untracked files if either becomes a problem.
-        shutil.copytree(root, copy, symlinks=True, ignore=shutil.ignore_patterns(".git", ".councilflow", "__pycache__"))
-        for c in criteria:
-            row = {"id": c["id"], "command": c["command"], "control_exit": None, "baseline_exit": None, "discriminates": None}
-            # a literal substring test, not containment: other absolute paths still reach outside the copy
-            if any(p in fold(c["command"]) for p in own_paths):
-                row["reason"] = ("not run: the command contains the repository's absolute path, so it would act on the real tree; "
-                                 "a PASS needs regression_guard")
-                row["needs_guard"] = True
+    rows, leftovers = [], []
+    for c in criteria:
+        row = {"id": c["id"], "command": c["command"], "control_exit": None, "baseline_exit": None, "discriminates": None}
+        # a literal substring test, not containment: other absolute paths still reach outside the copy
+        if any(p in fold(c["command"]) for p in own_paths):
+            row["reason"] = "not run: the command contains the repository's absolute path, so it would act on the real tree"
+        else:
+            ctl = _fresh_run(root, c["command"], None)
+            leftovers.append(ctl["leftover"])
+            row["control_exit"] = ctl["exit"]
+            if ctl["setup_error"]:
+                row["reason"] = f"inconclusive: the control copy could not be prepared ({ctl['setup_error']})"
+            elif ctl["timed_out"]:
+                row["reason"] = "inconclusive: the control run on the unreverted copy timed out"
+            elif ctl["exit"] is None:
+                row["reason"] = "inconclusive: the control run could not start"
+            elif ctl["exit"] != 0:
+                tail = _redact(ctl["output"]).strip()[-200:]
+                row["reason"] = f"inconclusive: the control run on the unreverted copy exited {ctl['exit']}, not 0" + (f": {tail}" if tail else "")
             else:
-                code, _, timed_out = _run_shell(c["command"], cwd=copy)
-                row["control_exit"] = code
-                if timed_out:
-                    row["reason"] = "inconclusive: the control run on the unreverted copy timed out"
-                elif code is None:
-                    row["reason"] = "inconclusive: the control run could not start"
-                elif code != 0:
-                    row["reason"] = f"inconclusive: the control run on the unreverted copy exited {code}, not 0"
-            rows.append(row)
-        # bytecode the control run wrote would outlive a same-second, same-size revert (pyc checks mtime+size only)
-        for cache in [p for p in copy.rglob("__pycache__") if p.is_dir() and not p.is_symlink()]:
-            if cache.resolve().is_relative_to(copy.resolve()):  # never follow a symlink out of the copy
-                shutil.rmtree(cache, ignore_errors=True)
-        for f, content in old.items():
-            t = copy / f
-            if not t.parent.resolve().is_relative_to(copy.resolve()):  # a symlinked directory must not lead outside the copy
-                return {"status": "unavailable", "reason": f"changed file {f!r} resolves outside the repository through a symlink",
-                        "reverted": [], "criteria": []}
-            if t.is_symlink():
-                t.unlink()
-            if content is None:
-                if t.is_file() or t.is_symlink():
-                    t.unlink()
-            else:
-                t.parent.mkdir(parents=True, exist_ok=True)
-                t.write_bytes(content)
-        for row in rows:
-            if "reason" in row:
-                continue
-            # shortcut: a command with other absolute paths still hits the real filesystem, and one that calls git fails here
-            # (the copy has no .git); upgrade to a worktree-based copy if such commands become common. The Verifier reads it.
-            code, _, timed_out = _run_shell(row["command"], cwd=copy)
-            row["baseline_exit"] = code
-            if code is None:  # a hang is not evidence that the command fails, but it cannot show the change either
-                row["reason"] = "inconclusive: the run with the change reverted " + ("timed out" if timed_out else "could not start")
-                if timed_out:
-                    row["reason"] += "; a PASS needs regression_guard"
-                    row["needs_guard"] = True
-            else:
-                row["discriminates"] = code != 0
-    return {"status": "ran", "reason": "", "reverted": list(old), "criteria": rows}
+                rev = _fresh_run(root, c["command"], old)
+                leftovers.append(rev["leftover"])
+                row["baseline_exit"] = rev["exit"]
+                if rev["setup_error"]:
+                    row["reason"] = f"inconclusive: the reverted copy could not be prepared ({rev['setup_error']})"
+                elif rev["exit"] is None:  # a hang is not evidence that the command fails, but it cannot show the change
+                    row["reason"] = "inconclusive: the run with the change reverted " + ("timed out" if rev["timed_out"] else "could not start")
+                else:
+                    row["discriminates"] = rev["exit"] != 0
+        if row["discriminates"] is None:
+            row["reason"] += "; a PASS needs regression_guard"
+            row["needs_guard"] = True
+        rows.append(row)
+    out = {"status": "ran", "reason": "", "reverted": list(old), "criteria": rows}
+    if any(leftovers):
+        out["cleanup_leftovers"] = [x for x in leftovers if x]  # recorded, not hidden; the results above do not depend on them
+    return out
+
+
+def mutation_summary(m: dict | None, verdict: dict | None = None) -> dict | None:
+    """Per-row outcome counts for the Owner. `outcome` is all_discriminating only when every row discriminates."""
+    if not isinstance(m, dict):
+        return None
+    rows = [r for r in m.get("criteria") or [] if isinstance(r, dict)] if isinstance(m.get("criteria"), list) else []
+    out = {"status": m.get("status"), "reason": m.get("reason"), "rows": len(rows),
+           "discriminating": sum(r.get("discriminates") is True for r in rows),
+           "non_discriminating": sum(r.get("discriminates") is False for r in rows),
+           "inconclusive": sum(r.get("discriminates") is None for r in rows)}
+    out["needs_regression_guard"] = out["rows"] - out["discriminating"]
+    if m.get("status") != "ran":
+        out["outcome"] = m.get("status") if m.get("status") in ("unavailable", "error") else "malformed"
+    else:
+        out["outcome"] = "inconclusive" if out["inconclusive"] else "non_discriminating" if out["non_discriminating"] \
+            else "all_discriminating"
+    assess = verdict.get("command_assessments") if isinstance(verdict, dict) else None
+    out["guarded"] = sorted(a["id"] for a in assess if isinstance(a, dict) and isinstance(a.get("id"), str)
+                            and a.get("regression_guard") is True) if isinstance(assess, list) else []
+    return out
 
 
 def run_mutation(run_dir, repo=".", base="HEAD") -> int:
@@ -1065,12 +1173,17 @@ def run_mutation(run_dir, repo=".", base="HEAD") -> int:
     p = _paths(d, n)
     packet, report = _load(p["packet"]), _load(p["report"])
     res = mutation_probe(Path(repo), base, report["changed_files"], [c for c in packet["criteria"] if _has_cmd(c)])
+    if res["status"] == "invalid_report":  # nothing is written: the report must be fixed, so a later probe sees the new one
+        return _fail([f"{p['report'].name}: changed_files cannot drive the mutation check: {res['reason']}",
+                      "have the Worker report exactly the files it changed, then rerun `cf.py mutate`"])
     out = {"schema": "cf-mutation-1", "task_id": packet["task_id"], "attempt": n, **res, "base": base,
            "packet_sha256": file_sha(p["packet"]), "report_sha256": file_sha(p["report"])}
     with open(p["mutation"], "x", encoding="utf-8", newline="\n") as fh:  # one mutation check per attempt, never overwritten
         fh.write(json.dumps(out, indent=2, ensure_ascii=False) + "\n")
     print(json.dumps({"status": out["status"], "reason": out["reason"], "mutation_file": str(p["mutation"]),
-                      "criteria": [{"id": r["id"], "discriminates": r["discriminates"]} for r in out["criteria"]]}))
+                      "summary": mutation_summary(out), "unreported_changes": out.get("unreported_changes", []),
+                      "criteria": [{"id": r["id"], "discriminates": r["discriminates"], "needs_guard": bool(r.get("needs_guard"))}
+                                   for r in out["criteria"]]}))
     return 0
 
 
@@ -1304,11 +1417,25 @@ def host_evidence(d: Path, role: str, attempt: int, log_text: str, occurrence: i
     runs = [r for r in cfcaps.parse_host_log(log_text) if r["agent"] == agent]
     if not runs:
         raise ValueError(f"the debug log shows no dispatch of {agent}")
-    run_ = runs[(occurrence or len(runs)) - 1]
+    # a dispatch already recorded for another attempt of this role is that attempt's evidence, never this one's
+    key = lambda r: r.get("agent_id") or f"line:{r.get('line', r.get('log_line'))}"
+    claimed = {key(h): f.name for f in d.glob(f"host-evidence-{role}-a*.json")
+               if f.name != f"host-evidence-{role}-a{attempt}.json" and (h := _load_or_empty(f))}
+    if occurrence:
+        run_ = runs[occurrence - 1]
+        if key(run_) in claimed:
+            raise ValueError(f"dispatch {occurrence} of {agent} is already recorded in {claimed[key(run_)]}")
+    else:
+        free = [r for r in runs if key(r) not in claimed]
+        if not free:
+            raise ValueError(f"every dispatch of {agent} in the debug log is already recorded for another attempt "
+                             f"({', '.join(sorted(set(claimed.values())))}); attempt {attempt} has no dispatch in this log")
+        run_ = free[-1]
+        occurrence = runs.index(run_) + 1
     want = sorted(bundle["preload_manifest"])
     seen = sorted(run_["skills"])
     rec = {"schema": "cf-host-evidence-1", "task_id": bundle["task_id"], "role": role, "attempt": attempt, "agent": agent,
-           "dispatches_seen": len(runs), "occurrence": occurrence or len(runs), "log_line": run_["line"],
+           "dispatches_seen": len(runs), "occurrence": occurrence, "log_line": run_["line"],
            "expected_preload": want, "preloaded_by_host": seen, "missing": sorted(set(want) - set(seen)),
            "unexpected": sorted(set(seen) - set(want)), "effective_model": run_["model"], "agent_id": run_["agent_id"],
            "source": "claude --debug-file: '[Agent: ...] Preloaded skill' and 'dispatching to ... model='"}
@@ -1760,7 +1887,7 @@ def main(argv=None) -> int:
                 event["evidence"] = evidence
             out = {"task_id": rest[0], "outcome": outcome, "warnings": []}
             if evidence:
-                out.update({k: evidence[k] for k in ("verifier_dispatches", "rejected_verdicts", "capability_summary")})
+                out.update({k: evidence[k] for k in ("verifier_dispatches", "rejected_verdicts", "mutation", "capability_summary")})
             if starts:
                 event["seconds"] = out["seconds"] = round(time.time() - min(starts), 1)
             else:

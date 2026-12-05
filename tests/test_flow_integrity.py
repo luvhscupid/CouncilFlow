@@ -689,7 +689,7 @@ class MutationGateTests(Flow):
         self.assertEqual([(r["id"], r["discriminates"]) for r in res["criteria"]], [("AC3", True), ("AC2", False)])
         self.assertTrue((repo / "extra.py").is_file())
         bad = cf.mutation_probe(repo, "HEAD", ["../outside.py"], [new])
-        self.assertEqual(bad["status"], "unavailable")  # never writes outside the copy
+        self.assertEqual(bad["status"], "invalid_report")  # never writes outside the copy, and never `unavailable` (F2)
         (repo / "pkg").mkdir()
         self.assertIn("directory", cf.mutation_probe(repo, "HEAD", ["pkg/"], [new])["reason"])  # a directory is not a file
 
@@ -706,11 +706,11 @@ class MutationGateTests(Flow):
         self.assertEqual(res["status"], "unavailable")
         self.assertEqual((outside / "x.py").read_text(encoding="utf-8"), "keep\n")
 
-    def test_already_committed_change_is_unavailable_with_a_base_hint(self):
+    def test_an_unchanged_listed_file_is_an_invalid_report_with_a_base_hint(self):
         repo = self.git_repo()
         res = cf.mutation_probe(repo, "HEAD", ["README.md"], [self.ADD])  # absent in HEAD and on disk: no diff
-        self.assertEqual(res["status"], "unavailable")
-        self.assertIn("--base", res["reason"])
+        self.assertEqual(res["status"], "invalid_report")  # F2: the Worker's report cannot make the check `unavailable`
+        self.assertIn("--base", res["reason"])  # the committed-change case still gets the hint
         self.assertIn("pass --base", cf.mutation_probe(repo, "no-such-ref", ["calc.py"], [self.ADD])["reason"])
 
     def test_no_git_is_unavailable_and_does_not_block(self):

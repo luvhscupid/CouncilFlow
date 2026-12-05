@@ -178,6 +178,49 @@ class RedactionTests(ExecCase):
             self.assertEqual(cf._redact(f"{self.SECRET} abc not-a-secret-123"), "[REDACTED] abc not-a-secret-123")
 
 
+class RedactionCoverageTests(ExecCase):
+    """F8: secret names the reviewed pattern missed, assignments in output, URL passwords and provider token shapes."""
+
+    def test_reviewed_db_pass_case_through_the_check_command(self):
+        crit = [{"id": "AC1", "text": "t", "command": f"{PY} -c \"import os; print('DB_PASS=' + os.environ['DB_PASS'])\""}]
+        self.assertEqual(self.packet(crit)[0], 0)
+        self.report(1)
+        with mock.patch.dict(os.environ, {"DB_PASS": "longsecretvalue123"}):
+            code, out, err = run("check", self.dir)
+        self.assertEqual(code, 0, err)
+        text = (self.dir / "check-a1.json").read_text(encoding="utf-8")
+        self.assertNotIn("longsecretvalue123", text + out)
+        self.assertIn("DB_PASS=[REDACTED]", text)
+
+    def test_secret_named_environment_values_are_hidden(self):
+        env = {"DB_PASS": "longsecretvalue123", "GITHUB_PAT": "pat-value-0123456", "NPM_AUTH": "auth-value-0123456",
+               "db-pass": "lower-case-secret-1", "DATABASE_URL": "postgres://u:dbpw-12345@h/db", "AZURE_CLIENT_SECRET": "client-sec-0123",
+               "AWS_SECRET_ACCESS_KEY": "aws-secret-01234", "SENTRY_DSN": "https://key0123456@sentry.invalid/1"}
+        with mock.patch.dict(os.environ, env):
+            out = cf._redact(" ".join(env.values()))
+        for value in env.values():
+            self.assertNotIn(value, out)
+
+    def test_ordinary_names_and_text_stay_readable(self):
+        env = {"PATH_SUFFIX": "/usr/local/bin-x", "GIT_AUTHOR_NAME": "Ada Lovelace", "BYPASS_CACHE": "enabled-yes", "PWD": "/home/ada/project"}
+        line = "Ada Lovelace /home/ada/project /usr/local/bin-x enabled-yes PATH=/usr/bin count=12 http://example.com/a:b@c"
+        with mock.patch.dict(os.environ, env):
+            self.assertEqual(cf._redact(line), line)
+
+    def test_assignments_connection_strings_and_token_shapes_in_output(self):
+        cases = {"DB_PASS=longsecretvalue123": "DB_PASS=[REDACTED]",
+                 "Api-Key = 'abc'": "Api-Key = '[REDACTED]'",
+                 "export GITHUB_PAT=xyz": "export GITHUB_PAT=[REDACTED]",
+                 "postgres://admin:hunter2pw@db.internal:5432/app": "postgres://admin:[REDACTED]@db.internal:5432/app",
+                 "redis://:only-pass-123@cache:6379": "redis://:[REDACTED]@cache:6379",
+                 "token ghp_" + "a" * 36 + " end": "token [REDACTED] end",
+                 "key AKIA" + "B" * 16: "key [REDACTED]",
+                 "x sk-" + "c" * 24: "x [REDACTED]"}
+        for raw, want in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(cf._redact(raw), want)
+
+
 class MutationExecTests(ExecCase):
     def test_mutation_control_failure_is_inconclusive_and_gate_still_needs_regression_guard(self):
         repo = self.git_repo()
@@ -190,18 +233,28 @@ class MutationExecTests(ExecCase):
         self.assertEqual((rows["AC1"]["control_exit"], rows["AC1"]["discriminates"]), (0, True))
         self.assertNotEqual(rows["AC1"]["baseline_exit"], 0)
         self.assertEqual((rows["AC2"]["control_exit"], rows["AC2"]["baseline_exit"], rows["AC2"]["discriminates"]), (0, 0, False))
-        self.assertEqual((rows["AC3"]["control_exit"], rows["AC3"]["discriminates"]), (1, None))
+        self.assertEqual((rows["AC3"]["control_exit"], rows["AC3"]["discriminates"], rows["AC3"]["needs_guard"]), (1, None, True))
         self.assertTrue(rows["AC3"]["reason"].strip())
         self.assertEqual(cf.validate_mutation(self.dir, 1, json.loads((self.dir / "packet-a1.json").read_text(encoding="utf-8"))), [])
         v = self.verdict_file(1, nonce=nonce, criteria=crit)
         code, _, err = self.end_verified()
         self.assertEqual(code, 2)
         self.assertIn("criterion AC2: its command also passes with the change reverted", err)
-        self.assertNotIn("criterion AC3: its command", err)
+        self.assertIn("criterion AC3: its mutation check is inconclusive", err)
         v["command_assessments"][1].update(regression_guard=True, reason="guards that calc keeps importing")
         jdump(self.dir / "verdict-a1.json", v)
         code, _, err = self.end_verified()
+        self.assertEqual(code, 2)  # a guard on AC2 does not cover AC3
+        self.assertIn("criterion AC3: its mutation check is inconclusive", err)
+        v["command_assessments"][2].update(regression_guard=True, reason="checks the repository layout the change needs")
+        jdump(self.dir / "verdict-a1.json", v)
+        code, out, err = self.end_verified()
         self.assertEqual(code, 0, err)
+        mut = json.loads(out)["mutation"]
+        self.assertEqual({k: mut[k] for k in ("outcome", "discriminating", "non_discriminating", "inconclusive",
+                                              "needs_regression_guard", "guarded")},
+                         {"outcome": "inconclusive", "discriminating": 1, "non_discriminating": 1, "inconclusive": 1,
+                          "needs_regression_guard": 2, "guarded": ["AC2", "AC3"]})
 
     def test_mutation_refuses_commands_with_the_repo_absolute_path(self):
         repo = self.git_repo()
@@ -216,24 +269,49 @@ class MutationExecTests(ExecCase):
             self.assertIn("absolute path", row["reason"])
             self.assertFalse((repo / f"marker{i}").exists())
 
-    def test_mutation_exception_is_error_and_does_not_block(self):
+    def test_copy_failures_are_inconclusive_rows_that_need_a_guard(self):
         repo = self.git_repo()
-        with mock.patch.object(cf.shutil, "copytree", side_effect=OSError("disk full")):
+        real = shutil.copytree
+        for fail_on, where in ((1, "control copy"), (2, "reverted copy")):
+            calls = []
+
+            def flaky(*a, **kw):
+                calls.append(1)
+                if len(calls) == fail_on:
+                    raise OSError("disk full")
+                return real(*a, **kw)
+            with mock.patch.object(cf.shutil, "copytree", side_effect=flaky):
+                res = cf.mutation_probe(repo, "HEAD", ["calc.py"], [ADD])
+            row = res["criteria"][0]
+            self.assertEqual((res["status"], row["discriminates"], row["needs_guard"]), ("ran", None, True), where)
+            self.assertIn(f"the {where} could not be prepared (OSError: disk full)", row["reason"])
+            self.assertEqual(row["control_exit"], None if fail_on == 1 else 0)
+
+    def test_mutation_exception_is_error_and_needs_a_guard(self):
+        repo = self.git_repo()
+        with mock.patch.object(cf, "_probe_copy", side_effect=OSError("disk full")):
             res = cf.mutation_probe(repo, "HEAD", ["calc.py"], [ADD])
         self.assertEqual((res["status"], res["criteria"]), ("error", []))
         self.assertIn("OSError", res["reason"])
         self.chdir(repo)
-        self.assertEqual(self.packet([ADD])[0], 0)
+        crit = [ADD]
+        self.assertEqual(self.packet(crit)[0], 0)
         self.report(1, changed_files=["calc.py"])
         self.assertEqual(run("check", self.dir)[0], 0)
-        with mock.patch.object(cf.shutil, "copytree", side_effect=OSError("disk full")):
+        with mock.patch.object(cf, "_probe_copy", side_effect=OSError("disk full")):
             code, out, err = run("mutate", self.dir, "--repo", repo)
         self.assertEqual(code, 0, err)
-        self.assertEqual(json.loads(out)["status"], "error")
+        self.assertEqual((json.loads(out)["status"], json.loads(out)["summary"]["outcome"]), ("error", "error"))
         packet = json.loads((self.dir / "packet-a1.json").read_text(encoding="utf-8"))
         self.assertEqual(cf.validate_mutation(self.dir, 1, packet), [])
         self.assertEqual(cf.next_action(self.dir)["action"], "dispatch_verifier")
-        self.assertEqual(run("dispatch", self.dir)[0], 0)
+        code, out, _ = run("dispatch", self.dir)
+        self.assertEqual(code, 0)
+        v = self.verdict_file(1, nonce=json.loads(out)["nonce"], criteria=crit)
+        errors, _ = cf.check_independent_verdict(self.dir, 1, packet, v)
+        self.assertTrue(any("could not execute: OSError: disk full" in e for e in errors), errors)
+        v["command_assessments"][0].update(regression_guard=True, reason="guards the sum")
+        self.assertEqual(cf.check_independent_verdict(self.dir, 1, packet, v)[0], [])
 
     def test_mutation_validation_accepts_legacy_rows_and_needs_a_reason_for_null(self):
         self.assertEqual(self.packet([ADD, IMPORTS])[0], 0)

@@ -426,26 +426,35 @@ class ChangedFilesTests(Flow):
         self.assertEqual(m["reverted"], ["calc.py"])
         self.assertEqual([(r["id"], r["discriminates"]) for r in m["criteria"]], [("AC1", True)])
 
-    def test_absolute_path_inside_the_repo_equals_the_relative_one(self):
-        self.assert_ran_like_relative(self.mutation_for(lambda repo: [str(repo / "calc.py")]))
+    def refused(self, changed):
+        """F2: the Worker template asks for repo-relative paths; anything else is fix_invalid at the report, so it can
+        never turn the mutation check into a non-blocking `unavailable`."""
+        repo = self.git_repo()
+        self.assertEqual(self.packet([ADD])[0], 0)
+        self.report(1, changed_files=changed(repo))
+        act = self.next()
+        self.assertEqual((act["action"], Path(act["file"]).name), ("fix_invalid", "report-a1.json"))
+        self.assertTrue(any("relative to the repository root" in e for e in act["errors"]), act["errors"])
+
+    def test_absolute_path_inside_the_repo_is_refused(self):
+        self.refused(lambda repo: [str(repo / "calc.py")])
 
     def test_relative_path_still_works(self):
         self.assert_ran_like_relative(self.mutation_for(lambda repo: ["calc.py"]))
 
-    def test_mixed_absolute_and_relative_entries_for_one_file_become_one(self):
-        self.assert_ran_like_relative(self.mutation_for(lambda repo: [str(repo / "calc.py"), "calc.py"]))
+    def test_mixed_absolute_and_relative_entries_are_refused(self):
+        self.refused(lambda repo: [str(repo / "calc.py"), "calc.py"])
 
-    @unittest.skipUnless(os.name == "nt", "backslash separators are a Windows form")
-    def test_backslash_form_works_on_windows(self):
-        self.assert_ran_like_relative(self.mutation_for(lambda repo: [str(repo / "calc.py").replace("/", "\\")]))
+    def test_absolute_backslash_form_is_refused(self):
+        self.refused(lambda repo: [str(repo / "calc.py").replace("/", "\\")])
 
-    def test_absolute_path_outside_the_repo_is_unavailable_not_an_error(self):
+    def test_relative_backslash_form_is_read_as_slash(self):
+        self.assert_ran_like_relative(self.mutation_for(lambda repo: [".\\calc.py"]))
+
+    def test_absolute_path_outside_the_repo_is_refused_not_unavailable(self):
         other = self.tmp / "other.py"
         other.write_text("x = 1\n", encoding="utf-8")
-        m = self.mutation_for(lambda repo: [str(other)])
-        self.assertEqual(m["status"], "unavailable")
-        self.assertIn("outside the repository", m["reason"])
-        self.assertEqual(self.next()["action"], "dispatch_verifier")
+        self.refused(lambda repo: [str(other)])
 
     def test_worker_template_asks_for_repo_relative_paths(self):
         text = (TEMPLATES / "worker.md").read_text(encoding="utf-8")

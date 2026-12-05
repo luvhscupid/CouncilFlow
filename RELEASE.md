@@ -31,6 +31,25 @@ compression inside a live run, skill application, and any cost saving.
 `plugins/councilflow/skills/flow/scripts/cf.py` checks that `rendered_evidence`
 and `parallel_evidence` are present, not where they came from.
 
+**2.2 corrective pass (independent review of 2152abb).** Behaviour changes, all
+fail-closed: every mutation run uses its own fresh copy, with git confined to it
+(`GIT_CEILING_DIRECTORIES`, no inherited `GIT_DIR`); every mutation row that is not
+`discriminates: true`, and every command when the probe errors, needs
+`regression_guard: true` for a PASS; a `done` report's `changed_files` must be
+non-empty, distinct, repo-relative and actually changed, or `next`/`mutate` refuse
+it; `end verified` reports per-row mutation counts and an `outcome`; the standalone
+`capability-report` validates the verdict before counting APPLIED, binds host
+evidence to one dispatch and reports the router route as `declared`; a dispatch
+record without a nonce is malformed; redaction covers more secret names, `NAME=value`
+assignments, URL passwords and common token shapes. Details: `docs/councilflow-2.0.md`.
+
+**Custom registries.** Since 2.2 every capability in `capabilities.json` needs
+`observation` and `application`: each names its evidence source or says
+`unknown: <reason>`. A registry written for 2.1 is rejected with a message naming
+the field. This is intentional: a default would invent evidence semantics. Add both
+fields to every entry, for example
+`"observation": "unknown: no host event is recorded", "application": "unknown: not a Worker skill"`.
+
 **Known limitations.** CouncilFlow is instruction-based and not a sandbox. The
 dispatch nonce is correlation, not authentication, and roles are not
 authenticated: anyone who can edit the run directory can bypass the checks.

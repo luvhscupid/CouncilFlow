@@ -734,6 +734,29 @@ class HostEvidenceTests(CapCase):
         loaded = {c["id"]: c["evidence"]["loaded"] for c in jload(self.dir / "bundle-worker-a1.json")["capabilities"]}
         self.assertEqual(loaded["never-preloaded"], "not_observed")
 
+    def test_a_later_attempt_never_inherits_an_earlier_dispatch(self):
+        """F7: attempt 1 has preload evidence, attempt 2 has no dispatch in the log; attempt 2 must stay unknown."""
+        manifest = sorted(["andrej-karpathy-skills:karpathy-guidelines", "antislop:antislop", "antislop:antislop-code", "ponytail:ponytail"])
+        self.bundle_for("flow-worker", manifest)
+        b = jload(self.dir / "bundle-worker-a1.json")
+        jdump(self.dir / "bundle-worker-a2.json", {**b, "attempt": 2})
+        jdump(self.dir / "packet-a2.json", {**jload(self.dir / "packet-a1.json"), "attempt": 2})
+        log = self.tmp / "debug.log"
+        log.write_text(self.LOG, encoding="utf-8")
+        self.assertEqual(run("host-evidence", self.dir, "--role", "worker", "--attempt", 1, "--debug-log", log)[0], 0)
+        for extra in ((), ("--occurrence", 1)):
+            code, _, err = run("host-evidence", self.dir, "--role", "worker", "--attempt", 2, "--debug-log", log, *extra)
+            self.assertEqual(code, 2, extra)
+            self.assertIn("host-evidence-worker-a1.json", err)
+        self.assertFalse((self.dir / "host-evidence-worker-a2.json").exists())
+        # a second dispatch in the log is attempt 2's own evidence, and recording attempt 1 again stays idempotent
+        log.write_text(self.LOG + self.LOG.replace("claude-sonnet-5-5", "claude-opus-5-5"), encoding="utf-8")
+        self.assertEqual(run("host-evidence", self.dir, "--role", "worker", "--attempt", 2, "--debug-log", log)[0], 0)
+        rec = jload(self.dir / "host-evidence-worker-a2.json")
+        self.assertEqual((rec["occurrence"], rec["effective_model"]), (2, "claude-opus-5-5"))
+        code, _, err = run("host-evidence", self.dir, "--role", "worker", "--attempt", 1, "--debug-log", log, "--occurrence", 1)
+        self.assertEqual(code, 0, err)
+
     def test_no_dispatch_of_that_agent_in_the_log_is_an_error_not_a_pass(self):
         self.bundle_for("flow-worker-frontend", ["x"])
         log = self.tmp / "debug.log"

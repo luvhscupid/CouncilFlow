@@ -99,7 +99,8 @@ def load_registry(path=None) -> dict:
         for f in ("observation", "application"):  # name an evidence source, or `unknown: <reason>`
             v = c.get(f)
             if not isinstance(v, str) or not v.strip() or re.fullmatch(r"unknown\W*", v.strip(), re.I):
-                errors.append(f"{cid}: {f} must name an evidence source or say `unknown: <reason>`")
+                errors.append(f"{cid}: {f} must name an evidence source or say `unknown: <reason>` (required since "
+                              "CouncilFlow 2.2; a registry written for 2.1 needs both fields on every entry, see RELEASE.md)")
     if errors:
         raise ValueError("; ".join(errors))
     reg["_sha256"], reg["_path"] = _sha(raw), str(p)

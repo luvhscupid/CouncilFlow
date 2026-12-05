@@ -57,7 +57,7 @@ class ReportTests(EvCase):
                           "configured", "preloaded", "observed", "applied"):
                     self.assertIn(k, row)
                 self.assertEqual((row["task_id"], row["attempt"], row["role"], row["source_file"]), ("T1", 1, role, r["bundle_file"]))
-                self.assertIn(row["observed"]["state"], ("observed", "not_observed", "unknown"))
+                self.assertIn(row["observed"]["state"], ("observed", "declared", "not_observed", "unknown"))
                 self.assertIn(row["applied"]["state"], ("evidenced", "unknown"))
                 self.assertTrue(row["observed"]["source"] and row["applied"]["source"])
         w = self.row(rep, "worker", "m-base")
@@ -167,13 +167,19 @@ class ObservedTests(EvCase):
         jdump(self.dir / "host-evidence-planner-a0.json", {"preloaded_by_host": []})
         self.assertEqual(get()["observed"], {"state": "not_observed", "source": "host-evidence-planner-a0.json preloaded_by_host"})
 
-    def test_the_router_is_observed_from_the_recorded_route_decision(self):
+    def test_the_router_route_is_declared_not_observed(self):
+        """F7: the packet's route field is an editable record, so it is never reported as an independent observation."""
         self.reg_edit(lambda r: r["capabilities"].append(self.ROUTER))
         self.to_verifier()
         got = self.row(self.rep(), "worker", "semantic-router")["observed"]
-        self.assertEqual(got["state"], "observed")
+        self.assertEqual(got["state"], "declared")
         self.assertIn("packet-a1.json route engine=aurelio-labs/semantic-router", got["source"])
         self.assertIn("fallback=False", got["source"])
+        self.assertIn("not independently observed", got["source"])
+        p = json.loads((self.dir / "packet-a1.json").read_text(encoding="utf-8"))
+        jdump(self.dir / "packet-a1.json", {**p, "route": {"engine": "aurelio-labs/semantic-router", "route": "forged"}})
+        self.assertEqual(self.row(self.rep(), "worker", "semantic-router")["observed"]["state"], "declared")  # an edit cannot reach observed
+        self.assertIn("worker:semantic-router", cf.capability_summary(self.rep())["configured_not_observed"])
 
     def test_a_fallback_or_another_engine_is_not_observed(self):
         self.reg_edit(lambda r: r["capabilities"].append(self.ROUTER))
@@ -253,6 +259,24 @@ class AppliedTests(EvCase):
         self.assertEqual(self.next()["action"], "done")
         self.verdict_file(1, nonce=nonce, capability_application=[])
         self.assertEqual(self.end_verified()[0], 0)
+
+    def test_an_invalid_missing_or_malformed_verdict_evidences_nothing(self):
+        """F7: the standalone report holds the verdict to the same check as `end verified`."""
+        nonce = self.to_verifier()
+        applied = lambda: self.row(self.rep(), "worker", "m-base")["applied"]
+        self.assertEqual(applied()["state"], "unknown")  # missing
+        self.verdict_file(1, nonce="forged-nonce", capability_application=self.CITE)
+        got, rep = applied(), self.rep()
+        self.assertEqual(got["state"], "unknown")
+        self.assertIn("not a valid verdict for this attempt: verdict nonce does not match", got["source"])
+        self.assertTrue(any("evidences no application" in n for n in rep["notes"]))
+        self.assertNotIn("worker:m-base", cf.capability_summary(rep)["application_evidenced"])
+        (self.dir / "verdict-a1.json").write_text("{not json", encoding="utf-8")
+        self.assertEqual(applied()["state"], "unknown")  # malformed
+        self.verdict_file(1, nonce=nonce, capability_application=self.CITE, regressions=["broke b.py"])  # PASS with a regression
+        self.assertEqual(applied()["state"], "unknown")
+        self.verdict_file(1, nonce=nonce, capability_application=self.CITE)
+        self.assertEqual(applied()["state"], "evidenced")  # valid
 
     def test_without_an_entry_the_row_is_unknown_even_after_a_successful_dispatch(self):
         self.verified_run()
@@ -408,10 +432,26 @@ class RegistryContractTests(unittest.TestCase):
                 with self.assertRaises(ValueError, msg=(field, bad)) as cm:
                     cfcaps.load_registry(self.f)
                 self.assertIn(f"headroom: {field}", str(cm.exception))
+                self.assertIn("required since CouncilFlow 2.2", str(cm.exception))
         reg = self.shipped()
         reg["capabilities"][0]["observation"] = "unknown: a reason"
         jdump(self.f, reg)
         self.assertEqual(cfcaps.load_registry(self.f)["capabilities"][0]["observation"], "unknown: a reason")
+
+    def test_a_2_1_registry_without_evidence_fields_is_rejected_with_the_migration_hint(self):
+        """F11: the fields are mandatory on purpose; a default would invent evidence semantics."""
+        reg = self.shipped()
+        for c in reg["capabilities"]:
+            c.pop("observation"), c.pop("application")
+        jdump(self.f, reg)
+        with self.assertRaises(ValueError) as cm:
+            cfcaps.load_registry(self.f)
+        self.assertIn("required since CouncilFlow 2.2", str(cm.exception))
+        release = (ROOT / "RELEASE.md").read_text(encoding="utf-8")
+        self.assertIn("`observation` and `application`", release)
+        code, _, err = run("capabilities", "--registry", self.f)
+        self.assertEqual(code, 2)
+        self.assertIn("observation must name an evidence source", err)
 
     def test_the_docs_describe_the_four_states_and_the_command(self):
         text = (ROOT / "docs/councilflow-2.0.md").read_text(encoding="utf-8")
