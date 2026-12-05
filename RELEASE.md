@@ -31,6 +31,18 @@ compression inside a live run, skill application, and any cost saving.
 `plugins/councilflow/skills/flow/scripts/cf.py` checks that `rendered_evidence`
 and `parallel_evidence` are present, not where they came from.
 
+**Tool-use log (Owner-authorized, 2026-12-05).** The plugin now ships a hook,
+`hooks/toollog.py`, that appends the name of each tool a `councilflow:flow-*`
+subagent calls (never inputs or outputs) to the active run's `tool-log.jsonl`.
+`capability-report` marks Headroom and Codebase Memory `observed` only from a
+successful logged call by that role in that attempt. It never blocks a tool call
+or completion; it needs `python` on PATH. The log is an editable local file.
+
+**Brief skill.** `/councilflow:brief <request>` is an optional, instructions-only
+skill that turns a vague request into an objective, files, constraints and the
+criteria JSON `cf.py start --criteria` takes. It implements nothing and starts no
+run.
+
 **2.2 corrective pass (independent review of 2152abb).** Behaviour changes, all
 fail-closed: every mutation run uses its own fresh copy, with git confined to it
 (`GIT_CEILING_DIRECTORIES`, no inherited `GIT_DIR`); every mutation row that is not

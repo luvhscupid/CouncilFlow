@@ -1,0 +1,53 @@
+"""PostToolUse(Failure) hook: append which tool a CouncilFlow role called to the active run's tool-log.jsonl.
+
+Records the tool name only, never inputs or outputs. It never blocks or fails a tool call: any problem means no log line.
+"""
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+
+def active_run(start: Path) -> Path | None:
+    for root in (start, *start.parents):
+        log = root / ".councilflow/v2/runs.jsonl"
+        if not log.is_file():
+            continue
+        open_runs = []
+        for line in log.read_text(encoding="utf-8").splitlines():
+            try:
+                e = json.loads(line)
+                task, event = e["task_id"], e["event"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            if event in ("start", "end"):
+                open_runs = [t for t in open_runs if t != task] + ([task] if event == "start" else [])
+        # shortcut: with several open runs the latest start wins; concurrent runs in one repo need a per-session binding
+        task = open_runs[-1] if open_runs else None
+        if not isinstance(task, str) or task == ".." or Path(task).name != task:
+            return None
+        d = log.parent / task
+        return d if (d / "baseline.json").is_file() else None
+    return None
+
+
+def main() -> None:
+    e = json.load(sys.stdin)
+    agent = e.get("agent_type")
+    if not str(agent).startswith("councilflow:flow-"):
+        return
+    d = active_run(Path(os.environ.get("CLAUDE_PROJECT_DIR") or e["cwd"]).resolve())
+    if d is None:
+        return
+    rec = {"ts": round(time.time(), 3), "session": e.get("session_id"), "agent": agent, "tool": e["tool_name"],
+           "ok": e.get("hook_event_name") == "PostToolUse"}
+    with open(d / "tool-log.jsonl", "a", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(rec) + "\n")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:  # telemetry must never disturb a tool call
+        pass

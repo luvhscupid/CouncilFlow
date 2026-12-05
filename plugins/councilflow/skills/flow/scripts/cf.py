@@ -688,6 +688,42 @@ def _try(path) -> dict | None:
         return None
 
 
+MCP_SERVERS = {"headroom": lambda s: s == "headroom", "codebase-memory": lambda s: "codebase-memory" in s}
+
+
+def _first_ts(bundle: dict) -> float | None:
+    """When this attempt's bundle was first resolved; `ts` moves on every re-resolve, `first_ts` does not."""
+    t = bundle.get("first_ts", bundle.get("ts"))
+    return t if isinstance(t, (int, float)) else None
+
+
+def _tool_calls(d: Path, role: str, n: int, bundle: dict) -> list[dict] | None:
+    """tool-log.jsonl entries (written by hooks/toollog.py) of this role's agent between this attempt's bundle and the
+    next one for the role. None means there is no readable log. Bad lines are skipped."""
+    try:
+        lines = (d / "tool-log.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    start, agent = _first_ts(bundle), bundle.get("agent")
+    if start is None or not _text(agent):
+        return []
+    kind, floor = ("worker", 0) if role == "planner" else (role, n)
+    later = [_first_ts(_try(f) or {}) for f in d.glob(f"bundle-{kind}-a*.json")
+             if (m := re.fullmatch(rf"bundle-{kind}-a(\d+)\.json", f.name)) and int(m.group(1)) > floor]
+    if None in later:  # a later bundle with no usable time leaves the window unbounded: claim nothing
+        return []
+    end = min(later, default=float("inf"))
+    out = []
+    for line in lines:
+        try:
+            e = json.loads(line)
+            if e["agent"] == f"councilflow:{agent}" and start <= e["ts"] < end and isinstance(e["tool"], str):
+                out.append(e)
+        except (ValueError, KeyError, TypeError, RecursionError):
+            continue
+    return out
+
+
 def capability_report(d: Path, attempt: int | None = None) -> dict:
     """Read-only. CONFIGURED (resolved for the role), PRELOADED (in the agent's preload manifest), OBSERVED (host debug log
     bound to this attempt's dispatch; the router's packet record is only `declared`) and APPLIED (a capability_application
@@ -754,6 +790,15 @@ def capability_report(d: Path, attempt: int | None = None) -> dict:
                     obs = {"state": "declared" if got else "not_observed",
                            "source": f"{pname} route engine={route['engine']} route={route.get('route')} fallback={bool(route.get('fallback'))} "
                                      "(declared in the editable packet, not independently observed)"}
+            elif cid in MCP_SERVERS:
+                calls = _tool_calls(d, role, n, b)
+                hits = sorted({e["tool"] for e in calls or [] if e.get("ok") is True and e["tool"].startswith("mcp__")
+                               and MCP_SERVERS[cid](e["tool"].split("__")[1])})
+                if hits:
+                    obs = {"state": "observed", "source": "tool-log.jsonl (hook-written, editable file): " + ", ".join(hits)}
+                else:
+                    obs = {"state": "unknown", "source": "no tool-log.jsonl recorded (preflight probe shows availability only)"
+                           if calls is None else "tool-log.jsonl has no successful call by this role in this attempt"}
             else:
                 obs = {"state": "unknown", "source": "no retrieval/compression/event is recorded (preflight probe shows availability only)"
                        if not in_bundle else "not a preloadable skill; no host event"}
@@ -1436,7 +1481,10 @@ def resolve_run(d: Path, role: str, registry=None, home=None, agents=None) -> di
            "requirements": [e["requirement"] for e in caps_out if e.get("requirement")],
            "capabilities": caps_out, "infrastructure": infra,
            "blocked": bool(blocked_by), "blocked_by": blocked_by, "ts": round(time.time(), 3)}
-    _write_json(d / (f"bundle-{role}.json" if role == "planner" else f"bundle-{role}-a{n}.json"), rec)
+    out = d / (f"bundle-{role}.json" if role == "planner" else f"bundle-{role}-a{n}.json")
+    first = _first_ts(_try(out) or {})
+    rec["first_ts"] = rec["ts"] if first is None else first
+    _write_json(out, rec)
     return rec
 
 
