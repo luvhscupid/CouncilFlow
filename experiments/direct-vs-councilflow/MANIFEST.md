@@ -8,7 +8,7 @@ for the hard suite (`tasks-hard.json`, H1 to H4).
 
 | Item | Value |
 |---|---|
-| Repository commit | Not pinned yet: the hard suite is uncommitted. Record the hash of the commit that adds it. |
+| Repository commit | `c083e1a966c56662f93dbaf6e226250bdf622b85` |
 | Fixture tree (after `harness.py prepare`) | `0aad7091d960751ab87a10affe74602455396a9c` |
 | `oracle_sha256` (with hidden checks) | `e1abd895a086c6734e58fc3a2da54d42b636c72d60db69f900c0d5fa4a1785bc` |
 | `PROTOCOL.md` SHA-256 | `2839346764902f6bc6317c3dd096ce33b5e1cc0bc1a149c4e364e05c89c2f40e` |
