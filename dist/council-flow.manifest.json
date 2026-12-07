@@ -1,6 +1,6 @@
 {
   "archive": "dist/council-flow.zip",
-  "sha256": "8ab0041476b362905de98c043f9b9d17a6c486a1bae4fc34b5f8129ae4529d31",
+  "sha256": "d855241887585fc8e85e0a483c0680dd43e454070344cda8a91894c029d64a1e",
   "entries": 46,
   "files": [
     {
@@ -195,8 +195,8 @@
     },
     {
       "path": ".agents/skills/council-flow/scripts/routing/encoders.py",
-      "size": 2510,
-      "sha256": "1c772570ab35ab6907ecaa5019d646dbc01390d8307644750b1eb253c9ab11b7"
+      "size": 2555,
+      "sha256": "d5c23f3d70c2433c80615ea3b15eebf1171e839358b412614e186b61100a2123"
     },
     {
       "path": ".agents/skills/council-flow/scripts/strict_json.py",

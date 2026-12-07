@@ -57,18 +57,21 @@ def make_env(tmp, extra_caps=(), skip=()):
         path = skill(cid)
         c = {"id": cid, "name": cid, "type": "methodology", "kind": "skill", "mandatory": True, "status": "resolved", "roles": roles,
              "categories": cats, "location": {"kind": "file", "path": str(path), "name": cid}, "preload_name": cid,
-             "pinned_sha256": sha(path), "limitations": "test"}
+             "pinned_sha256": sha(path), "limitations": "test",
+             "observation": "unknown: test fixture", "application": "unknown: test fixture"}
         c.update(kw)
         return c
     caps = [
         {"id": "infra", "name": "infra", "type": "infrastructure", "mandatory": True, "status": "resolved",
          "categories": ["backend", "frontend", "fullstack", "infrastructure", "documentation"], "roles": ["planner", "worker", "verifier"],
-         "probes": [{"name": "up", "kind": "command", "argv": [__import__("sys").executable, "-c", "print('up')"], "expect": "^up"}], "limitations": "test"},
+         "probes": [{"name": "up", "kind": "command", "argv": [__import__("sys").executable, "-c", "print('up')"], "expect": "^up"}], "limitations": "test",
+         "observation": "unknown: test fixture", "application": "unknown: test fixture"},
         cap("m-base", ["worker", "verifier"], ["backend", "frontend", "infrastructure"]),
         cap("m-front", ["worker"], ["frontend"]),
         cap("m-adhd", ["planner"], "*", trigger={"fact": "adhd_trigger"}),
         {"id": "m-missing", "name": "m-missing", "type": "methodology", "kind": "skill", "mandatory": True, "status": "unresolved",
-         "unresolved_reason": "test: no source", "roles": ["worker"], "categories": ["documentation"], "limitations": "test"},
+         "unresolved_reason": "test: no source", "roles": ["worker"], "categories": ["documentation"], "limitations": "test",
+         "observation": "unknown: test fixture", "application": "unknown: test fixture"},
         *extra_caps,
     ]
     reg = tmp / "registry.json"
@@ -90,8 +93,20 @@ def make_env(tmp, extra_caps=(), skip=()):
     return reg
 
 
+def clean_snapshot(repo):
+    """A start snapshot of a tree that matched HEAD when `cf.py start` ran."""
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    return {"head": head, "files": {}, "ignored": []}
+
+
+def put(path, data):
+    path.unlink(missing_ok=True) if data is None else path.write_bytes(data)
+
+
 class RunCase(unittest.TestCase):
     """One task in a temp dir, driven only through cf.py commands (no hand-written task state)."""
+
+    pre_worker = ()  # (path, bytes before the Worker or None), set by the git fixtures
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -104,7 +119,14 @@ class RunCase(unittest.TestCase):
     def start(self, criteria=CRITERIA, task="T1"):
         cfile = self.tmp / "criteria.json"
         jdump(cfile, criteria)
-        return run("start", task, "--runs", self.log, "--criteria", cfile)
+        after = [(p, p.read_bytes() if p.is_file() else None) for p, _ in self.pre_worker]
+        for p, before in self.pre_worker:  # `start` runs before the Worker, so it sees the tree without the Worker's change
+            put(p, before)
+        try:
+            return run("start", task, "--runs", self.log, "--criteria", cfile)
+        finally:
+            for p, data in after:
+                put(p, data)
 
     def draft(self, criteria=CRITERIA):
         return {"objective": "o", "context": "c", "instructions": ["do it"], "files": ["a.py"],
@@ -190,6 +212,12 @@ class Flow(RunCase):
         if assess:
             data["command_assessments"] = [{"id": c["id"], "meaningful": meaningful, "reason": "exercises the criterion"}
                                            for c in criteria if "command" in c]
+            mut = self.dir / f"mutation-a{n}.json"
+            if mut.is_file() and json.loads(mut.read_text(encoding="utf-8")).get("status") == "unavailable":
+                # no git here, so nothing shows the command fails without the change: a PASS must say it is a guard
+                for a in data["command_assessments"]:
+                    a.update(regression_guard=True, reason="no git repository, so the mutation check could not run; "
+                                                           "the command guards the criterion")
         jdump(self.dir / f"verdict-a{n}.json", data)
         return data
 
@@ -221,7 +249,7 @@ class Flow(RunCase):
         return json.loads(out)["nonce"]
 
     def mutate(self, repo=None):
-        """The mutation check; in the non-git temp dir it is `unavailable`, which never blocks."""
+        """The mutation check; in the non-git temp dir it is `unavailable`, and a PASS then needs regression_guard."""
         code, out, err = run("mutate", self.dir, "--repo", repo or self.tmp)
         self.assertEqual(code, 0, err)
         return json.loads(out)
@@ -636,7 +664,9 @@ class MutationGateTests(Flow):
         git("init", "-q")
         git("add", ".")
         git("commit", "-q", "-m", "base")
-        for name, text in (worker_files or {"calc.py": "def add(a, b):\n    return a + b\n"}).items():
+        worker = worker_files or {"calc.py": "def add(a, b):\n    return a + b\n"}
+        self.pre_worker = [(repo / n, (repo / n).read_bytes() if (repo / n).is_file() else None) for n in worker]
+        for name, text in worker.items():
             (repo / name).write_text(text, encoding="utf-8")
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(repo)
@@ -681,12 +711,18 @@ class MutationGateTests(Flow):
     def test_a_file_new_in_the_change_is_removed_from_the_copy(self):
         repo = self.git_repo({"calc.py": "def add(a, b):\n    return a + b\n", "extra.py": "X = 1\n"})
         new = {"id": "AC3", "text": "extra exists", "command": "python -c \"import extra\""}
-        res = cf.mutation_probe(repo, "HEAD", ["calc.py", "./extra.py"], [new, self.IMPORTS])
+        res = cf.mutation_probe(repo, "HEAD", ["calc.py", "./extra.py"], [new, self.IMPORTS], clean_snapshot(repo))  # start saw a clean tree
         self.assertEqual((res["status"], res["reverted"]), ("ran", ["calc.py", "extra.py"]))
         self.assertEqual([(r["id"], r["discriminates"]) for r in res["criteria"]], [("AC3", True), ("AC2", False)])
+        edited = {**clean_snapshot(repo), "files": {"extra.py": "0" * 64}}  # untracked at start, edited since
+        for before in (None, edited):  # no snapshot, or extra.py was already there: its deletion proves nothing
+            row = cf.mutation_probe(repo, "HEAD", ["calc.py", "extra.py"], [new], before)["criteria"][0]
+            self.assertEqual((row["discriminates"], row["needs_guard"]), (None, True), before)
+        untouched = {**clean_snapshot(repo), "files": {"extra.py": sha(repo / "extra.py")}}
+        self.assertEqual(cf.mutation_probe(repo, "HEAD", ["calc.py", "extra.py"], [new], untouched)["status"], "invalid_report")
         self.assertTrue((repo / "extra.py").is_file())
         bad = cf.mutation_probe(repo, "HEAD", ["../outside.py"], [new])
-        self.assertEqual(bad["status"], "unavailable")  # never writes outside the copy
+        self.assertEqual(bad["status"], "invalid_report")  # never writes outside the copy, and never `unavailable` (F2)
         (repo / "pkg").mkdir()
         self.assertIn("directory", cf.mutation_probe(repo, "HEAD", ["pkg/"], [new])["reason"])  # a directory is not a file
 
@@ -700,22 +736,32 @@ class MutationGateTests(Flow):
         except OSError:
             self.skipTest("no symlink privilege on this machine")
         res = cf.mutation_probe(repo, "HEAD", ["calc.py", "link/x.py"], [self.ADD])
-        self.assertEqual(res["status"], "unavailable")
+        self.assertEqual(res["status"], "invalid_report")
         self.assertEqual((outside / "x.py").read_text(encoding="utf-8"), "keep\n")
 
-    def test_already_committed_change_is_unavailable_with_a_base_hint(self):
+    def test_an_unchanged_listed_file_is_an_invalid_report_with_a_base_hint(self):
         repo = self.git_repo()
         res = cf.mutation_probe(repo, "HEAD", ["README.md"], [self.ADD])  # absent in HEAD and on disk: no diff
-        self.assertEqual(res["status"], "unavailable")
-        self.assertIn("--base", res["reason"])
-        self.assertIn("pass --base", cf.mutation_probe(repo, "no-such-ref", ["calc.py"], [self.ADD])["reason"])
+        self.assertEqual(res["status"], "invalid_report")  # F2: the Worker's report cannot make the check `unavailable`
+        self.assertIn("--base", res["reason"])  # the committed-change case still gets the hint
+        bad = cf.mutation_probe(repo, "no-such-ref", ["calc.py"], [self.ADD])
+        self.assertEqual(bad["status"], "invalid_base")
+        self.assertIn("pass --base", bad["reason"])
 
-    def test_no_git_is_unavailable_and_does_not_block(self):
+    def test_no_git_is_unavailable_and_blocks_a_pass_without_regression_guards(self):
         nonce = self.to_verifier()  # the temp dir is not a git repository
         m = self.mutation()
         self.assertEqual((m["status"], m["criteria"]), ("unavailable", []))
         self.assertTrue(m["reason"].strip())
-        self.verdict_file(1, nonce=nonce)
+        # a Worker can cause `unavailable` (core.bare, a deleted .git), so it never counts as evidence (R3)
+        v = self.verdict_file(1, nonce=nonce)
+        for a in v["command_assessments"]:
+            a.pop("regression_guard")
+        jdump(self.dir / "verdict-a1.json", v)
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 2)
+        self.assertIn("the mutation check was unavailable", err)
+        self.verdict_file(1, nonce=nonce)  # the helper guards each command criterion with a reason
         code, _, err = self.end_verified()
         self.assertEqual(code, 0, err)
         ev = json.loads(self.log.read_text(encoding="utf-8").splitlines()[-1])["evidence"]

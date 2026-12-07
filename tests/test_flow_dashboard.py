@@ -223,6 +223,63 @@ def lines_of(t):
     return d.compose(d.build_state(t), T0 + 40, 0.0, 100, 40, "none")
 
 
+class ActivityTests(unittest.TestCase):
+    def _repo(self, tmp):
+        git = lambda *a: subprocess.run(["git", "-C", str(tmp), *a], check=True, capture_output=True)
+        git("init", "-q")
+        git("config", "user.email", "t@t")
+        git("config", "user.name", "t")
+        (tmp / "a.py").write_text("x = 1\n")
+        (tmp / "pre.py").write_text("old\n")
+        git("add", ".")
+        git("commit", "-qm", "base")
+        return tmp / ".councilflow" / "v2"
+
+    def test_tools_read_and_garbage_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp) / "t1"
+            td.mkdir()
+            (td / "tool-log.jsonl").write_text(
+                '{"ts": 1, "agent": "x:flow-worker", "tool": "Read", "ok": true}\nnot json\n'
+                '{"ts": 2, "agent": "x:flow-verifier", "tool": "Bash\\u001b[2J", "ok": false}\n')
+            got = d.read_tools(tmp, "t1")
+            self.assertEqual([g[2] for g in got], ["Read", "Bash\u001b[2J"])
+            self.assertEqual(d.read_tools(tmp, "../t1"), [])
+            self.assertEqual(d.read_tools(tmp, "nope"), [])
+
+    def test_code_probe_filters_preexisting_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            log = self._repo(tmp)
+            (log / "t1").mkdir(parents=True)
+            (tmp / "pre.py").write_text("dirty before run\n")
+            snap = {"schema": "cf-start-snapshot-2", "files": {"pre.py": d._sha(tmp / "pre.py")}}
+            (log / "t1" / "start-snapshot.json").write_text(json.dumps(snap))
+            (tmp / "a.py").write_text("x = 2\n")
+            (tmp / "new.py").write_text("print(1)\n")
+            code, top, diff = d.probe_code(log, "t1")
+            self.assertEqual({c[0] for c in code}, {"a.py", "new.py"})
+            self.assertIn(top, {"a.py", "new.py"})
+            self.assertTrue(diff and all(k in "+-@ " for k, _ in diff))
+            (tmp / "pre.py").write_text("changed during run\n")
+            self.assertIn("pre.py", {c[0] for c in d.probe_code(log, "t1")[0]})
+
+    def test_code_probe_needs_a_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = self._repo(Path(tmp))
+            (Path(tmp) / "a.py").write_text("x = 2\n")
+            self.assertEqual(d.probe_code(log, "t1"), ([], None, []))
+
+    def test_live_layout_shows_code_and_tools(self):
+        s = d.reduce_events([{"event": "start", "task_id": "t1", "ts": T0}])
+        d.apply_activity(s, ([(T0, "x:flow-worker", "Read", True)] * 3 + [(T0, "x:flow-worker", "Edit", False)],
+                             [("src/app.py", "M", 4, 1)], "src/app.py", [("@", "hunk"), ("-", "old line"), ("+", "new line")]))
+        out = "\n".join(d.compose(s, T0 + 5, 0.0, 110, 44, "none"))
+        for needle in ("CODE 1 files touched", "src/app.py", "+4 -1", "new line", "TOOLS 4 calls", "Read", "Edit", "EVENT FEED"):
+            self.assertIn(needle, out)
+        self.assertTrue(all(len(r) <= 110 for r in out.splitlines()))
+
+
 class CliTests(unittest.TestCase):
     def test_c1_full_run(self):
         code, out, err = run(E2E / "runs.jsonl", "--once", "--no-color", "--width", 100)

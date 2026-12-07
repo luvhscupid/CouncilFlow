@@ -1,0 +1,6 @@
+{
+  "hooks": {
+    "PostToolUse": [{"hooks": [{"type": "command", "command": "python -I \"${CLAUDE_PLUGIN_ROOT}/hooks/toollog.py\"", "timeout": 10}]}],
+    "PostToolUseFailure": [{"hooks": [{"type": "command", "command": "python -I \"${CLAUDE_PLUGIN_ROOT}/hooks/toollog.py\"", "timeout": 10}]}]
+  }
+}

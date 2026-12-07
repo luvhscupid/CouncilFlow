@@ -1,0 +1,9 @@
+// Cloudflare Workers Builds. Mirrors what `wrangler deploy` auto-generated without a config;
+// the `previews` block is required by `wrangler preview` on non-production branches.
+{
+  "name": "councilflow",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  "assets": { "directory": "site" },
+  "previews": {}
+}

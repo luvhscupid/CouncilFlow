@@ -1,0 +1,3 @@
+# Unbuilt app sources; remove a line once its build output is what gets deployed.
+/web/
+/learn/

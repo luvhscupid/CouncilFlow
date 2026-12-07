@@ -5,9 +5,14 @@
   cf.py next RUNDIR [--max-attempts N]               read-only: the one next action for the Lead
   cf.py retry PACKET VERDICT_OR_REPORT [--max-attempts N] [--note TEXT]   write packet-a<N+1>.json
   cf.py check RUNDIR                                 run every criterion `command`, write check-a<N>.json (a command check, NOT a verdict)
-  cf.py mutate RUNDIR [--repo ROOT] [--base REF]     rerun each criterion `command` on a copy with the changed files reverted to REF
-                                                     (default HEAD) -> mutation-a<N>.json: can the command fail without the change?
-  cf.py dispatch RUNDIR                              record the Verifier dispatch (dispatch-a<N>.json) and print its nonce
+  cf.py mutate RUNDIR [--repo ROOT] [--base REF]     run each criterion `command` on a copy (control), then again with the changed files
+                                                     reverted to REF (default HEAD) -> mutation-a<N>.json: can the command fail without the change?
+                                                     check and mutate run commands through the shell, unsandboxed; a timeout kills the shell's
+                                                     process group (POSIX) or its process tree via taskkill /T (Windows), but descendants
+                                                     that detach can survive; secret-named environment values are redacted from recorded output
+                                                     (changed_files may be repo-relative or absolute paths inside the repository)
+  cf.py dispatch RUNDIR                              record the Verifier dispatch (dispatch-a<N>.json) and print its nonce; running it
+                                                     again keeps the old record under rejected/dispatch-a<N>-<ms>.json
   cf.py classify RUNDIR [--files F...] [--declare CAT...]   deterministic task categories -> classification.json
   cf.py adhd RUNDIR --facts FILE                     apply ADHD's fixed trigger rule -> adhd.json
   cf.py preflight RUNDIR [--memory-status FILE]      probe the mandatory infrastructure -> preflight.json (exit 2 = blocked)
@@ -15,6 +20,7 @@
   cf.py model-evidence RUNDIR --role R --attempt N --effective MODEL [--source TEXT]   record the model that really ran
   cf.py gen-agents [--check]                         (re)generate every role/category agent file from the registry
   cf.py host-evidence RUNDIR --role R --attempt N --debug-log FILE [--occurrence K]   what the host's debug log says was preloaded and which model ran
+  cf.py capability-report RUNDIR [--attempt N]       read-only: per role and capability, separate CONFIGURED / PRELOADED / OBSERVED / APPLIED evidence with its source
   cf.py save-json SRC DEST                          save a role's JSON answer verbatim (repairs lone backslashes only); never overwrites
   cf.py capabilities [--pin]                         show every registry capability's real state (--pin re-pins skill hashes)
   cf.py end TASK_ID OUTCOME --runs RUNS.jsonl        log the end; `verified` is refused unless the run directory proves completion
@@ -37,7 +43,8 @@ import copy
 import hashlib
 import hmac
 import json
-from pathlib import Path
+import os
+from pathlib import Path, PureWindowsPath
 import re
 import secrets
 import shutil
@@ -52,6 +59,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "run" / "scripts"))
 sys.path.insert(0, str(HERE))
 import cfcaps  # noqa: E402  (registry, classification, bundles, probes)
+import cfmutation  # noqa: E402  (what mutation evidence means)
+from cfmutation import has_cmd as _has_cmd, summary as mutation_summary  # noqa: E402
 
 WORKER_TIERS = {("opus", "high"), ("opus", "medium"), ("sonnet", "high"), ("sonnet", "medium")}
 TIER_RANK = {("sonnet", "medium"): 0, ("sonnet", "high"): 1, ("opus", "medium"): 2, ("opus", "high"): 3}
@@ -63,6 +72,9 @@ PACKET_FIELDS = ("task_id", "attempt", "objective", "context", "instructions", "
 VERBATIM = ("objective", "instructions", "files", "constraints", "criteria", "tests")
 CRITERION_KEYS = {"id", "text", "command", "check"}  # `check` is advisory prose from the Planner and is not pinned
 TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+BASES = ("observed", "inference", "missing", "contradictory", "unverified_claim")  # optional per-criterion evidence basis
+NO_PASS_BASES = ("missing", "contradictory", "unverified_claim")
+VERDICT_REQUIREMENT_FIELDS = ("rendered_evidence",)  # bundle `requirements` that name a non-empty list in the verdict
 
 
 def _sha(data: bytes) -> str:
@@ -234,6 +246,8 @@ def check_report(packet: dict, report: dict) -> list[str]:
         errors.append("blocked report must state the blocker")
     if not isinstance(report.get("changed_files"), list):
         errors.append("changed_files must be a list")
+    elif status == "done" and any_command(packet):  # the mutation check reverts exactly these files
+        errors += _changed_file_errors(report["changed_files"])
     cmds = report.get("commands")
     if not isinstance(cmds, list) or any(not isinstance(c, dict) or "cmd" not in c or not isinstance(c.get("exit"), int) for c in cmds):
         errors.append("commands must be a list of {cmd, exit:int}")
@@ -241,6 +255,10 @@ def check_report(packet: dict, report: dict) -> list[str]:
         if banned in report:
             errors.append(f"Worker may not self-evaluate ({banned})")
     return errors
+
+
+def _text(v) -> bool:
+    return isinstance(v, str) and bool(v.strip())
 
 
 def check_verdict(packet: dict, verdict: dict, max_attempts: int = 3) -> tuple[list[str], str]:
@@ -277,11 +295,27 @@ def check_verdict(packet: dict, verdict: dict, max_attempts: int = 3) -> tuple[l
             errors.append(f"criterion {cid} result must be pass|fail|unverified")
         elif not str(r.get("evidence", "")).strip():
             errors.append(f"criterion {cid} has no evidence")
+        elif "basis" in r and not (isinstance(r["basis"], str) and r["basis"] in BASES):
+            errors.append(f"criterion {cid} basis must be one of {', '.join(BASES)}")
+        elif r["result"] == "pass" and r.get("basis") in NO_PASS_BASES:
+            errors.append(f"criterion {cid}: a pass cannot rest on basis {r['basis']}")
     all_pass = bool(ids) and all(results.get(i, {}).get("result") == "pass" for i in ids)
     regressions = verdict.get("regressions") or []
     if not isinstance(regressions, list):
         errors.append("regressions must be a list")
         regressions = [regressions]
+    if "capability_application" in verdict:
+        capp, seen_cap = verdict["capability_application"], set()
+        if not isinstance(capp, list):
+            errors.append("capability_application must be a list of {id, evidence}")
+        else:
+            for e in capp:
+                if not isinstance(e, dict) or not _text(e.get("id")) or not _text(e.get("evidence")):
+                    errors.append("each capability_application entry needs a non-empty string id and evidence")
+                elif e["id"] in seen_cap:
+                    errors.append(f"duplicate capability_application id {e['id']}")
+                else:
+                    seen_cap.add(e["id"])
     if v == "PASS" and (not all_pass or regressions):
         errors.append("PASS requires every criterion pass with evidence and no regressions")
     if v == "FAIL" and not (isinstance(verdict.get("corrections"), list) and verdict["corrections"]):
@@ -371,10 +405,6 @@ def build_packet(draft: dict, task_id: str, engine: str = "aurelio") -> tuple[di
     return packet, raised
 
 
-def _has_cmd(c: dict) -> bool:
-    return isinstance(c.get("command"), str) and bool(c["command"].strip())
-
-
 def all_commands(packet: dict) -> bool:
     return all(_has_cmd(c) for c in packet["criteria"])
 
@@ -459,29 +489,19 @@ def validate_check(d: Path, n: int, packet: dict) -> tuple[list[str], str | None
     return errors, (c.get("result") if not errors else None)
 
 
-def validate_mutation(d: Path, n: int, packet: dict) -> list[str]:
-    f = _paths(d, n)["mutation"]
+def mutation_evidence(d: Path, n: int, packet: dict) -> cfmutation.Evidence:
+    """Read attempt n's mutation file and hand it to cfmutation with the current packet and report hashes."""
+    p = _paths(d, n)
     try:
-        m = _load(f)
+        m, why = _load(p["mutation"]), ""
     except (OSError, ValueError) as exc:
-        return [f"{f.name}: {exc}"]
-    errors = []
-    if m.get("schema") != "cf-mutation-1" or m.get("status") not in ("ran", "unavailable"):
-        errors.append("mutation result is malformed (schema/status)")
-    if m.get("task_id") != packet["task_id"] or m.get("attempt") != n:
-        errors.append("mutation result task_id/attempt must match the packet")
-    pf, rf = _paths(d, n)["packet"], _paths(d, n)["report"]
-    if m.get("packet_sha256") != file_sha(pf) or m.get("report_sha256") != file_sha(rf):
-        errors.append("mutation result is stale: the packet or report changed after it ran")
-    rows, want = m.get("criteria"), [c["id"] for c in packet["criteria"] if _has_cmd(c)]
-    if m.get("status") == "unavailable":
-        if not str(m.get("reason", "")).strip():
-            errors.append("an unavailable mutation result must state its reason")
-    elif not isinstance(rows, list) or [r.get("id") if isinstance(r, dict) else None for r in rows] != want:
-        errors.append("mutation result must list every command criterion once, in packet order")
-    elif any(r.get("discriminates") is not (isinstance(r.get("baseline_exit"), int) and r["baseline_exit"] != 0) for r in rows):
-        errors.append("mutation result rows contradict their baseline exit codes")
-    return errors
+        m, why = None, f"{p['mutation'].name}: {exc}"
+    shas = [file_sha(p[k]) if p[k].is_file() else None for k in ("packet", "report")]
+    return cfmutation.evaluate(m, packet, n, *shas, why)
+
+
+def validate_mutation(d: Path, n: int, packet: dict) -> list[str]:
+    return mutation_evidence(d, n, packet).errors
 
 
 def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_attempts: int = 3) -> tuple[list[str], str]:
@@ -499,7 +519,9 @@ def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_
     except (OSError, ValueError):
         return errors + ["no recorded Verifier dispatch (dispatch-a%d.json); run `cf.py dispatch`" % n], "invalid"
     if rec.get("schema") != "cf-dispatch-1" or rec.get("role") != "verifier" or rec.get("task_id") != packet["task_id"] \
-            or rec.get("attempt") != n:
+            or rec.get("attempt") != n or not _text(rec.get("nonce")):  # a nonce-less record would match any default
+        errors.append("dispatch record is malformed or belongs to another task/attempt")
+    elif "locked_outcome" in rec and rec["locked_outcome"] != "FAIL":
         errors.append("dispatch record is malformed or belongs to another task/attempt")
     if rec.get("packet_sha256") != file_sha(paths["packet"]) or rec.get("report_sha256") != file_sha(paths["report"]):
         errors.append("the packet or report changed after the Verifier was dispatched")
@@ -507,19 +529,20 @@ def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_
         errors.append("the command check changed after the Verifier was dispatched")
     if needs_check and paths["check"].is_file() and isinstance(verdict, dict) and verdict.get("verdict") == "PASS"             and _load(paths["check"]).get("result") != "PASS":
         errors.append("a PASS verdict cannot stand against a failing command check")
-    mut = {}
-    if any_command(packet):
-        if rec.get("mutation_sha256") != (file_sha(paths["mutation"]) if paths["mutation"].is_file() else None):
-            errors.append("the mutation check changed after the Verifier was dispatched")
-        try:
-            mut = _load(paths["mutation"])
-        except (OSError, ValueError):
-            mut = {}
-    # only a mutation check that really ran can say a command does not discriminate; `unavailable` never blocks
-    same_on_base = {r.get("id") for r in mut.get("criteria", []) if isinstance(r, dict) and r.get("discriminates") is False} \
-        if mut.get("status") == "ran" and isinstance(mut.get("criteria"), list) else set()
-    if not isinstance(verdict, dict) or not hmac.compare_digest(str(verdict.get("nonce", "")), str(rec.get("nonce", "x"))):
-        errors.append("verdict nonce does not match the Verifier dispatch record")
+    if any_command(packet) and rec.get("mutation_sha256") != (file_sha(paths["mutation"]) if paths["mutation"].is_file() else None):
+        errors.append("the mutation check changed after the Verifier was dispatched")
+    if not isinstance(verdict, dict) or not hmac.compare_digest(str(verdict.get("nonce", "")), str(rec.get("nonce") or secrets.token_hex(16))):
+        old = [_load_or_empty(f).get("nonce") for f in _rejected(d, n, "dispatch")]
+        stale = isinstance(verdict, dict) and str(verdict.get("nonce", "")) in [o for o in old if isinstance(o, str) and o]
+        errors.append("verdict nonce does not match the Verifier dispatch record"
+                      + (" (it echoes a superseded dispatch)" if stale else ""))
+    # An earlier invalid verdict that claimed FAIL locks the attempt to FAIL, so a rejected FAIL cannot be re-rolled into a
+    # PASS. The lock is also derived from rejected/, so deleting the field from the dispatch file does not lift it.
+    # Tamper-evidence against mistakes and other roles, not authentication: whoever can edit the run directory can bypass it.
+    locked = rec.get("locked_outcome") == "FAIL" or any(_claimed(f) == "FAIL" for f in _rejected(d, n, "verdict"))
+    if locked and isinstance(verdict, dict) and verdict.get("verdict") == "PASS":
+        errors.append("this dispatch is locked to FAIL (an earlier invalid verdict for this attempt claimed FAIL); "
+                      "only a valid FAIL is accepted")
     assess = verdict.get("command_assessments", []) if isinstance(verdict, dict) else []
     by_id = {}
     if not isinstance(assess, list):
@@ -533,6 +556,9 @@ def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_
             by_id[a["id"]] = a
     results = {r.get("id"): r for r in verdict.get("criteria", []) if isinstance(r, dict)} if isinstance(verdict, dict) else {}
     if isinstance(verdict, dict) and verdict.get("verdict") == "PASS":
+        guarded = {i for i, a in by_id.items() if a.get("regression_guard") is True}
+        refused = cfmutation.blocked(mutation_evidence(d, n, packet), guarded, paths["mutation"].name) \
+            if any_command(packet) else {}
         for c in packet["criteria"]:
             if not str(c.get("command", "")).strip():
                 continue
@@ -541,9 +567,24 @@ def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_
                 errors.append(f"criterion {c['id']} has a command, so the Verifier must assess whether it tests the criterion")
             elif not a["meaningful"] and results.get(c["id"], {}).get("result") == "pass":
                 errors.append(f"criterion {c['id']}: a command judged not meaningful cannot support a pass")
-            elif c["id"] in same_on_base and a.get("regression_guard") is not True:
-                errors.append(f"criterion {c['id']}: its command also passes with the change reverted (mutation-a{n}.json), so it "
-                              "cannot show the change; a PASS needs command_assessments regression_guard: true with a reason")
+            elif c["id"] in refused:
+                errors.append(refused[c["id"]])
+    capp = verdict.get("capability_application") if isinstance(verdict, dict) else None
+    cited = [e["id"] for e in capp if isinstance(e, dict) and isinstance(e.get("id"), str)] if isinstance(capp, list) else []
+    if cited:
+        try:
+            have = {c.get("id") for c in _load(d / f"bundle-worker-a{n}.json")["capabilities"]}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            errors.append(f"capability_application needs a readable bundle-worker-a{n}.json to check its ids against")
+        else:
+            errors += [f"capability_application id {i} is not in bundle-worker-a{n}.json" for i in sorted(set(cited) - have)]
+    if isinstance(verdict, dict):
+        try:  # a missing bundle adds no error here: stage3_errors reports it at end time
+            wanted = _load(d / f"bundle-verifier-a{n}.json")["requirements"]
+        except (OSError, ValueError, KeyError, TypeError):
+            wanted = []
+        errors += [f"the Verifier bundle requires {f} (a non-empty list) in the verdict" for f in VERDICT_REQUIREMENT_FIELDS
+                   if isinstance(wanted, list) and f in wanted and not (isinstance(verdict.get(f), list) and verdict[f])]
     return errors, ("invalid" if errors else nxt)
 
 
@@ -639,6 +680,168 @@ def next_action(run_dir, max_attempts: int = 3) -> dict:
     return evaluate_attempt(d, n, base, max_attempts)
 
 
+# ---- capability evidence: four separate states per role and capability, read from files that already exist
+def _try(path) -> dict | None:
+    try:
+        return _load(path)
+    except (OSError, ValueError):
+        return None
+
+
+MCP_SERVERS = {"headroom": lambda s: s == "headroom", "codebase-memory": lambda s: "codebase-memory" in s}
+
+
+def _first_ts(bundle: dict) -> float | None:
+    """When this attempt's bundle was first resolved; `ts` moves on every re-resolve, `first_ts` does not."""
+    t = bundle.get("first_ts", bundle.get("ts"))
+    return t if isinstance(t, (int, float)) else None
+
+
+def _tool_calls(d: Path, role: str, n: int, bundle: dict) -> list[dict] | None:
+    """tool-log.jsonl entries (written by hooks/toollog.py) of this role's agent between this attempt's bundle and the
+    next one for the role. None means there is no readable log. Bad lines are skipped."""
+    try:
+        lines = (d / "tool-log.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    start, agent = _first_ts(bundle), bundle.get("agent")
+    if start is None or not _text(agent):
+        return []
+    kind, floor = ("worker", 0) if role == "planner" else (role, n)
+    later = [_first_ts(_try(f) or {}) for f in d.glob(f"bundle-{kind}-a*.json")
+             if (m := re.fullmatch(rf"bundle-{kind}-a(\d+)\.json", f.name)) and int(m.group(1)) > floor]
+    if None in later:  # a later bundle with no usable time leaves the window unbounded: claim nothing
+        return []
+    end = min(later, default=float("inf"))
+    out = []
+    for line in lines:
+        try:
+            e = json.loads(line)
+            if e["agent"] == f"councilflow:{agent}" and start <= e["ts"] < end and isinstance(e["tool"], str):
+                out.append(e)
+        except (ValueError, KeyError, TypeError, RecursionError):
+            continue
+    return out
+
+
+def capability_report(d: Path, attempt: int | None = None) -> dict:
+    """Read-only. CONFIGURED (resolved for the role), PRELOADED (in the agent's preload manifest), OBSERVED (host debug log
+    bound to this attempt's dispatch; the router's packet record is only `declared`) and APPLIED (a capability_application
+    entry of a verdict that passes check_independent_verdict) are recorded separately; none is inferred from another, and
+    missing telemetry stays `unknown`. Writes nothing."""
+    d = Path(d)
+    n = attempt if attempt is not None else (_latest(d) or 1)
+    skipped = bool((_try(d / "planner-gate.json") or {}).get("skipped"))
+    roles, notes = {}, []
+    for role in ("planner", "worker", "verifier"):
+        bname = "bundle-planner.json" if role == "planner" else f"bundle-{role}-a{n}.json"
+        if role == "planner" and (skipped or not (d / bname).is_file()):
+            continue
+        b = _try(d / bname)
+        if b is None:
+            notes.append(f"{bname} is missing or unreadable")
+            continue
+        hf = d / f"host-evidence-{role}-a{n}.json"
+        if role == "planner":
+            hf = d / "host-evidence-planner-a0.json"
+            hf = hf if hf.is_file() else next(iter(sorted(d.glob("host-evidence-planner-a*.json"))), hf)
+        host = _try(hf)
+        pname = "packet-a1.json" if role == "planner" else f"packet-a{n}.json"
+        route = (_try(d / pname) or {}).get("route")
+        route = route if isinstance(route, dict) else {}
+        cited, why_unknown = {}, "no Verifier-cited capability_application entry for this Worker capability"
+        if role == "worker":  # only Worker capabilities can be cited; the first well-formed entry per id counts
+            verdict = _try(d / f"verdict-a{n}.json")
+            if verdict is not None:  # held to the same check as `end verified`: nonce, dispatch binding, structure
+                try:
+                    verr = check_independent_verdict(d, n, _load(_paths(d, n)["packet"]), verdict)[0]
+                except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                    verr = [str(exc)]
+                if verr:
+                    why_unknown = f"verdict-a{n}.json is not a valid verdict for this attempt: {verr[0]}"
+                    notes.append(f"{why_unknown} (it evidences no application)")
+                    verdict = None
+            for e in (verdict or {}).get("capability_application") or []:
+                if isinstance(e, dict) and _text(e.get("id")) and _text(e.get("evidence")):
+                    cited.setdefault(e["id"], e["evidence"])
+        infra = b.get("infrastructure")
+        if not isinstance(infra, list):
+            notes.append(f"{bname}: bundle predates infrastructure rows")
+            infra = []
+        rows = []
+        for c, in_bundle in [(c, True) for c in b.get("capabilities") or []] + [(c, False) for c in infra]:
+            if not isinstance(c, dict):
+                continue
+            cid, kind = c.get("id"), c.get("kind")
+            ev = c.get("evidence") if isinstance(c.get("evidence"), dict) else {}
+            if kind == "skill" and c.get("preload_name"):
+                if host is None:
+                    obs = {"state": "unknown", "source": f"no {hf.name} recorded"}
+                else:
+                    seen = host.get("preloaded_by_host")
+                    got = isinstance(seen, list) and c["preload_name"] in seen
+                    obs = {"state": "observed" if got else "not_observed", "source": f"{hf.name} preloaded_by_host"}
+            elif cid == "semantic-router":
+                if not route.get("engine"):
+                    obs = {"state": "unknown", "source": f"no route recorded in {pname}"}
+                else:
+                    # the packet is an editable file, so its route field is the Lead's record, not an independent observation
+                    got = route["engine"] == "aurelio-labs/semantic-router" and not route.get("fallback")
+                    obs = {"state": "declared" if got else "not_observed",
+                           "source": f"{pname} route engine={route['engine']} route={route.get('route')} fallback={bool(route.get('fallback'))} "
+                                     "(declared in the editable packet, not independently observed)"}
+            elif cid in MCP_SERVERS:
+                calls = _tool_calls(d, role, n, b)
+                hits = sorted({e["tool"] for e in calls or [] if e.get("ok") is True and e["tool"].startswith("mcp__")
+                               and MCP_SERVERS[cid](e["tool"].split("__")[1])})
+                if hits:
+                    obs = {"state": "observed", "source": "tool-log.jsonl (hook-written, editable file): " + ", ".join(hits)}
+                else:
+                    obs = {"state": "unknown", "source": "no tool-log.jsonl recorded (preflight probe shows availability only)"
+                           if calls is None else "tool-log.jsonl has no successful call by this role in this attempt"}
+            else:
+                obs = {"state": "unknown", "source": "no retrieval/compression/event is recorded (preflight probe shows availability only)"
+                       if not in_bundle else "not a preloadable skill; no host event"}
+            if in_bundle and cid in cited:
+                app = {"state": "evidenced", "source": f"verdict-a{n}.json", "evidence": cited[cid]}
+            else:
+                app = {"state": "unknown", "source": why_unknown if role == "worker" and in_bundle
+                       else "capability_application can only cite Worker capabilities"}
+            rows.append({"task_id": b.get("task_id"), "attempt": n, "role": role, "capability": cid, "kind": kind,
+                         "mandatory": bool(c.get("mandatory")), "sha256": c.get("sha256"), "bundle_ts": b.get("ts"), "source_file": bname,
+                         "configured": bool(ev.get("resolved") if in_bundle else c.get("resolved")),
+                         "preloaded": bool(ev.get("configured")) if kind == "skill" else None, "observed": obs, "applied": app})
+        roles[role] = {"agent": b.get("agent"), "bundle_file": bname, "bundle_ts": b.get("ts"),
+                       "registry_sha256": b.get("registry_sha256"), "rows": rows}
+    if not roles:
+        raise ValueError(f"no readable capability bundle in {d}")
+    return {"attempt": n, "roles": roles, "notes": notes}
+
+
+def capability_summary(report: dict) -> dict:
+    """Lists of `role:capability`. They are separate dimensions, not a partition: one capability can appear in several.
+
+    `mandatory_satisfied` means mandatory, CONFIGURED and (for skills) PRELOADED: the bundle requirement `end verified`
+    enforces. It does not mean observed or applied; those are the other lists."""
+    out = {k: [] for k in ("mandatory_satisfied", "unavailable", "configured_not_observed", "observed_application_unverified",
+                           "application_evidenced")}
+    for role, r in report["roles"].items():
+        for row in r["rows"]:
+            tag, obs, app = f"{role}:{row['capability']}", row["observed"]["state"], row["applied"]["state"]
+            if row["mandatory"] and row["configured"] and row["preloaded"] in (True, None):
+                out["mandatory_satisfied"].append(tag)
+            if not row["configured"]:
+                out["unavailable"].append(tag)
+            else:
+                if obs != "observed":
+                    out["configured_not_observed"].append(tag)
+            if obs == "observed" and app != "evidenced":
+                out["observed_application_unverified"].append(tag)
+            if app == "evidenced":
+                out["application_evidenced"].append(tag)
+    return out
+
+
 def verify_completion(d: Path, runs: Path | None = None, max_attempts: int = 3, registry=None) -> tuple[list[str], dict]:
     """Everything `end verified` requires, derived from the run directory alone. Returns (errors, evidence)."""
     d = Path(d)
@@ -659,10 +862,93 @@ def verify_completion(d: Path, runs: Path | None = None, max_attempts: int = 3, 
                 "dispatch_sha256": file_sha(p["dispatch"]), "verdict_sha256": file_sha(p["verdict"]),
                 "check_sha256": file_sha(p["check"]) if p["check"].is_file() else None,
                 "mutation_sha256": file_sha(p["mutation"]) if p["mutation"].is_file() else None,
-                "mutation": {k: _load(p["mutation"]).get(k) for k in ("status", "reason")} if p["mutation"].is_file() else None,
+                "mutation": mutation_summary(_load(p["mutation"]), _load(p["verdict"]), _load(p["packet"])) if p["mutation"].is_file() else None,
+                "verifier_dispatches": len(_rejected(d, n, "dispatch")) + 1,
+                "rejected_verdicts": [{"file": f.name, "verdict": _claimed(f)} for f in _rejected(d, n, "verdict")],
                 "registry_sha256": _load(d / "preflight.json")["registry_sha256"],
                 "route": {"engine": _load(p["packet"]).get("route", {}).get("engine"), "fallback": bool(_load(p["packet"]).get("route", {}).get("fallback"))}}
+    try:  # reporting only: absent host or application evidence is never an error
+        evidence["capability_summary"] = capability_summary(capability_report(d, n))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        evidence["capability_summary"] = {"error": str(exc)}
     return [], evidence
+
+
+START_NOTICE = ("`cf.py check` and `cf.py mutate` run these commands through the shell with your privileges, the full "
+                "environment and network access, unsandboxed; the host permission prompt shows only the cf.py call.")
+EXEC_TIMEOUT = 120  # seconds per criterion command; read at call time so tests can patch it
+# Substrings anywhere in the name, plus short words only as whole `_`/`-` separated parts (PAT not PATH, AUTH not AUTHOR,
+# PASS not BYPASS). PWD is left out on purpose: on POSIX it is the working directory.
+# TOKENS (MAX_TOKENS, a count) and *_SOCK (a socket path) are not secrets.
+SECRET_NAME = re.compile(r"^(?!.*_SOCK$).*(?:TOKEN(?!S(?:$|[_-]))|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTHORIZATION|API[_-]?KEY|"
+                         r"(?:ACCESS|PRIVATE|SIGNING|ENCRYPTION|MASTER|SERVICE[_-]?ACCOUNT)[_-]?KEY|"
+                         r"DATABASE[_-]?URL|CONN(?:ECTION)?[_-]?STR(?:ING)?|(?:^|[_-])(?:PASS|PAT|AUTH|DSN)(?:$|[_-]))", re.I)
+MIN_SECRET_LEN = 8  # shorter values would redact ordinary words
+# NAME=value, as `env` or .env files print it; a quoted value runs to its closing quote (escapes and spaces included,
+# bounded so an unterminated quote cannot make the scan quadratic), otherwise to the next space or quote
+_ASSIGNMENT = re.compile(r"\b([A-Za-z_][A-Za-z0-9_-]*)(\s*=\s*)(?:([\"'])((?:\\.|(?!\3)[^\\\n]){0,1024})\3|([\"']?)([^\s\"']+))")
+# scheme://user:password@host; a raw `/` cannot be in a password (RFC 3986 percent-encodes it), so host:port/path@x stays
+_URL_USERINFO = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^\s:/@]*:)([^\s@/]+)(@)", re.I)
+_PROVIDER_TOKEN = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}|xox[abprs]-[\w-]{10,}|"
+                             r"AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,})")
+
+
+def _redact(text: str) -> str:
+    """Defense in depth, not detection: hide secret-named environment values (exact values only, not encoded ones),
+    values assigned to secret-named variables, URL passwords and a few well-known provider token shapes."""
+    values = {v for k, v in os.environ.items() if SECRET_NAME.search(k) and len(v) >= MIN_SECRET_LEN}
+    for v in sorted(values, key=len, reverse=True):
+        text = text.replace(v, "[REDACTED]")
+    def assignment(m):
+        q, value = (m.group(3), m.group(4)) if m.group(3) else (m.group(5), m.group(6))
+        if not SECRET_NAME.search(m.group(1)):  # cmd="export API_TOKEN=..." still hides the inner assignment
+            return m.group(1) + m.group(2) + q + _ASSIGNMENT.sub(assignment, value) + q if m.group(3) else m.group(0)
+        if value == "[REDACTED]":
+            return m.group(0)
+        return m.group(1) + m.group(2) + q + "[REDACTED]" + (q if m.group(3) else "")
+    text = _ASSIGNMENT.sub(assignment, text)
+    text = _URL_USERINFO.sub(r"\1[REDACTED]\3", text)
+    return _PROVIDER_TOKEN.sub("[REDACTED]", text)
+
+
+def _run_shell(command: str, cwd=None, timeout=None, env=None) -> tuple[int | None, str, bool]:
+    """Run a criterion command through the shell, unsandboxed. Returns (exit code or None, stdout+stderr, timed_out).
+
+    On timeout the shell's process group is killed (POSIX), or its process tree via taskkill /T (Windows); descendants that
+    detach (setsid, re-parented or detached Windows processes) can survive. The call returns without waiting on stragglers.
+    """
+    timeout = EXEC_TIMEOUT if timeout is None else timeout
+    kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    try:
+        proc = subprocess.Popen(command, shell=True, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, encoding="utf-8", errors="replace", **kw)
+    except OSError as exc:
+        return None, f"could not start the command: {exc}", False
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+        return proc.returncode, out or "", False
+    except subprocess.TimeoutExpired as exc:
+        partial = exc.output or ""
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        proc.kill()  # fallback when taskkill is missing or failed
+    else:
+        import signal
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    try:
+        out, _ = proc.communicate(timeout=5)
+        return None, out or "", True
+    except subprocess.TimeoutExpired:
+        # a detached process still holds the pipe; on Windows close() would block on communicate's reader thread
+        if os.name != "nt":
+            proc.stdout.close()
+        return None, partial if isinstance(partial, str) else "", True
 
 
 def run_check(run_dir) -> int:
@@ -679,18 +965,18 @@ def run_check(run_dir) -> int:
     packet = _load(p["packet"])
     results, corrections = [], []
     for c in packet["criteria"]:
-        try:
-            r = subprocess.run(c["command"], shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
-            tail = ((r.stdout or "") + (r.stderr or "")).strip()[-300:]
-            code, ok, evidence = r.returncode, r.returncode == 0, f"exit {r.returncode}: {tail}"
-        except subprocess.TimeoutExpired:
-            code, ok, tail, evidence = -1, False, "timeout after 120s", "timeout after 120s"
+        code, output, timed_out = _run_shell(c["command"])
+        code = -1 if code is None else code
+        ok = code == 0 and not timed_out
+        # redact the whole output before the tail cut so a cut cannot leave part of a secret behind
+        tail = f"timeout after {EXEC_TIMEOUT}s" if timed_out else _redact(output).strip()[-300:]
+        evidence = tail if timed_out else f"exit {code}: {tail}"
         results.append({"id": c["id"], "command": c["command"], "exit": code, "result": "pass" if ok else "fail", "evidence": evidence})
         if not ok:
             corrections.append({"criterion": c["id"], "command": c["command"], "output": tail})
     out = {"schema": "cf-check-1", "task_id": packet["task_id"], "attempt": n, "kind": "command_check",
            "verified_by": "cf.py check", "independent": False, "result": "FAIL" if corrections else "PASS",
-           "criteria": results, "corrections": corrections,
+           "cwd": str(Path.cwd().resolve()), "criteria": results, "corrections": corrections,
            "packet_sha256": file_sha(p["packet"]), "report_sha256": file_sha(p["report"])}
     with open(p["check"], "x", encoding="utf-8", newline="\n") as fh:  # one command check per attempt, never overwritten
         fh.write(json.dumps(out, indent=2, ensure_ascii=False) + "\n")
@@ -703,14 +989,58 @@ def _git(root: Path, *args) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(root), *args], capture_output=True)
 
 
-def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict]) -> dict:
+def start_snapshot(cwd: Path) -> dict | None:
+    """The working tree as `cf.py start` found it, before any Worker ran: the HEAD commit, a sha256 (None if deleted) for
+    every file that differed from it (staged, edited, untracked), and ignored paths by name (ignored directories
+    collapsed). Every other file equals HEAD, so it costs nothing to record. None outside a git repository."""
+    try:
+        top = _git(cwd, "rev-parse", "--show-toplevel")
+        if top.returncode != 0:
+            return None
+        root = Path(top.stdout.decode("utf-8", "replace").strip()).resolve()
+        head = _git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+        head = head.stdout.decode().strip() if head.returncode == 0 else None
+        changed = _git(root, "diff", "--name-only", "--no-renames", "-z", "HEAD", "--") if head else \
+            _git(root, "ls-files", "--cached", "-z")  # no commit yet: everything staged differs
+        untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
+        ignored = _git(root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+    except OSError:
+        return None
+    if any(r.returncode != 0 for r in (changed, untracked, ignored)):
+        return None
+    names = {n for r in (changed, untracked) for n in r.stdout.decode("utf-8", "replace").split("\0") if n}
+    files = {n: file_sha(root / n) if (root / n).is_file() and not (root / n).is_symlink() else None for n in sorted(names)}
+    return {"schema": "cf-start-snapshot-2", "root": str(root), "head": head, "files": files,
+            "ignored": sorted(n for n in ignored.stdout.decode("utf-8", "replace").split("\0") if n)}
+
+
+def _snapshot_for(d: Path, repo) -> dict | None:
+    """start-snapshot.json when it describes this repository root, else None (another root's state proves nothing)."""
+    snap = _try(d / "start-snapshot.json")
+    ok = isinstance(snap, dict) and snap.get("schema") == "cf-start-snapshot-2" and isinstance(snap.get("files"), dict) \
+        and isinstance(snap.get("ignored"), list) and all(isinstance(e, str) for e in snap["ignored"]) \
+        and os.path.normcase(str(snap.get("root"))) == os.path.normcase(str(Path(repo).resolve()))
+    return snap if ok else None
+
+
+def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict], snapshot: dict | None = None) -> dict:
     """Run each criterion command on a copy of root whose changed files are reverted to `base`.
 
-    A command that still exits 0 there cannot tell the change apart from no change (`discriminates: false`).
+    A command that still exits 0 there cannot tell the change apart from no change (`discriminates: false`). A row that
+    could not show either (`discriminates: null`: a copy could not be prepared, the control run failed or timed out, the
+    reverted run timed out, or the command names the repository's absolute path) carries `needs_guard: true`; both block a
+    PASS without regression_guard. `invalid_report` means the Worker's changed_files cannot drive the probe.
+    `snapshot` is the tree recorded by `cf.py start` (start_snapshot). A listed file unchanged since then is not the Worker's
+    change (invalid_report). A listed file whose state at start already differed from base (staged, edited, untracked,
+    ignored) is `doubtful`: deleting or reverting it must not be what makes a command fail (see _probe_copy). Without a
+    snapshot every listed file absent from base is doubtful.
     This proves only that a command can fail, not that the Verifier judged the criterion correctly.
     """
     def unavailable(reason):
         return {"status": "unavailable", "reason": reason, "reverted": [], "criteria": []}
+
+    def invalid(reason):
+        return {"status": "invalid_report", "reason": reason, "reverted": [], "criteria": []}
     root = Path(root).resolve()
     try:
         if _git(root, "rev-parse", "--show-toplevel").returncode != 0:
@@ -718,47 +1048,211 @@ def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict]) -
     except OSError:
         return unavailable("git is not installed or not on PATH")
     if _git(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").returncode != 0:
-        return unavailable(f"base {base!r} is not a commit in this repository (pass --base REF)")
-    old = {}
-    for f in dict.fromkeys(_norm(x).rstrip("/") for x in changed):
-        if not f or Path(f).is_absolute() or ".." in f.split("/") or ":" in f:
-            return unavailable(f"changed file {f!r} is not a plain path inside the repository")
-        if (root / f).is_dir():
-            return unavailable(f"changed entry {f!r} is a directory; list the files the Worker changed")
+        # a typo, not an environment: nothing is written, so the Lead can rerun with the right --base
+        return {"status": "invalid_base", "reason": f"base {base!r} is not a commit in this repository (pass --base REF)",
+                "reverted": [], "criteria": []}
+    errors = _changed_file_errors(changed)
+    if errors:
+        return invalid("; ".join(errors))
+    in_base = _git(root, "ls-tree", "-r", "-z", "--full-tree", base).stdout.decode("utf-8", "replace").split("\0")
+    staged = _git(root, "ls-files", "-s", "-z").stdout.decode("utf-8", "replace").split("\0")
+    gitlinks = {e.split("\t", 1)[1] for e in in_base + staged if e.startswith("160000 ") and "\t" in e}
+    base_names = {e.split("\t", 1)[1].casefold(): e.split("\t", 1)[1] for e in in_base if "\t" in e}
+    snap_files = snapshot.get("files", {}) if snapshot else {}
+    snap_fold = {n.casefold(): n for n in snap_files}
+    old, doubtful = {}, set()
+    for f in [_norm(x) for x in changed]:
+        t = root / f
+        if not t.resolve().is_relative_to(root):  # through a symlinked directory or a symlink itself
+            return invalid(f"changed file {f!r} resolves outside the repository through a symlink")
+        if t.is_dir():
+            return invalid(f"changed entry {f!r} is a directory; list the files the Worker changed")
+        if os.path.lexists(t) and not _exact_name(root, f):  # CALC.PY or calc.py. would alias calc.py on Windows/macOS
+            return invalid(f"changed file {f!r} does not match the name on disk exactly (letter case, trailing dot or space); "
+                           "list each file under its real name")
+        if any(f == g or f.startswith(g + "/") for g in gitlinks):
+            return invalid(f"changed file {f!r} is inside a git submodule; the mutation check reverts only this repository's files")
         r = _git(root, "cat-file", "--filters", f"{base}:./{f}")  # checkout filters, so CRLF checkouts compare equal
         old[f] = r.stdout if r.returncode == 0 else None  # None: the file does not exist in base
-    if not old:
-        return unavailable("the report lists no changed files")
-    if all(((root / f).read_bytes() if (root / f).is_file() else None) == b for f, b in old.items()):
-        return unavailable(f"the changed files do not differ from {base} (already committed?); rerun with --base <commit before the change>")
-    rows = []
-    with tempfile.TemporaryDirectory(prefix="cf-mutation-", ignore_cleanup_errors=True) as tmp:
-        copy = Path(tmp) / "repo"
-        # shortcut: copies the whole working tree (minus .git, .councilflow and __pycache__, whose bytecode of the changed
-        # files could outlive the revert); slow on huge repos, and other build caches are copied as they are. Upgrade to a
-        # `git worktree` plus an overlay of untracked files if either becomes a problem.
-        shutil.copytree(root, copy, symlinks=True, ignore=shutil.ignore_patterns(".git", ".councilflow", "__pycache__"))
-        for f, content in old.items():
-            t = copy / f
-            if not t.parent.resolve().is_relative_to(copy.resolve()):  # a symlinked directory must not lead outside the copy
-                return unavailable(f"changed file {f!r} resolves outside the repository through a symlink")
-            if t.is_symlink():
+        if old[f] is None and base_names.get(f.casefold(), f) != f:
+            return invalid(f"changed file {f!r} differs only in letter case from {base_names[f.casefold()]!r} in {base}; a case "
+                           "rename would read as a new file, so list the real change")
+        now = file_sha(t) if t.is_file() else None
+        if (t.read_bytes() if t.is_file() else None) == old[f]:
+            return invalid(f"changed file {f!r} does not differ from {base}: it was not changed, does not exist, or the change "
+                           "is already committed (then rerun with --base <commit before the change>)")
+        base_sha = _sha(old[f]) if old[f] is not None else None
+        if snapshot is None:
+            if old[f] is None:
+                doubtful.add(f)
+            continue
+        at_start = snap_fold.get(f.casefold())  # a case rename of a pre-existing file is still that file
+        if at_start is not None:
+            start_sha = snap_files[at_start]
+        elif snapshot.get("head"):  # not listed: the file was exactly as in the start HEAD (or absent from it)
+            h = _git(root, "cat-file", "--filters", f"{snapshot['head']}:./{f}")
+            start_sha = _sha(h.stdout) if h.returncode == 0 else None
+        else:
+            start_sha = None
+        if start_sha == now:  # also a file already deleted (or absent) at start that is still gone
+            return invalid(f"changed file {f!r} is unchanged since `cf.py start`, so it is not the Worker's change "
+                           f"(if the change was committed before the run started, rerun with --base)")
+        if start_sha != base_sha or any(f == e.rstrip("/") or f.startswith(e.rstrip("/") + "/") for e in snapshot["ignored"]):
+            doubtful.add(f)  # staged, edited, untracked, ignored or committed differently before the Worker ran
+    try:
+        res = _probe_copy(root, old, criteria, doubtful)
+    except Exception as exc:  # an ordinary failure is recorded, never counted as a probe that ran; it still needs a guard
+        return {"status": "error", "reason": f"{type(exc).__name__}: {exc}", "reverted": [], "criteria": []}
+    res["unreported_changes"] = _unreported(root, base, old)
+    return res
+
+
+def _changed_file_errors(files) -> list[str]:
+    """Shape rules for a Worker's changed_files when a mutation check depends on them (no filesystem access)."""
+    if not isinstance(files, list) or not files:
+        return ["changed_files is empty: the mutation check reverts exactly the files the Worker lists"]
+    errors, seen = [], set()
+    for x in files:
+        if not isinstance(x, str) or not x.strip() or x != x.strip() or "\x00" in x:
+            errors.append(f"changed file {x!r} must be a non-empty path without surrounding whitespace")
+            continue
+        f = _norm(x)
+        if f.startswith("/") or ":" in f or PureWindowsPath(x).drive:
+            errors.append(f"changed file {x!r} must be relative to the repository root (no drive or leading slash)")
+        elif any(part in ("", ".", "..") for part in f.split("/")):
+            errors.append(f"changed file {x!r} must be a plain path inside the repository (no '..', '.', empty part or trailing slash; list files, not a directory)")
+        elif f in seen:
+            errors.append(f"changed file {x!r} is listed twice")
+        seen.add(f)
+    return errors
+
+
+def _exact_name(root: Path, f: str) -> bool:
+    """Every part of f appears byte-for-byte in its parent's listing (case-insensitive file systems resolve aliases)."""
+    p = root
+    for part in f.split("/"):
+        try:
+            if part not in os.listdir(p):
+                return False
+        except OSError:
+            return False
+        p = p / part
+    return True
+
+
+def _unreported(root: Path, base: str, old: dict) -> list[str]:
+    """Files that differ from base but are not in the report: shown to the Verifier, never fatal (the tree may hold the
+    user's own unrelated edits). Omitting a changed file only keeps it unreverted, which cannot help a command discriminate."""
+    tracked = _git(root, "diff", "--name-only", "--relative", "-z", base, "--")
+    untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
+    names = {n for r in (tracked, untracked) if r.returncode == 0
+             for n in r.stdout.decode("utf-8", "replace").split("\0") if n}
+    return sorted(names - set(old))[:50]
+
+
+GIT_LOCATORS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_DISCOVERY_ACROSS_FILESYSTEM")
+
+
+def _copy_env(tmp: Path) -> dict:
+    """The environment for a command in a probe copy: git may neither be pointed at another repository nor climb out of tmp."""
+    env = {k: v for k, v in os.environ.items() if k.upper() not in GIT_LOCATORS}
+    env["GIT_CEILING_DIRECTORIES"] = str(tmp)  # the copy is tmp/repo; git stops before entering tmp
+    return env
+
+
+def _revert(work: Path, old: dict) -> None:
+    for f, content in old.items():
+        t = work / f
+        if not t.parent.resolve().is_relative_to(work.resolve()):  # a symlinked directory must not lead outside the copy
+            raise ValueError(f"changed file {f!r} resolves outside the copy through a symlink")
+        if t.is_symlink():
+            t.unlink()
+        if content is None:
+            if t.is_file():
                 t.unlink()
-            if content is None:
-                if t.is_file() or t.is_symlink():
-                    t.unlink()
+        else:
+            t.parent.mkdir(parents=True, exist_ok=True)
+            t.write_bytes(content)
+
+
+def _fresh_run(root: Path, command: str, old: dict | None) -> dict:
+    """One command in its own fresh copy of root (reverted to `old` when given), so no run sees another run's files."""
+    tmp = Path(tempfile.mkdtemp(prefix="cf-mutation-")).resolve()
+    work = tmp / "repo"
+    out = {"exit": None, "timed_out": False, "setup_error": None, "output": ""}
+    try:
+        # shortcut: copies the whole working tree (minus .git, .councilflow and __pycache__) twice per command; slow on
+        # huge repos. Upgrade to a `git worktree` plus an overlay of untracked files if that becomes a problem.
+        shutil.copytree(root, work, symlinks=True, ignore=shutil.ignore_patterns(".git", ".councilflow", "__pycache__"))
+        if old is not None:
+            _revert(work, old)
+    except Exception as exc:
+        out["setup_error"] = f"{type(exc).__name__}: {exc}"
+    else:
+        out["exit"], out["output"], out["timed_out"] = _run_shell(command, cwd=work, env=_copy_env(tmp))
+    shutil.rmtree(tmp, ignore_errors=True)
+    out["leftover"] = str(tmp) if tmp.exists() else None  # e.g. a file a killed process still holds open on Windows
+    return out
+
+
+def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> dict:
+    """Per command: a control run on a fresh unreverted copy, then a run on a fresh reverted copy. Only control 0 plus a
+    reverted exit code is conclusive; every other row is inconclusive and needs a regression guard."""
+    def canon(s):  # one separator, no doubled or `/./` segments, case-folded on Windows
+        s = re.sub(r"/(?:\./)+", "/", re.sub(r"/+", "/", s.replace("\\", "/")))
+        return s.lower() if os.name == "nt" else s
+    own_path = canon(root.as_posix())
+    # `doubtful`: files whose pre-Worker state already differed from base; reverting them must not be what makes a command fail
+    kept_revert = {f: c for f, c in old.items() if f not in doubtful}
+    rows, leftovers = [], []
+    for c in criteria:
+        row = {"id": c["id"], "command": c["command"], "control_exit": None, "baseline_exit": None, "discriminates": None}
+        # advisory, not containment: other spellings (env vars, `..`, short names) and other absolute paths still reach out
+        if own_path in canon(c["command"]):
+            row["reason"] = "not run: the command contains the repository's absolute path, so it would act on the real tree"
+        else:
+            ctl = _fresh_run(root, c["command"], None)
+            leftovers.append(ctl["leftover"])
+            row["control_exit"] = ctl["exit"]
+            if ctl["setup_error"]:
+                row["reason"] = f"inconclusive: the control copy could not be prepared ({ctl['setup_error']})"
+            elif ctl["timed_out"]:
+                row["reason"] = "inconclusive: the control run on the unreverted copy timed out"
+            elif ctl["exit"] is None:
+                row["reason"] = "inconclusive: the control run could not start"
+            elif ctl["exit"] != 0:
+                tail = _redact(ctl["output"]).strip()[-200:]
+                row["reason"] = f"inconclusive: the control run on the unreverted copy exited {ctl['exit']}, not 0" + (f": {tail}" if tail else "")
             else:
-                t.parent.mkdir(parents=True, exist_ok=True)
-                t.write_bytes(content)
-        for c in criteria:
-            # shortcut: a command with absolute paths still hits the real repo, and one that calls git fails here (the copy
-            # has no .git); upgrade to a worktree-based copy if such commands become common. The Verifier reads the command.
-            try:
-                code = subprocess.run(c["command"], shell=True, cwd=copy, capture_output=True, timeout=120).returncode
-            except subprocess.TimeoutExpired:
-                code = None  # a hang is not evidence that the command fails
-            rows.append({"id": c["id"], "command": c["command"], "baseline_exit": code, "discriminates": code is not None and code != 0})
-    return {"status": "ran", "reason": "", "reverted": list(old), "criteria": rows}
+                rev = _fresh_run(root, c["command"], old)
+                leftovers.append(rev["leftover"])
+                row["baseline_exit"] = rev["exit"]
+                if rev["setup_error"]:
+                    row["reason"] = f"inconclusive: the reverted copy could not be prepared ({rev['setup_error']})"
+                elif rev["exit"] is None:  # a hang is not evidence that the command fails, but it cannot show the change
+                    row["reason"] = "inconclusive: the run with the change reverted " + ("timed out" if rev["timed_out"] else "could not start")
+                elif rev["exit"] != 0 and doubtful:
+                    # the change discriminates only if the revert still fails with the doubtful files left in place
+                    kept = _fresh_run(root, c["command"], kept_revert) if kept_revert else ctl
+                    leftovers.append(kept.get("leftover") if kept is not ctl else None)
+                    row["new_files_kept_exit"] = None if kept["setup_error"] else kept["exit"]
+                    if isinstance(row["new_files_kept_exit"], int) and row["new_files_kept_exit"] != 0:
+                        row["discriminates"] = True
+                    else:
+                        row["reason"] = ("inconclusive: the command fails only when these files are reverted or deleted: "
+                                         f"{', '.join(sorted(doubtful))}; they already differed from the base when `cf.py start` "
+                                         "ran (or no start-snapshot.json for this repository shows otherwise)")
+                else:
+                    row["discriminates"] = rev["exit"] != 0
+        if row["discriminates"] is None:
+            row["reason"] += "; a PASS needs regression_guard"
+            row["needs_guard"] = True
+        rows.append(row)
+    out = {"status": "ran", "reason": "", "reverted": list(old), "criteria": rows}
+    if any(leftovers):
+        out["cleanup_leftovers"] = [x for x in leftovers if x]  # recorded, not hidden; the results above do not depend on them
+    return out
 
 
 def run_mutation(run_dir, repo=".", base="HEAD") -> int:
@@ -769,37 +1263,82 @@ def run_mutation(run_dir, repo=".", base="HEAD") -> int:
     n = act["attempt"]
     p = _paths(d, n)
     packet, report = _load(p["packet"]), _load(p["report"])
-    res = mutation_probe(Path(repo), base, report["changed_files"], [c for c in packet["criteria"] if _has_cmd(c)])
+    res = mutation_probe(Path(repo), base, report["changed_files"], [c for c in packet["criteria"] if _has_cmd(c)],
+                         _snapshot_for(d, repo))
+    if res["status"] == "invalid_report":  # nothing is written: the report must be fixed, so a later probe sees the new one
+        return _fail([f"{p['report'].name}: changed_files cannot drive the mutation check: {res['reason']}",
+                      "have the Worker report exactly the files it changed, then rerun `cf.py mutate`"])
+    if res["status"] == "invalid_base":
+        return _fail([res["reason"]])
     out = {"schema": "cf-mutation-1", "task_id": packet["task_id"], "attempt": n, **res, "base": base,
            "packet_sha256": file_sha(p["packet"]), "report_sha256": file_sha(p["report"])}
     with open(p["mutation"], "x", encoding="utf-8", newline="\n") as fh:  # one mutation check per attempt, never overwritten
         fh.write(json.dumps(out, indent=2, ensure_ascii=False) + "\n")
     print(json.dumps({"status": out["status"], "reason": out["reason"], "mutation_file": str(p["mutation"]),
-                      "criteria": [{"id": r["id"], "discriminates": r["discriminates"]} for r in out["criteria"]]}))
+                      "summary": mutation_summary(out, None, packet), "unreported_changes": out.get("unreported_changes", []),
+                      "criteria": [{"id": r["id"], "discriminates": r["discriminates"], "needs_guard": bool(r.get("needs_guard"))}
+                                   for r in out["criteria"]]}))
     return 0
+
+
+def _load_or_empty(path) -> dict:
+    try:
+        data = _load(path)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _claimed(path):
+    """The `verdict` value a role file claims, or None; never raises (an unparseable file claims nothing)."""
+    v = _load_or_empty(path).get("verdict")
+    return v if isinstance(v, str) else None
+
+
+def _rejected(d: Path, n: int, kind: str) -> list[Path]:
+    return sorted(Path(d).glob(f"rejected/{kind}-a{n}-*.json"))
+
+
+def _set_aside(d: Path, src: Path, kind: str, n: int) -> Path:
+    """Move src to rejected/<kind>-a<n>-<ms>.json without ever overwriting (time.time() is coarse on Windows)."""
+    rejected = Path(d) / "rejected"
+    rejected.mkdir(exist_ok=True)
+    ms = int(time.time() * 1000)
+    while (rejected / f"{kind}-a{n}-{ms}.json").exists():
+        ms += 1
+    dest = rejected / f"{kind}-a{n}-{ms}.json"
+    src.replace(dest)
+    return dest
 
 
 def issue_dispatch(run_dir, max_attempts: int = 3) -> tuple[dict | None, list[str]]:
     d = Path(run_dir)
     act = next_action(d, max_attempts)
     n = _latest(d)
+    claimed = None
     if act["action"] == "fix_invalid" and n and act.get("file") == str(_paths(d, n)["verdict"]):
         # an invalid verdict is kept as evidence and re-dispatched; a valid FAIL or PASS can never be re-rolled
-        rejected = d / "rejected"
-        rejected.mkdir(exist_ok=True)
-        _paths(d, n)["verdict"].replace(rejected / f"verdict-a{n}-{int(time.time() * 1000)}.json")
+        claimed = _claimed(_paths(d, n)["verdict"])
+        _set_aside(d, _paths(d, n)["verdict"], "verdict", n)
         act = next_action(d, max_attempts)
     if act["action"] != "dispatch_verifier":
         return None, [f"cannot record a Verifier dispatch now: next action is {act['action']}"] + list(act.get("errors", []))
     n = act["attempt"]
     p = _paths(d, n)
     packet = _load(p["packet"])
+    # a superseded record is kept under rejected/ so the number of Verifier dispatches stays visible
+    old = _load_or_empty(p["dispatch"])
+    if p["dispatch"].exists():
+        _set_aside(d, p["dispatch"], "dispatch", n)
     rec = {"schema": "cf-dispatch-1", "task_id": packet["task_id"], "attempt": n, "role": "verifier",
            "nonce": secrets.token_hex(16), "packet_sha256": file_sha(p["packet"]), "report_sha256": file_sha(p["report"]),
            "check_sha256": file_sha(p["check"]) if all_commands(packet) and p["check"].is_file() else None,
            "mutation_sha256": file_sha(p["mutation"]) if any_command(packet) and p["mutation"].is_file() else None,
            "issued_ts": round(time.time(), 3)}
-    p["dispatch"].write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8", newline="\n")
+    if claimed == "FAIL" or old.get("locked_outcome") == "FAIL" or any(_claimed(f) == "FAIL" for f in _rejected(d, n, "verdict")):
+        rec["locked_outcome"] = "FAIL"
+    with open(p["dispatch"], "x", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps(rec, indent=2) + "\n")
     return rec, []
 
 
@@ -893,13 +1432,15 @@ def resolve_run(d: Path, role: str, registry=None, home=None, agents=None) -> di
     bundle = cfcaps.required_bundle(reg, role, cls["categories"], haystack(d, base, cls), facts)
     agent = cfcaps.agent_for(role, cls["categories"], adhd=bool(facts.get("adhd_trigger")), variants=cfcaps.variants_of(bundle))
     blocked_by, caps_out = [], []
-    pre = d / "preflight.json"
+    pre, fresh_pf = d / "preflight.json", {}
     try:
         pf = _load(pre)
         if not pf.get("ok"):
             blocked_by.append("infrastructure preflight did not pass: " + "; ".join(pf.get("blocked_by", [])))
         if pf.get("registry_sha256") != reg["_sha256"] or pf.get("categories") != cls["categories"]:
             blocked_by.append("preflight.json is stale: it was made for another registry or classification")
+        else:
+            fresh_pf = {r.get("id"): r for r in pf.get("results", []) if isinstance(r, dict)}
     except (OSError, ValueError):
         blocked_by.append("no preflight.json; run `cf.py preflight` before any dispatch")
     for c in bundle:
@@ -925,16 +1466,25 @@ def resolve_run(d: Path, role: str, registry=None, home=None, agents=None) -> di
     blocked_by += manifest_errors
     for e in caps_out:
         e["evidence"]["configured"] = not manifest_errors and e.get("kind") == "skill" and e["state"] == "resolved"
-        e["evidence"]["status"] = cfcaps.LOAD_STATUS if e["evidence"]["configured"] else "not_configured"
+        e["evidence"]["status"] = cfcaps.LOAD_STATUS if e["evidence"]["configured"] else \
+            cfcaps.NO_PRELOAD_STATUS if e.get("kind") in ("builtin", "requirement") and e["state"] == "resolved" else "not_configured"
     if role == "planner" and facts.get("adhd_trigger"):
         nest = cfcaps.nested_agents_possible(agents, agent)
         if not nest["ok"]:
             blocked_by += [f"adhd: {x}" for x in nest["errors"]]
+    cats = cfcaps.expand(cls["categories"]) | set(cls["categories"])
+    infra = [{"id": c["id"], "name": c["name"], "kind": "infrastructure", "mandatory": c["mandatory"],
+              "resolved": bool(fresh_pf.get(c["id"], {}).get("applicable") and fresh_pf.get(c["id"], {}).get("ok"))}
+             for c in reg["capabilities"] if c["type"] == "infrastructure" and role in c.get("roles", []) and cats & set(c["categories"])]
     rec = {"schema": "cf-bundle-1", "task_id": base["task_id"], "role": role, "attempt": n, "categories": cls["categories"],
            "registry_sha256": reg["_sha256"], "agent": agent, "preload_manifest": cfcaps.preload_names(bundle),
            "requirements": [e["requirement"] for e in caps_out if e.get("requirement")],
-           "capabilities": caps_out, "blocked": bool(blocked_by), "blocked_by": blocked_by, "ts": round(time.time(), 3)}
-    _write_json(d / (f"bundle-{role}.json" if role == "planner" else f"bundle-{role}-a{n}.json"), rec)
+           "capabilities": caps_out, "infrastructure": infra,
+           "blocked": bool(blocked_by), "blocked_by": blocked_by, "ts": round(time.time(), 3)}
+    out = d / (f"bundle-{role}.json" if role == "planner" else f"bundle-{role}-a{n}.json")
+    first = _first_ts(_try(out) or {})
+    rec["first_ts"] = rec["ts"] if first is None else first
+    _write_json(out, rec)
     return rec
 
 
@@ -964,11 +1514,37 @@ def host_evidence(d: Path, role: str, attempt: int, log_text: str, occurrence: i
     runs = [r for r in cfcaps.parse_host_log(log_text) if r["agent"] == agent]
     if not runs:
         raise ValueError(f"the debug log shows no dispatch of {agent}")
-    run_ = runs[(occurrence or len(runs)) - 1]
+    # a dispatch already recorded for another attempt of this role is that attempt's evidence, never this one's
+    # the same dispatch: equal agent ids when both are known; otherwise the same opening log line (the id appears only once
+    # a dispatch completes). Across different log files a line number alone can collide: that is refused, never guessed.
+    records = [(f.name, h) for f in d.glob(f"host-evidence-{role}-a*.json")
+               if f.name != f"host-evidence-{role}-a{attempt}.json" and (h := _load_or_empty(f))]
+
+    def claimed_by(r):
+        for name, h in records:
+            ids = (r.get("agent_id"), h.get("agent_id"))
+            if (ids[0] == ids[1]) if all(ids) else r["line"] == h.get("log_line"):
+                return name
+        return None
+    if occurrence:
+        run_ = runs[occurrence - 1]
+        if claimed_by(run_):  # a line match without ids cannot be told from reuse: fail closed
+            raise ValueError(f"dispatch {occurrence} of {agent} is already recorded in {claimed_by(run_)}; if that "
+                             "was another log file, re-record the earlier attempt from a log that shows its agent id")
+    else:
+        free = [r for r in runs if not claimed_by(r)]
+        if not free:
+            raise ValueError(f"every dispatch of {agent} in the debug log is already recorded for another attempt "
+                             f"({', '.join(sorted({n for n, _ in records}))}); attempt {attempt} has no dispatch in this log")
+        if len(free) > 1:  # picking one would guess which attempt it belongs to
+            raise ValueError(f"the debug log shows {len(free)} unrecorded dispatches of {agent} (occurrences "
+                             f"{', '.join(str(runs.index(r) + 1) for r in free)}); pass --occurrence N for attempt {attempt}")
+        run_ = free[0]
+        occurrence = runs.index(run_) + 1
     want = sorted(bundle["preload_manifest"])
     seen = sorted(run_["skills"])
     rec = {"schema": "cf-host-evidence-1", "task_id": bundle["task_id"], "role": role, "attempt": attempt, "agent": agent,
-           "dispatches_seen": len(runs), "occurrence": occurrence or len(runs), "log_line": run_["line"],
+           "dispatches_seen": len(runs), "occurrence": occurrence, "log_line": run_["line"],
            "expected_preload": want, "preloaded_by_host": seen, "missing": sorted(set(want) - set(seen)),
            "unexpected": sorted(set(seen) - set(want)), "effective_model": run_["model"], "agent_id": run_["agent_id"],
            "source": "claude --debug-file: '[Agent: ...] Preloaded skill' and 'dispatching to ... model='"}
@@ -1289,7 +1865,7 @@ def lessons(runs, root, min_count: int = 2) -> dict:
             if mu.get("status") == "unavailable":
                 hit("mutation_unavailable", mu.get("reason", ""), task, f, mu.get("reason", ""))
             for r in items(mu, "criteria"):
-                if isinstance(r, dict) and r.get("discriminates") is False:
+                if isinstance(r, dict) and cfmutation.classify(r) == "non_discriminating":
                     hit("mutation_not_discriminating", r.get("command") or r.get("id"), task, f, f"criterion {r.get('id')}")
         for f in sorted(d.glob("bundle-*.json")):
             b = load(f)
@@ -1397,9 +1973,12 @@ def main(argv=None) -> int:
             criteria = json.loads(Path(_opt(rest, "--criteria")).read_text(encoding="utf-8"))
             d = runs.parent / task
             base, created = write_baseline(d, task, criteria)
+            if created and (snap := start_snapshot(Path.cwd())):
+                _write_json(d / "start-snapshot.json", snap)
             added = _append_event(runs, {"task_id": task, "event": "start", "criteria_sha256": base["criteria_sha256"]})
             print(json.dumps({"task_id": task, "dir": str(d), "runs": str(runs), "criteria_sha256": base["criteria_sha256"],
-                              **({} if added else {"skipped": "start already logged"})}))
+                              "commands": [{"id": c["id"], "command": c["command"]} for c in base["criteria"] if _has_cmd(c)],
+                              "notice": START_NOTICE, **({} if added else {"skipped": "start already logged"})}))
             return 0
         if cmd == "end":
             runs, outcome = Path(_opt(rest, "--runs")), rest[1]
@@ -1418,6 +1997,8 @@ def main(argv=None) -> int:
             if evidence:
                 event["evidence"] = evidence
             out = {"task_id": rest[0], "outcome": outcome, "warnings": []}
+            if evidence:
+                out.update({k: evidence[k] for k in ("verifier_dispatches", "rejected_verdicts", "mutation", "capability_summary")})
             if starts:
                 event["seconds"] = out["seconds"] = round(time.time() - min(starts), 1)
             else:
@@ -1513,7 +2094,8 @@ def main(argv=None) -> int:
             if errors:
                 return _fail(errors)
             print(json.dumps({"dispatch_file": str(_paths(Path(rest[0]), rec["attempt"])["dispatch"]), "attempt": rec["attempt"],
-                              "nonce": rec["nonce"], "instruction": "pass this nonce to the Verifier; it must echo it as `nonce` in its verdict"}))
+                              "nonce": rec["nonce"], **({"locked_outcome": rec["locked_outcome"]} if "locked_outcome" in rec else {}),
+                              "instruction": "pass this nonce to the Verifier; it must echo it as `nonce` in its verdict"}))
             return 0
         if cmd == "check":
             if not Path(rest[0]).is_dir():
@@ -1571,6 +2153,12 @@ def main(argv=None) -> int:
                 return _fail(["the JSON must be an object"])
             _write_json(dest, data)
             print(json.dumps({"saved": str(dest), "repaired_escapes": fixed != raw}))
+            return 0
+        if cmd == "capability-report":
+            if not Path(rest[0]).is_dir():
+                return _fail([f"{rest[0]} is not a directory"])
+            att = _opt(rest, "--attempt", None)
+            print(json.dumps(capability_report(Path(rest[0]), None if att is None else int(att)), indent=2))
             return 0
         if cmd == "host-evidence":
             d, role, attempt = Path(rest[0]), _opt(rest, "--role"), int(_opt(rest, "--attempt", 0))

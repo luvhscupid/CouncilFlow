@@ -58,7 +58,7 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("$ARGUMENTS", text)
         self.assertEqual(meta["disable-model-invocation"], "true")
         self.assertIn("${CLAUDE_SKILL_DIR}", text)
-        self.assertEqual(sorted(p.name for p in (PLUGIN / "skills").iterdir()), ["flow", "run"])  # flow = CouncilFlow 2.0
+        self.assertEqual(sorted(p.name for p in (PLUGIN / "skills").iterdir()), ["brief", "flow", "run"])  # flow = CouncilFlow 2.0
 
     def test_no_hardcoded_paths_or_global_config(self):
         for path in PLUGIN.rglob("*"):
@@ -66,8 +66,10 @@ class ManifestTests(unittest.TestCase):
                 text = path.read_text(encoding="utf-8")
                 self.assertNotIn("E:\\Saint", text, path)
                 self.assertNotIn("E:/Saint", text, path)
-        for name in ("hooks", "settings.json", ".mcp.json"):
+        for name in ("settings.json", ".mcp.json"):
             self.assertFalse((PLUGIN / name).exists(), name)
+        hooks = sorted(p.name for p in (PLUGIN / "hooks").iterdir() if p.name != "__pycache__")
+        self.assertEqual(hooks, ["hooks.json", "toollog.py"])  # tool-name log only (2.x); no other hook ships
 
 
 class AgentTests(unittest.TestCase):

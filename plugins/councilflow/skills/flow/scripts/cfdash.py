@@ -16,14 +16,17 @@ Units (kept apart on purpose):
 
 import argparse
 from dataclasses import dataclass, field
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import textwrap
+import threading
 import time
 import unicodedata
 
@@ -60,6 +63,14 @@ class State:
     stage: str = "plan"
     tokens_total: int | None = None                  # sum over dispatch events that carry tokens
     waiting: bool = False                            # log file missing
+    tools: list = field(default_factory=list)        # [(ts, agent, tool, ok)] from tool-log.jsonl (names only)
+    code: list = field(default_factory=list)         # [(path, flag, adds, dels)] changed since run start, newest first
+    diff_file: str | None = None
+    diff: list = field(default_factory=list)         # [(kind, text)] kind in + - @ ' ' for the newest file
+
+    @property
+    def activity(self) -> bool:
+        return bool(self.tools or self.code)
 
     @property
     def retry(self) -> bool:
@@ -491,17 +502,93 @@ def _progress(cv, y, s, t):
     cv.text(cv.w - 7, y, f"{s.progress:>4}%", base_color(s, t), True)
 
 
-def _feed(cv, y, s, now):
-    cv.text(1, y, "EVENT FEED", COL["dim"], True)
-    for i in range(11, cv.w - 1):
+def _head(cv, x, y, w, label, extra=""):
+    cv.text(x, y, label, COL["dim"], True)
+    cv.text(x + len(label) + 1, y, extra, COL["text"])
+    for i in range(x + len(label) + len(extra) + 2, x + w):
         cv.put(i, y, "─", (COL["faint"], False))
+
+
+def _feed(cv, y, s, now, x=1, w=None):
+    w = cv.w - 1 - x if w is None else w
+    _head(cv, x, y, w, "EVENT FEED")
     room = cv.h - y - 1
     for k, (ts, role, tone, text) in enumerate(s.feed[-room:] if room > 0 else []):
         c = COL[role] if tone == "info" else COL[tone]
         g = {"bad": "×", "warn": "!"}.get(tone, GLYPH[role])
-        cv.text(1, y + 1 + k, fmt_ts(ts) if ts is not None else "--:--:--", COL["dim"])
-        cv.put(10, y + 1 + k, g, (c, True))
-        cv.text(12, y + 1 + k, f"{role:<8} {text}", c, tone != "info", cv.w - 13)
+        cv.text(x, y + 1 + k, fmt_ts(ts) if ts is not None else "--:--:--", COL["dim"])
+        cv.put(x + 9, y + 1 + k, g, (c, True))
+        cv.text(x + 11, y + 1 + k, f"{role:<8} {text}", c, tone != "info", w - 11)
+
+
+def _role_of(agent):
+    return next((r for r in ROLES[:3] if r in str(agent)), "lead")
+
+
+def _tools(cv, x, y, w, s):
+    """Per-tool counts (bars) plus the latest calls. Names only: the hook never records tool inputs."""
+    _head(cv, x, y, w, "TOOLS", f"{len(s.tools)} calls")
+    if not s.tools:
+        return cv.text(x, y + 1, "no tool-log.jsonl for this run", COL["dim"], False, w)
+    n: dict = {}
+    for _, _, tool, _ in s.tools:
+        n[tool] = n.get(tool, 0) + 1
+    top = sorted(n.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+    for k, (tool, c) in enumerate(top):
+        bw = max(1, (w - 18) * c // top[0][1])
+        cv.text(x, y + 1 + k, fit(clean(tool), 12), COL["text"])
+        cv.text(x + 13, y + 1 + k, "█" * bw, COL["lead"])
+        cv.text(x + 14 + bw, y + 1 + k, str(c), COL["dim"])
+    yy = y + 2 + len(top)
+    for k, (ts, agent, tool, ok) in enumerate(s.tools[-3:]):
+        r = _role_of(agent)
+        cv.text(x, yy + k, fmt_ts(ts) if ts is not None else "--:--:--", COL["dim"])
+        cv.put(x + 9, yy + k, "✓" if ok else "×", (COL["ok"] if ok else COL["bad"], True))
+        cv.text(x + 11, yy + k, f"{r:<8} {clean(tool)}", COL[r], False, w - 11)
+    return None
+
+
+def _code(cv, x, y, w, s, t):
+    """Files changed since run start, then the live diff of the newest one (read-only git)."""
+    _head(cv, x, y, w, "CODE", f"{len(s.code)} files touched")
+    if not s.code:
+        return cv.text(x, y + 1, "no changes since run start", COL["dim"], False, w)
+    room = cv.h - y - 1
+    nf = min(len(s.code), 5, max(1, room // 3))
+    for k, (path, flag, a, d) in enumerate(s.code[:nf]):
+        cv.text(x, y + 1 + k, flag, COL["warn"] if flag == "?" else COL["lead"], True)
+        cv.text(x + 2, y + 1 + k, f"+{a} -{d}", COL["dim"])
+        cv.text(x + 12, y + 1 + k, path[-(w - 12):] if len(path) > w - 12 else path, COL["white"] if k == 0 else COL["text"])
+    yy = y + 2 + nf
+    if s.diff_file:
+        cv.text(x, yy, "▸ " + s.diff_file[-(w - 2):], COL["worker"], True)
+        yy += 1
+        pulse = int(t * 3) % 2 == 0
+        room = cv.h - yy
+        for k, (kind, text) in enumerate(s.diff[-room:] if room > 0 else []):
+            col = {"+": COL["ok"], "-": COL["bad"], "@": COL["dim"]}.get(kind, COL["text"])
+            cv.text(x, yy + k, kind if kind != "@" else "·", col, True)
+            cv.text(x + 2, yy + k, text, col, False, w - 2)
+        if pulse and s.diff:
+            cv.put(x, yy + min(len(s.diff), room) - 1, "█", (COL["white"], True))
+    return None
+
+
+def _live(cv, s, now, t, y):
+    """Tools + code layout: slim strip instead of the big core, stats in one line, two columns below."""
+    w = cv.w
+    draw_strip(cv, 1, y, w - 2, s, t)
+    p = {k: v for k, v, _ in _panel(s, now)}
+    cv.text(1, y + 3, f"{p['task']} · attempt {s.attempt} · {p['outcome']} · {p['elapsed']} · {p['stage']} · tok {p['tokens'].split(' ')[0]}",
+            COL["text"], False, w - 2)
+    _progress(cv, y + 4, s, t)
+    _nodes(cv, y + 6, s, now, t)
+    y += 12
+    lw = (w - 3) * 55 // 100
+    rx = lw + 3
+    _code(cv, 1, y, lw, s, t)
+    _tools(cv, rx, y, w - rx - 1, s)
+    _feed(cv, y + 11, s, now, rx, w - rx - 1)
 
 
 def _empty(cv, s):
@@ -521,6 +608,8 @@ def _full(cv, s, now, t):
     for k, ln in enumerate(obj):
         cv.text(11, y + k, ln, COL["text"] if s.objective else COL["dim"])
     y += len(obj) + 1
+    if s.activity and h >= 34:
+        return _live(cv, s, now, t, y)
     core_h = min(14, h - y - 12)
     if core_h >= 5:
         cw = w * 52 // 100
@@ -533,9 +622,14 @@ def _full(cv, s, now, t):
         cv.text(1, y, f"{s.task_id} · attempt {s.attempt} · {s.outcome or 'in progress'}", COL["text"], False, w - 2)
         y += 1
     _progress(cv, y, s, t)
-    y += 2
+    _nodes(cv, y + 2, s, now, t)
+    _feed(cv, y + 8, s, now)
+
+
+def _nodes(cv, y, s, now, t):
+    w = cv.w
     cw = (w - 2) // 5
-    nodes = [("lead", "LEAD", 0), ("planner", "PLANNER", 1), ("worker", "WORKER", 2), ("verifier", "VERIFIER", 3), ("lead", "LEAD", 4)]
+    nodes =[("lead", "LEAD", 0), ("planner", "PLANNER", 1), ("worker", "WORKER", 2), ("verifier", "VERIFIER", 3), ("lead", "LEAD", 4)]
     act_i = {"planner": 1, "worker": 2, "verifier": 3}.get(s.active, 4 if s.active == "lead" else -1)
     m = mode_of(s)
     for r, name, i in nodes:
@@ -561,7 +655,6 @@ def _full(cv, s, now, t):
             cv.text(x, y + 1 + k, line, c if line != "not logged" else COL["dim"], False, cw - 1)
         if active:
             cv.text(x, y + 4, fit(f"▸ inferred +{fmt_dur(now - s.active_since)}" if s.active_since is not None else "▸ inferred", cw - 1), c, True)
-    _feed(cv, y + 6, s, now)
 
 
 def _compact(cv, s, now, t):
@@ -672,6 +765,128 @@ def diff_frame(prev_lines, new_lines, full=False):
     return head + "".join(f"\x1b[{i + 1};1H{new_lines[i]}\x1b[0m\x1b[K" for i in rows)
 
 
+def _safe_task(task_id):
+    tid = str(task_id)
+    return None if not tid or tid in (".", "..") or any(c in tid for c in "/\\\0") else tid
+
+
+def read_tools(log_dir, task_id, limit=400):
+    """Last `limit` entries of <log_dir>/<task>/tool-log.jsonl as (ts, agent, tool, ok); [] when absent."""
+    tid = _safe_task(task_id)
+    if tid is None:
+        return []
+    try:
+        with open(Path(log_dir) / tid / "tool-log.jsonl", "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - (1 << 20)))
+            raw = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return []
+    out = []
+    for ln in raw[-limit:]:
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and isinstance(e.get("tool"), str):
+            out.append((_num(e.get("ts")), clean(e.get("agent", "")), e["tool"], e.get("ok") is not False))
+    return out
+
+
+def _git(cwd, *args):
+    try:
+        r = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=str(cwd), capture_output=True, timeout=5,
+                           env=dict(os.environ, GIT_OPTIONAL_LOCKS="0"))   # read-only: never take the index lock
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+
+
+def _sha(path):
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def probe_code(log_dir, task_id, max_files=60):
+    """Files changed since the run started + the newest file's diff: (code, diff_file, diff). Read-only git.
+    Files already dirty at start (start-snapshot.json) with an unchanged hash are not this run's work."""
+    root = (_git(log_dir, "rev-parse", "--show-toplevel") or "").strip()
+    tid = _safe_task(task_id)
+    if not root or tid is None:
+        return [], None, []
+    try:
+        snap = json.loads((Path(log_dir) / tid / "start-snapshot.json").read_text(encoding="utf-8")).get("files")
+    except (OSError, ValueError, AttributeError):
+        snap = None
+    if not isinstance(snap, dict):                     # no start snapshot: this run's changes cannot be told apart
+        return [], None, []
+    toks = (_git(root, "status", "--porcelain", "-z", "-uall") or "").split("\0")
+    rows, i = [], 0
+    while i < len(toks):
+        e = toks[i]
+        i += 1
+        if len(e) < 4:
+            continue
+        if e[0] in "RC":
+            i += 1                                     # skip the rename/copy source path
+        path = e[3:]
+        if path.startswith(".councilflow/") or (path in snap and snap[path] == _sha(Path(root) / path)):
+            continue
+        try:
+            rows.append((os.stat(Path(root) / path).st_mtime, path, "?" if e[:2] == "??" else "M"))
+        except OSError:
+            rows.append((0.0, path, "D"))
+    rows = sorted(rows, reverse=True)[:max_files]
+    stat = {}
+    for ln in (_git(root, "diff", "HEAD", "--numstat") or "").splitlines():
+        a, _, rest = ln.partition("\t")
+        d, _, p = rest.partition("\t")
+        stat[p] = (int(a) if a.isdigit() else 0, int(d) if d.isdigit() else 0)
+
+    def count(p, fl):
+        if fl != "?":
+            return stat.get(p, (0, 0))
+        try:
+            return sum(1 for _ in open(Path(root) / p, "rb")), 0
+        except OSError:
+            return 0, 0
+    code = [(clean(p), fl, *count(p, fl)) for _, p, fl in rows]
+    if not rows:
+        return code, None, []
+    top, fl = rows[0][1], rows[0][2]
+    if fl == "?":
+        try:
+            body = (Path(root) / top).read_text(encoding="utf-8", errors="replace").splitlines()[-30:]
+        except OSError:
+            body = []
+        return code, clean(top), [("+", clean(x)) for x in body]
+    d = [x for x in (_git(root, "diff", "HEAD", "-U1", "--", top) or "").splitlines()[4:] if x and x[0] in "+- @"]
+    return code, clean(top), [("@" if x[:1] == "@" else x[0], clean(x[1:])) for x in d[-60:]]
+
+
+class Probe:
+    """Background refresh of tool-log + code state so slow git calls never stall the animation."""
+
+    def __init__(self, log_dir):
+        self.log_dir, self.task, self.data = log_dir, None, ([], [], None, [])
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _loop(self):
+        while True:
+            if self.task is not None:
+                try:
+                    self.data = (read_tools(self.log_dir, self.task), *probe_code(self.log_dir, self.task))
+                except Exception:                      # shortcut: a probe failure just keeps the last good data
+                    pass
+            time.sleep(1.5)
+
+
+def apply_activity(st, data):
+    st.tools, st.code, st.diff_file, st.diff = data
+
+
 def build_state(tailer):
     probe = reduce_events(tailer.events)
     obj = find_objective(Path(tailer.path).parent, probe.task_id) if probe.task_id else None
@@ -684,6 +899,7 @@ def run_live(args, color, reduced):
     if os.name == "nt":
         os.system("")  # enable VT processing on Windows consoles
     out, tailer = sys.stdout, Tailer(args.log)
+    probe = Probe(Path(args.log).parent)
     prev = size = state = done_at = None
     t0 = time.monotonic()
     try:
@@ -695,6 +911,8 @@ def run_live(args, color, reduced):
             w, h = max(1, cols - 1), max(1, rows)  # one spare column so the last column never autowraps
             if tailer.poll() or state is None:
                 state = build_state(tailer)
+            probe.task = state.task_id
+            apply_activity(state, probe.data)
             if state.outcome is not None and not args.follow and done_at is None:
                 done_at, t0 = tick, tick  # completion animation restarts the ambient clock (burst begins at 0)
             lines = compose(state, time.time(), tick - t0, w, h, color, reduced)
@@ -745,7 +963,11 @@ def main(argv=None) -> int:
         cols = os.get_terminal_size().columns
     except OSError:
         cols = 100
-    lines = compose(build_state(tailer), time.time(), 0.0, args.width or cols, args.height or 40, color, reduced)
+    state = build_state(tailer)
+    if state.task_id:
+        log_dir = Path(args.log).parent
+        apply_activity(state, (read_tools(log_dir, state.task_id), *probe_code(log_dir, state.task_id)))
+    lines = compose(state, time.time(), 0.0, args.width or cols, args.height or 40, color, reduced)
     while lines and not lines[-1]:
         lines.pop()
     print("\n".join(lines))
