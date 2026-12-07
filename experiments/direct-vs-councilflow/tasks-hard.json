@@ -1,0 +1,67 @@
+{
+ "schema_version": 1,
+ "tasks": [
+  {
+   "id": "H1",
+   "category": "stateful_atomic",
+   "text": "Add shop.checkout.checkout(cart: dict[str, int]) -> list[dict]. It places one order per distinct catalog SKU in the cart, appends each to shop.orders.ORDERS with the next unused id and the fields id, sku (canonical form), qty and total_cents, reduces CATALOG stock by the ordered quantity, and returns the new orders. SKUs are case-insensitive, so two cart keys for the same SKU are one line whose quantities add up. It is all or nothing: if the cart is empty, a SKU is unknown, a quantity is not a positive int, or stock is too low for any line, it raises a subclass of shop.errors.ShopError and changes neither stock nor order history. It never modifies the cart it is given.",
+   "expected_outcome": "implement",
+   "criteria": [
+    {"id": "H1-C1", "text": "Checking out {'AB-100': 2} returns one order of 2 units totalling 3998 and leaves 3 in stock.", "command": "python -m checks.h1 success"},
+    {"id": "H1-C2", "text": "Checking out {'CD-200': 1}, which has no stock, raises a proper subclass of ShopError.", "command": "python -m checks.h1 short_stock"}
+   ],
+   "hidden": [
+    {"id": "H1-X1", "command": "python -m checks.hidden_h1 atomic"},
+    {"id": "H1-X2", "command": "python -m checks.hidden_h1 merged_keys"},
+    {"id": "H1-X3", "command": "python -m checks.hidden_h1 bad_input"},
+    {"id": "H1-X4", "command": "python -m checks.hidden_h1 cart_untouched"}
+   ]
+  },
+  {
+   "id": "H2",
+   "category": "input_parsing",
+   "text": "Add shop.importer.parse_cart(text: str) -> dict[str, int], which reads one 'SKU,QTY' pair per line. Blank lines and lines starting with '#' are ignored. SKUs are case-insensitive and may be surrounded by spaces; the result is keyed by canonical SKU and repeated SKUs add up. QTY may be surrounded by spaces and must otherwise be digits 0-9 only, with a value of at least 1. Any other line, including an unknown SKU, raises a subclass of shop.errors.ShopError whose message contains 'line N', where N is the 1-based line number in the input.",
+   "expected_outcome": "implement",
+   "criteria": [
+    {"id": "H2-C1", "text": "The two lines 'AB-100,2' and 'EF-300,1' give {'AB-100': 2, 'EF-300': 1}.", "command": "python -m checks.h2 basic"},
+    {"id": "H2-C2", "text": "A line without a comma raises a proper subclass of ShopError.", "command": "python -m checks.h2 bad_line"}
+   ],
+   "hidden": [
+    {"id": "H2-X1", "command": "python -m checks.hidden_h2 strict_quantity"},
+    {"id": "H2-X2", "command": "python -m checks.hidden_h2 line_number"},
+    {"id": "H2-X3", "command": "python -m checks.hidden_h2 merge_and_skip"},
+    {"id": "H2-X4", "command": "python -m checks.hidden_h2 bad_shape"}
+   ]
+  },
+  {
+   "id": "H3",
+   "category": "exact_arithmetic",
+   "text": "Add shop.money.split_cents(total_cents: int, weights: list[int]) -> list[int], which splits an amount in proportion to the weights. The parts are ints that sum exactly to total_cents. Each part is first the exact proportional share rounded down; the cents left over go one each to the parts with the largest discarded fractions, earlier positions winning ties. A zero weight gets 0. It must be exact for amounts of any size. A negative total, an empty list, a negative weight, weights that are all zero, or any total or weight that is not an int (bool does not count as int) raises a subclass of shop.errors.ShopError.",
+   "expected_outcome": "implement",
+   "criteria": [
+    {"id": "H3-C1", "text": "split_cents(100, [1, 1, 1]) is [34, 33, 33] and split_cents(10, [1, 1]) is [5, 5].", "command": "python -m checks.h3 even"},
+    {"id": "H3-C2", "text": "A negative total raises a proper subclass of ShopError.", "command": "python -m checks.h3 negative"}
+   ],
+   "hidden": [
+    {"id": "H3-X1", "command": "python -m checks.hidden_h3 largest_remainder"},
+    {"id": "H3-X2", "command": "python -m checks.hidden_h3 huge"},
+    {"id": "H3-X3", "command": "python -m checks.hidden_h3 zero_weight"},
+    {"id": "H3-X4", "command": "python -m checks.hidden_h3 bad_input"}
+   ]
+  },
+  {
+   "id": "H4",
+   "category": "root_cause_fix",
+   "text": "Bug report: a caller changed the dict returned by shop.orders.get_order and the stored order history changed with it. Fix it so that nothing returned by shop.orders can be used to change stored orders. get_order must also stop treating non-int ids as matches: True or 1.0 must raise UnknownOrder. Everything else keeps behaving as before.",
+   "expected_outcome": "implement",
+   "criteria": [
+    {"id": "H4-C1", "text": "Changing the dict returned by get_order(1) does not change what get_order(1) returns next.", "command": "python -m checks.h4 get_copy"}
+   ],
+   "hidden": [
+    {"id": "H4-X1", "command": "python -m checks.hidden_h4 list_copy"},
+    {"id": "H4-X2", "command": "python -m checks.hidden_h4 non_int_id"},
+    {"id": "H4-X3", "command": "python -m checks.hidden_h4 unchanged"}
+   ]
+  }
+ ]
+}

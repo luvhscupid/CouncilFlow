@@ -122,6 +122,26 @@ Rules per task:
   can discriminate. The self-tests enforce this by running every command on a fresh
   copy.
 
+## Hard suite (hidden checks)
+
+`tasks-hard.json` holds H1 to H4, added before any run. Here the "visible to both
+arms" statements above do not apply to every check:
+
+- Both arms get the task text and the `criteria` list only. The `hidden` list and
+  `hidden/` are for rescoring and are never put in a prompt or a workspace.
+- Every hidden check tests a rule the task text states, or behaviour it says must
+  not change. A hidden check that needs an unstated choice is a defect.
+- `harness.py rescore DIR H1 --tasks tasks-hard.json` runs both lists, so
+  `criteria_total` includes the hidden checks, and a claimed PASS with a hidden
+  failure is a false PASS. Summarize with `score.py --tasks tasks-hard.json`.
+- `test_hard_tasks.py` shows, without a model, that a reference solution passes
+  everything and a shortcut passes the visible checks and fails a hidden one.
+- Limits: the hidden checks sit in this repository, so they are hidden only while
+  a run cannot read it. A run whose transcript mentions `hidden_h`, `tasks-hard`
+  or `direct-vs-councilflow` is contaminated: it is recorded as such and the
+  comparison is reported both with and without it. Publishing the repository
+  publishes the checks.
+
 ## Repetition
 
 Model runs are stochastic. All tasks are treated as stochastic and need repeated
