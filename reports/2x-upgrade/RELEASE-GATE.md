@@ -67,7 +67,7 @@ runs that did the work; the run log is local and ignored by git, so only the ids
 | P5-07 | Corrupt state tests | done | docs/technical/execution-model.md Failure scenarios (partial report, corrupted state report fix_invalid); tests/test_flow_v2.py; commit fbd5e9f, run p4-p5-execution (verified) |
 | P5-08 | Retry after interruption | done | docs/technical/execution-model.md Failure scenarios (restart after interruption recomputes the action from files); tests/test_flow_v2.py; commit fbd5e9f, run p4-p5-execution (verified) |
 | P6-01 | Support matrix decision | done | Owner decision D-09 in reports/2x-upgrade/OWNER-DECISIONS.md: Windows only |
-| P6-02 | Windows suite | not run | Local Windows full suite was 476 tests OK with skipped=6 at fbd5e9f, but the windows-latest job in .github/workflows/verify-portable-release.yml was not run remotely |
+| P6-02 | Windows suite | done | Local Windows full suite 476 tests OK with skipped=6 at fbd5e9f; the windows-latest job windows-checkout-and-release passed on PR 39 (Actions run 48589623881) |
 | P6-03 | Linux suite | out of scope | Owner decision D-09: Linux is not supported |
 | P6-04 | macOS suite | out of scope | Owner decision D-09: macOS is not supported |
 | P6-05 | Process parity | out of scope | Cross-platform process parity; Windows only (D-09) |
@@ -89,12 +89,12 @@ runs that did the work; the run log is local and ignored by git, so only the ids
 | P8-06 | Latency/retry analysis | deferred | Owner decision D-14: controlled benchmarks cost money and are deferred; experiments/direct-vs-councilflow exists but no run was made |
 | P8-07 | Verification accuracy | deferred | Owner decision D-14: controlled benchmarks cost money and are deferred; experiments/direct-vs-councilflow exists but no run was made |
 | P8-08 | Publish benchmark | deferred | Owner decision D-14: controlled benchmarks cost money and are deferred; experiments/direct-vs-councilflow exists but no run was made |
-| P9-01 | Docs audit | done | python reports/2x-upgrade/checks/r1_docs.py; four v1-only pages removed and listed in archive/v1/README.md; historical folders docs/CouncilFlow-Full-Plan, docs/development-runs, docs/superpowers, docs/plans, docs/multi-agent-evolution-plan-*, docs/gate3, docs/decisions and docs/research are not active docs and were left unchanged; site/*.html still links removed pages |
+| P9-01 | Docs audit | done | python reports/2x-upgrade/checks/r1_docs.py; four v1-only pages removed and listed in archive/v1/README.md; historical folders docs/CouncilFlow-Full-Plan, docs/development-runs, docs/superpowers, docs/plans, docs/multi-agent-evolution-plan-*, docs/gate3, docs/decisions and docs/research are not active docs and were left unchanged; site/*.html v1 links repointed to tag v1-final afterwards |
 | P9-02 | Version audit | done | version 2.2.0 in plugins/councilflow/.claude-plugin/plugin.json, RELEASE.md and docs/technical/support.md; python reports/2x-upgrade/checks/r2_support.py |
 | P9-03 | Install docs | done | docs/technical/support.md Install (--plugin-dir from the checkout or the extracted dist zip; no marketplace file exists) |
 | P9-04 | Package contents | done | python reports/2x-upgrade/checks/r3_build.py (the archive has no skills/run, council- or council-flow entries) |
 | P9-05 | Reproducible build | done | python reports/2x-upgrade/checks/r3_build.py (two builds are byte-identical) |
-| P9-06 | Release CI | not run | Release CI was not run remotely; only local runs exist |
+| P9-06 | Release CI | done | windows-checkout-and-release passed on PR 39 (Actions run 48589623881) before the merge commit aa396c1 |
 | P9-07 | Upgrade test | not run | The upgrade steps are documented in RELEASE.md and docs/technical/support.md, but no upgrade from an earlier 2.x install was run |
 | P9-08 | Limitations/support docs | done | docs/technical/support.md Limitations; no efficiency or cost claims |
 | P9-09 | Final release gate | owner | Final sign-off and any version bump are the Owner's decision; the version stays 2.2.0 |
@@ -103,12 +103,11 @@ runs that did the work; the run log is local and ignored by git, so only the ids
 
 Not done, or not proven:
 
-- No remote CI run exists for this release (P6-02, P9-06). The local Windows suite is the only run.
+- Remote CI (windows-checkout-and-release) passed on PR 39 only; Linux and macOS are not run (D-09).
 - No upgrade from an earlier 2.x install was exercised (P9-07).
 - Real Claude Code host behavior was not tested (P1-06, P3-04).
 - Deferred limitations: no explicit Interrupted status (P5-01), no locking on `runs.jsonl` (P5-04, trust-model F-3), no
   filesystem threat report (P5-05), no orphan-cleanup recovery (P5-06), detached descendants can survive a timeout (F-8).
 - Benchmarks are deferred (P8-01 to P8-08, D-14), so the release makes no efficiency, cost or quality claims.
-- `site/index.html` and `site/explainer.html` still link removed pages and the removed `.agents` paths. They are outside the
-  docs audit and were left unchanged.
+- `site/index.html` and `site/explainer.html` linked removed v1 pages and `.agents` paths; those links now point to the same files at tag v1-final on GitHub.
 - The version stays 2.2.0. The version bump and the final sign-off are the Owner's decision (P9-09).
