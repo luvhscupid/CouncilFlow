@@ -76,6 +76,6 @@ exercised.
 - A command that detaches a descendant process can outlive a timeout (F-8).
 - Whether a skill was loaded or applied depends on host evidence and the Verifier's judgement; the
   plugin cannot prove either.
-- No remote CI run backs this release, and no benchmark has been run (Owner decision D-14). The
+- Remote CI covers Windows only (windows-latest), and no benchmark has been run (Owner decision D-14). The
   repository makes no efficiency, cost or quality claims for 2.x.
 - Codex support for 2.x is not implemented or tested.
