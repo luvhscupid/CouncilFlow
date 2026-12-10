@@ -97,7 +97,7 @@ runs that did the work; the run log is local and ignored by git, so only the ids
 | P9-06 | Release CI | done | windows-checkout-and-release passed on PR 39 (Actions run 48589623881) before the merge commit aa396c1 |
 | P9-07 | Upgrade test | not run | The upgrade steps are documented in RELEASE.md and docs/technical/support.md, but no upgrade from an earlier 2.x install was run |
 | P9-08 | Limitations/support docs | done | docs/technical/support.md Limitations; no efficiency or cost claims |
-| P9-09 | Final release gate | owner | Final sign-off and any version bump are the Owner's decision; the version stays 2.2.0 |
+| P9-09 | Final release gate | done | Owner signed off on 2026-12-10 after PR 39 and PR 40 merged with Windows CI passing; no version bump was requested, so the version stays 2.2.0 |
 
 ## Open items
 
@@ -110,4 +110,4 @@ Not done, or not proven:
   filesystem threat report (P5-05), no orphan-cleanup recovery (P5-06), detached descendants can survive a timeout (F-8).
 - Benchmarks are deferred (P8-01 to P8-08, D-14), so the release makes no efficiency, cost or quality claims.
 - `site/index.html` and `site/explainer.html` linked removed v1 pages and `.agents` paths; those links now point to the same files at tag v1-final on GitHub.
-- The version stays 2.2.0. The version bump and the final sign-off are the Owner's decision (P9-09).
+- The Owner signed off on 2026-12-10 (P9-09). No version bump was requested; the version stays 2.2.0.
