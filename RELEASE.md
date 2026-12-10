@@ -92,3 +92,20 @@ authenticated: anyone who can edit the run directory can bypass the checks.
 v1 release notes, the Gate 3 run history and the Round 6 correction package were
 removed from this file. They remain in git history at tag `v1-final`;
 `archive/v1/README.md` says how to retrieve them. v1 is unsupported.
+
+## Upgrade
+
+This section covers moving from an earlier 2.x install to 2.2.0. The version stays 2.2.0: a version
+bump is an Owner decision, not part of this change. Install and platform details are in
+[docs/technical/support.md](docs/technical/support.md).
+
+- **`/councilflow:run` was removed.** It was the v1 command; the v1 archive is at git tag `v1-final`
+  (see `archive/v1/README.md`). Use `/councilflow:flow`.
+- **Reload the plugin.** If you loaded it with `--plugin-dir`, pull this checkout, or extract the new
+  `dist/councilflow-claude-plugin.zip` over the old directory, and restart Claude Code.
+- **Finished runs.** Run directories of finished runs need not stay readable by a newer `cf.py`
+  (Owner decision D-13).
+- **Criterion `timeout`.** The optional integer `timeout` key (1 to 3600 seconds, default 120) is
+  additive. Criteria without it behave as before.
+- **Capability registries.** A custom registry written for 2.1 needs `observation` and
+  `application` on every entry; see the capability registry paragraph above.

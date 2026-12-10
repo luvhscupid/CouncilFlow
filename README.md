@@ -53,7 +53,7 @@ claude --plugin-dir plugins/councilflow        # from this checkout, current ses
 
 In another repository: extract `dist/councilflow-claude-plugin.zip`, start Claude Code
 there with `claude --plugin-dir <that directory>`, then run `/councilflow:flow <task>`.
-Details: [Claude Code plugin](docs/technical/claude-code-plugin.md).
+Details: [Support, install and upgrade](docs/technical/support.md).
 
 ## Start here
 
