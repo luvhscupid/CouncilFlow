@@ -242,7 +242,10 @@ class JournalTests(unittest.TestCase):
             return local.verify_run(local_run, self.root)["integrity_status"]
 
         if hasattr(os, "symlink"):
-            (self.root / "link.bin").symlink_to(regular)
+            try:
+                (self.root / "link.bin").symlink_to(regular)
+            except OSError as exc:
+                self.skipTest(f"no symlink privilege on this host: {exc}")
             self.assertEqual(verify_unsafe_path("link.bin"), "BLOCKED" if SAFE_DESCRIPTOR_READS else "UNVERIFIED")
         if hasattr(os, "mkfifo"):
             os.mkfifo(self.root / "pipe.bin")

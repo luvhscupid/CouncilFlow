@@ -1,45 +1,28 @@
-# Codebase Memory context
+# Codebase Memory in 2.x
 
-Before the Planner runs, the Manager can use the existing DeusData Codebase Memory MCP for
-navigation in existing projects, when its tools are available.
+Codebase Memory is an optional MCP server that gives a graph view of a repository. The 2.x plugin
+does not install or configure it. Where it is available, some roles can use it for navigation.
 
-## How it is used
+## Where it is used
 
-1. The Manager first inspects local content. An empty directory, or one containing only
-   CouncilFlow installation files, makes **zero** MCP calls.
-2. Once meaningful source exists, the Manager identifies the exact project, initializes a useful
-   missing index, checks freshness, and retrieves task-relevant symbols, files and dependencies.
-3. After implementation and any rework, the Manager updates the index once the Worker stops
-   editing.
-4. Source reads cover critical code, uncertain freshness and index gaps.
+- The Planner agents (`agents/flow-planner.md`, `agents/flow-planner-adhd.md`) are told to use
+  Codebase Memory first (`index_status`, then `search_graph`, `get_code_snippet` and `trace_path`),
+  then confirm each fact they put in a packet against the real file with Read or Grep, because the
+  graph can be stale.
+- The Worker and Verifier agents list `search_graph` and `get_code_snippet` among their tools. The
+  Verifier agents also list `detect_changes`.
+- If the server is missing or unreachable, the roles fall back to Grep and Read and say so.
 
 ## Limits
 
-- Codebase Memory is optional and separately configured. CouncilFlow does not install or
-  reconfigure it.
-- CouncilFlow adds no memory engine, manifest, database, API key or manual initialization step.
-- If the tools are missing or a configured server cannot be reached, the Manager falls back to
-  ordinary repository inspection. Live MCP use is then reported as **UNVERIFIED**.
-- Graph findings support navigation only. Independent Tester, Reviewer and final Planner checks
-  still decide acceptance.
+- It is optional and separately configured. CouncilFlow adds no memory engine, database, API key or
+  manual initialization step.
+- Graph results support navigation only. The Verifier's verdict rests on the criteria and the run
+  evidence, not on graph output.
+- Whether a role called the tools is recorded by the tool-log hook (`hooks/toollog.py`) as a tool
+  name only. `cf.py capability-report` marks Codebase Memory `observed` only from a successful logged
+  call by that role in that attempt. That log is an editable local file; see the
+  [trust model](trust-model.md).
 
-## Reference and checks
-
-The lifecycle reference is
-[`codebase-memory.md`](../../.agents/skills/council-flow/references/codebase-memory.md). It ships
-inside the complete skill folder copied during installation. No extra skill or registration is
-needed.
-
-Focused static instruction checks:
-
-```sh
-python -m unittest discover -s tests -p test_codebase_memory_integration.py -v
-```
-
-Full suite:
-
-```sh
-python -m unittest discover -s tests -v
-```
-
-These checks do not establish native invocation or live MCP behavior.
+The v1 Manager lifecycle that earlier versions of this page described is archived at git tag
+`v1-final` (see [archive/v1/README.md](../../archive/v1/README.md)).

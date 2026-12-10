@@ -7,8 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SPDX = {"MIT License": "MIT"}
-SECTION_NEEDS = ("/councilflow:flow", "dist/councilflow-claude-plugin.zip", "tools/build_claude_plugin.py",
-                 "$council-flow", "dist/council-flow.zip")
+SECTION_NEEDS = ("/councilflow:flow", "dist/councilflow-claude-plugin.zip", "tools/build_claude_plugin.py")
 
 
 def sections(release_text: str) -> list[tuple[str, str]]:
@@ -51,9 +50,10 @@ class ReleaseContractFilesTests(unittest.TestCase):
     def test_the_manifest_license_is_mit(self):
         self.assertEqual(self.manifest["license"], "MIT")
 
-    def test_the_old_v1_section_is_labelled_frozen_legacy(self):
-        v1 = next(h for h, _ in sections(self.release) if "Codex-native release candidate" in h)
-        self.assertIn("frozen legacy", v1)
+    def test_the_section_after_the_contract_points_to_the_v1_archive(self):
+        heading, body = sections(self.release)[1]
+        self.assertIn("Archived v1", heading)
+        self.assertIn("v1-final", body)
 
 
 class ReleaseContractMutationTests(unittest.TestCase):

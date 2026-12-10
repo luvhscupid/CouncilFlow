@@ -641,15 +641,22 @@ class RouterTests(unittest.TestCase):
         import sys
         from unittest import mock
         with mock.patch.dict(sys.modules, {"semantic_router": None}):
-            with self.assertRaisesRegex(ValueError, "--engine v1-lexical"):
+            with self.assertRaisesRegex(ValueError, "semantic-router/fastembed not installed"):
                 cfcaps.route_aurelio("small bug fix", {})
 
-    def test_fallback_to_the_v1_router_is_explicit_and_recorded(self):
-        r = cf.route("small bug fix", engine="v1-lexical")
-        self.assertEqual((r["engine"], r["fallback"], r["route"]), ("v1-lexical", True, "simple_change"))
-        with self.assertRaises(ValueError):
-            cf.route("small bug fix", engine="telepathy")
 
+class RouteEngineTests(unittest.TestCase):
+    """No engine other than Aurelio exists, so a retired or unknown name is an error, never a fallback."""
+
+    def test_any_engine_but_aurelio_is_rejected(self):
+        for engine in ("v1-lexical", "telepathy"):
+            with self.assertRaisesRegex(ValueError, "unknown routing engine"):
+                cf.route("small bug fix", engine=engine)
+
+    def test_the_cli_rejects_a_retired_engine(self):
+        code, _, err = run("route", "small bug fix", "--engine", "v1-lexical")
+        self.assertNotEqual(code, 0)
+        self.assertIn("unknown routing engine", err)
 
 
 class RouteEvidenceTests(CapCase):
@@ -660,7 +667,7 @@ class RouteEvidenceTests(CapCase):
         self.assertEqual(cf.stage3_errors(self.dir, 1, packet, verdict, self.reg), [])
         packet["route"] = {"engine": "something-else"}
         self.assertIn("not decided by the Aurelio router", " ".join(cf.stage3_errors(self.dir, 1, packet, verdict, self.reg)))
-        packet["route"] = {"engine": "v1-lexical", "fallback": True}
+        packet["route"] = {"engine": "fallback-engine", "fallback": True}
         self.assertEqual(cf.stage3_errors(self.dir, 1, packet, verdict, self.reg), [])  # explicit fallback is allowed, and visible
 
     def test_completion_evidence_names_the_router_engine_and_fallback(self):

@@ -42,6 +42,14 @@ class FreshCopyTests(ExecCase):
         row = {r["id"]: r for r in res["criteria"]}["M3"]
         self.assertEqual((row["control_exit"], row["baseline_exit"]), (0, 0))
 
+    def test_a_criterion_timeout_applies_to_the_mutation_runs(self):
+        slow = {"id": "T1", "text": "sleeps past its own pinned limit", "timeout": 1,
+                "command": f"{PY} -c \"import time; time.sleep(4)\""}
+        res = cf.mutation_probe(self.git_repo(), "HEAD", ["calc.py"], [slow])
+        row = res["criteria"][0]
+        self.assertEqual((cf.EXEC_TIMEOUT, row["control_exit"], row["discriminates"], row["needs_guard"]), (120, None, None, True))
+        self.assertIn("control run on the unreverted copy timed out", row["reason"])
+
     def test_every_copy_is_removed_on_success_failure_and_timeout(self):
         made = []
         real = cf.tempfile.mkdtemp

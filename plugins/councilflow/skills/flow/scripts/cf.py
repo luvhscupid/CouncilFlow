@@ -55,8 +55,6 @@ import time
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-# Reuse v1's semantic router (plugins/councilflow/skills/run/scripts/routing) instead of copying it.
-sys.path.insert(0, str(HERE.parents[1] / "run" / "scripts"))
 sys.path.insert(0, str(HERE))
 import cfcaps  # noqa: E402  (registry, classification, bundles, probes)
 import cfmutation  # noqa: E402  (what mutation evidence means)
@@ -70,7 +68,7 @@ COMPRESSED = re.compile(r"compressed[^\]\n]*hash=|hash=[0-9a-f]{8,}|<<ccr:[0-9a-
 PACKET_FIELDS = ("task_id", "attempt", "objective", "context", "instructions", "files", "constraints",
                  "criteria", "expected_output", "tests", "decisions", "worker")
 VERBATIM = ("objective", "instructions", "files", "constraints", "criteria", "tests")
-CRITERION_KEYS = {"id", "text", "command", "check"}  # `check` is advisory prose from the Planner and is not pinned
+CRITERION_KEYS = {"id", "text", "command", "check", "timeout"}  # `check` is advisory prose, not pinned; `timeout` is pinned
 TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 BASES = ("observed", "inference", "missing", "contradictory", "unverified_claim")  # optional per-criterion evidence basis
 NO_PASS_BASES = ("missing", "contradictory", "unverified_claim")
@@ -86,7 +84,7 @@ def file_sha(path) -> str:
 
 
 def pin_criteria(criteria) -> list[dict]:
-    """Project criteria onto the fields that define acceptance (id, text, command), in order. Raises ValueError."""
+    """Project criteria onto the fields that define acceptance (id, text, command, timeout), in order. Raises ValueError."""
     if not isinstance(criteria, list) or not criteria:
         raise ValueError("criteria must be a nonempty list")
     out = []
@@ -105,6 +103,10 @@ def pin_criteria(criteria) -> list[dict]:
             if not isinstance(c["command"], str) or not c["command"].strip():
                 raise ValueError(f"criterion {c['id']} command must be a non-empty string")
             item["command"] = c["command"]
+        if "timeout" in c:
+            if type(c["timeout"]) is not int or not 1 <= c["timeout"] <= 3600:
+                raise ValueError(f"criterion {c['id']} timeout must be an integer from 1 to 3600 seconds")
+            item["timeout"] = c["timeout"]
         out.append(item)
     ids = [i["id"] for i in out]
     if len(set(ids)) != len(ids):
@@ -149,8 +151,7 @@ def _strings(value) -> bool:
 
 
 def route(tags: str, config_path: Path = HERE.parent / "routes.json", engine: str = "aurelio") -> dict:
-    """Route tags to tiers. The Aurelio engine is the default; v1's lexical router only runs when asked for by name,
-    and the result says so (`fallback`)."""
+    """Route tags to tiers with the Aurelio semantic router. Any other engine name is an error; there is no fallback."""
     if engine == "aurelio":
         reg_cap = cfcaps.by_id(cfcaps.load_registry(), "semantic-router")
         r = cfcaps.route_aurelio(tags, reg_cap, Path(config_path))
@@ -162,20 +163,7 @@ def route(tags: str, config_path: Path = HERE.parent / "routes.json", engine: st
             out["worker_floor"] = {"model": m["worker_model"], "effort": m["worker_effort"]}
             out["verifier"] = {"model": m["verifier_model"], "effort": m["verifier_effort"]}
         return out
-    if engine != "v1-lexical":
-        raise ValueError(f"unknown routing engine {engine!r}")
-    from routing.contract import validate_route_config
-    from routing.core import LexicalRouter
-    config = validate_route_config(json.loads(config_path.read_text(encoding="utf-8")))
-    d = LexicalRouter(config).classify(tags)
-    out = {"engine": "v1-lexical", "fallback": True, "status": d.status.value, "route": d.route, "confidence": round(d.confidence, 4),
-           "route_config_sha256": d.route_config_sha256, "input_sha256": d.input_sha256,
-           "worker_floor": None, "verifier": None}
-    if d.status.value == "MATCHED":
-        meta = next(r.metadata for r in config.routes if r.name == d.route)
-        out["worker_floor"] = {"model": meta["worker_model"], "effort": meta["worker_effort"]}
-        out["verifier"] = {"model": meta["verifier_model"], "effort": meta["verifier_effort"]}
-    return out
+    raise ValueError(f"unknown routing engine {engine!r}")
 
 
 def check_packet(packet: dict, original: dict | None = None, baseline: dict | None = None) -> list[str]:
@@ -965,11 +953,11 @@ def run_check(run_dir) -> int:
     packet = _load(p["packet"])
     results, corrections = [], []
     for c in packet["criteria"]:
-        code, output, timed_out = _run_shell(c["command"])
+        code, output, timed_out = _run_shell(c["command"], timeout=c.get("timeout"))
         code = -1 if code is None else code
         ok = code == 0 and not timed_out
         # redact the whole output before the tail cut so a cut cannot leave part of a secret behind
-        tail = f"timeout after {EXEC_TIMEOUT}s" if timed_out else _redact(output).strip()[-300:]
+        tail = f"timeout after {c.get('timeout') or EXEC_TIMEOUT}s" if timed_out else _redact(output).strip()[-300:]
         evidence = tail if timed_out else f"exit {code}: {tail}"
         results.append({"id": c["id"], "command": c["command"], "exit": code, "result": "pass" if ok else "fail", "evidence": evidence})
         if not ok:
@@ -1176,7 +1164,7 @@ def _revert(work: Path, old: dict) -> None:
             t.write_bytes(content)
 
 
-def _fresh_run(root: Path, command: str, old: dict | None) -> dict:
+def _fresh_run(root: Path, command: str, old: dict | None, timeout: int | None = None) -> dict:
     """One command in its own fresh copy of root (reverted to `old` when given), so no run sees another run's files."""
     tmp = Path(tempfile.mkdtemp(prefix="cf-mutation-")).resolve()
     work = tmp / "repo"
@@ -1190,7 +1178,7 @@ def _fresh_run(root: Path, command: str, old: dict | None) -> dict:
     except Exception as exc:
         out["setup_error"] = f"{type(exc).__name__}: {exc}"
     else:
-        out["exit"], out["output"], out["timed_out"] = _run_shell(command, cwd=work, env=_copy_env(tmp))
+        out["exit"], out["output"], out["timed_out"] = _run_shell(command, cwd=work, timeout=timeout, env=_copy_env(tmp))
     shutil.rmtree(tmp, ignore_errors=True)
     out["leftover"] = str(tmp) if tmp.exists() else None  # e.g. a file a killed process still holds open on Windows
     return out
@@ -1212,7 +1200,7 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
         if own_path in canon(c["command"]):
             row["reason"] = "not run: the command contains the repository's absolute path, so it would act on the real tree"
         else:
-            ctl = _fresh_run(root, c["command"], None)
+            ctl = _fresh_run(root, c["command"], None, c.get("timeout"))
             leftovers.append(ctl["leftover"])
             row["control_exit"] = ctl["exit"]
             if ctl["setup_error"]:
@@ -1225,7 +1213,7 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
                 tail = _redact(ctl["output"]).strip()[-200:]
                 row["reason"] = f"inconclusive: the control run on the unreverted copy exited {ctl['exit']}, not 0" + (f": {tail}" if tail else "")
             else:
-                rev = _fresh_run(root, c["command"], old)
+                rev = _fresh_run(root, c["command"], old, c.get("timeout"))
                 leftovers.append(rev["leftover"])
                 row["baseline_exit"] = rev["exit"]
                 if rev["setup_error"]:
@@ -1234,7 +1222,7 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
                     row["reason"] = "inconclusive: the run with the change reverted " + ("timed out" if rev["timed_out"] else "could not start")
                 elif rev["exit"] != 0 and doubtful:
                     # the change discriminates only if the revert still fails with the doubtful files left in place
-                    kept = _fresh_run(root, c["command"], kept_revert) if kept_revert else ctl
+                    kept = _fresh_run(root, c["command"], kept_revert, c.get("timeout")) if kept_revert else ctl
                     leftovers.append(kept.get("leftover") if kept is not ctl else None)
                     row["new_files_kept_exit"] = None if kept["setup_error"] else kept["exit"]
                     if isinstance(row["new_files_kept_exit"], int) and row["new_files_kept_exit"] != 0:
@@ -1652,12 +1640,26 @@ def doctor(agents_dir: Path = HERE.parents[2] / "agents", config_path: Path = HE
         out.append({"check": check, "ok": bool(ok), "detail": detail})
     add("python >= 3.10", sys.version_info >= (3, 10), sys.version.split()[0])
     try:
-        from routing.contract import validate_route_config
-        from routing.core import LexicalRouter  # noqa: F401
-        validate_route_config(json.loads(Path(config_path).read_text(encoding="utf-8")))
-        add("routes.json valid and v1 router importable", True)
-    except Exception as exc:  # any failure means the router is unusable
-        add("routes.json valid and v1 router importable", False, f"{type(exc).__name__}: {exc}")
+        cfg = json.loads(Path(config_path).read_text(encoding="utf-8"))
+        routes = cfg.get("routes") if isinstance(cfg, dict) else None
+        if not isinstance(routes, list) or not routes:
+            raise ValueError("top-level `routes` must be a non-empty list")
+        names = []
+        for r in routes:
+            if not isinstance(r, dict) or not isinstance(r.get("name"), str) or not r["name"].strip():
+                raise ValueError("every route needs a non-empty string `name`")
+            names.append(r["name"])
+            if not _strings(r.get("examples")) or not r["examples"]:
+                raise ValueError(f"route {r['name']!r}: `examples` must be a non-empty list of non-blank strings")
+            meta = r.get("metadata")
+            for k in ("worker_model", "worker_effort", "verifier_model", "verifier_effort"):
+                if not isinstance(meta, dict) or not isinstance(meta.get(k), str) or not meta[k].strip():
+                    raise ValueError(f"route {r['name']!r}: metadata.{k} must be a non-empty string")
+        if len(set(names)) != len(names):
+            raise ValueError("duplicate route names")
+        add("routes.json valid", True)
+    except Exception as exc:  # any failure means routing is unusable
+        add("routes.json valid", False, f"{type(exc).__name__}: {exc}")
     try:
         reg = cfcaps.load_registry()
         texts = cfcaps.render_all(reg)

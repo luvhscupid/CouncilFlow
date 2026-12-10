@@ -9,8 +9,8 @@ web
 ## Users
 
 Developers using an AI coding environment who want to coordinate a coding task
-through named workflow responsibilities: Planner, Manager, Worker, Tester and Reviewer in
-frozen v1, and Lead, Planner, Worker and Verifier in the Claude Code-native 2.x plugin.
+through named workflow responsibilities: Lead, Planner, Worker and Verifier in the
+Claude Code-native 2.x plugin.
 They need a quick, accurate view of who has acted and what acceptance evidence
 has been recorded.
 
@@ -29,11 +29,10 @@ servers, or processes.
 ## Operating Context
 
 CouncilFlow 2.x (Claude Code plugin, `/councilflow:flow`) runs Owner → Lead → Planner
-(when required) → Worker → Verifier → Lead; see `docs/councilflow-2.0.md`. The frozen v1
-workflow is Owner → Planner → Manager → Worker → Tester → Reviewer → Manager
-→ Planner → Owner. CouncilFlow 1.0 JSON packets record assignments, reports,
-decisions, and acceptance checks. A local browser dashboard can inspect selected
-run records without controlling the workflow.
+(when required) → Worker → Verifier → Lead; see `docs/councilflow-2.0.md`. The Lead is
+the main session and dispatches every role. JSON packets, reports and verdicts
+record assignments, results and acceptance checks. A local browser dashboard
+(`cfdash.py`) can inspect selected run records without controlling the workflow.
 
 ## Capabilities and Constraints
 
@@ -50,18 +49,18 @@ provided.
 
 ## Evidence on Hand
 
-The controlling project charter is
-`docs/gate3/CouncilFlow-Gate3-v0.2/01-OWNER-CHARTER.md`. The versioned message
-format is in `.agents/skills/council-flow/references/communication.md`. A visual
-reference was supplied by the Owner for this dashboard. No production analytics
-or live host event API is available in the repository.
+The 2.x design and its recorded evidence are in `docs/councilflow-2.0.md`. The
+historical project charter is
+`docs/gate3/CouncilFlow-Gate3-v0.2/01-OWNER-CHARTER.md`. A visual reference was
+supplied by the Owner for the dashboard. No production analytics or live host
+event API is available in the repository.
 
 ## Product Principles
 
 - Preserve the approved role order and authority.
 - Keep workflow state in the host and its recorded packets.
 - Show gaps as gaps; do not imply that a record is authenticated.
-- Keep Manager coordination separate from Worker implementation.
+- Keep Lead coordination separate from Worker implementation: the Lead never writes the Worker's code.
 
 ## Accessibility & Inclusion
 

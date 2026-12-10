@@ -27,11 +27,6 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
       - name: Install the 2.x router dependencies and cache the encoder model
         shell: pwsh
         run: |
@@ -39,7 +34,7 @@ jobs:
           $env:HF_HUB_OFFLINE = '0'
           python plugins/councilflow/skills/flow/scripts/cf.py route "small bug fix"
 
-      - name: Verify protected blob bytes and committed release
+      - name: Verify protected blob bytes and the committed plugin archive
         shell: python
         run: |
           import hashlib
@@ -57,13 +52,13 @@ jobs:
               assert committed == checked_out, f"Git transformed protected bytes: {name}"
               assert b"\r\n" in checked_out, f"Protected CRLF bytes absent: {name}"
 
-          archive_path = pathlib.Path("dist/council-flow.zip")
-          declared = pathlib.Path("dist/council-flow.zip.sha256").read_text("ascii").split()[0]
+          archive_path = pathlib.Path("dist/councilflow-claude-plugin.zip")
+          declared = pathlib.Path("dist/councilflow-claude-plugin.zip.sha256").read_text("ascii").split()[0]
           assert hashlib.sha256(archive_path.read_bytes()).hexdigest() == declared
           with zipfile.ZipFile(archive_path) as archive:
               assert archive.testzip() is None
 
-      - name: Verify nine test commands in clean Windows checkout
+      - name: Verify seven test commands in clean Windows checkout
         shell: pwsh
         run: |
           python -m unittest discover -s tests -v
@@ -80,49 +75,31 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s reports/csv-summary/verification -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m unittest discover -s demo/dashboard/tests -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test demo/dashboard/tests/run-reader.test.cjs demo/dashboard/tests/auto-connection.test.cjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Verify deterministic rebuild matches committed archive
+      - name: Verify deterministic rebuild matches committed plugin archive
         shell: python
         run: |
-          import hashlib
           import pathlib
           import subprocess
           import sys
+          import tempfile
 
-          original = pathlib.Path("dist/council-flow.zip").read_bytes()
-          original_sha = hashlib.sha256(original).hexdigest()
-          subprocess.run([sys.executable, "tools/build_release.py"], check=True)
-          rebuilt = pathlib.Path("dist/council-flow.zip").read_bytes()
-          if rebuilt != original:
-              import io
-              import zipfile
+          committed = pathlib.Path("dist/councilflow-claude-plugin.zip")
+          with tempfile.TemporaryDirectory() as tmp:
+              rebuilt = pathlib.Path(tmp) / committed.name
+              subprocess.run([sys.executable, "tools/build_claude_plugin.py", "build", "--output", str(rebuilt)], check=True)
+              assert rebuilt.read_bytes() == committed.read_bytes(), "Windows plugin rebuild differs from committed ZIP"
 
-              with zipfile.ZipFile(io.BytesIO(original)) as expected, zipfile.ZipFile(io.BytesIO(rebuilt)) as actual:
-                  for name in expected.namelist():
-                      before = expected.read(name)
-                      after = actual.read(name)
-                      if before != after:
-                          checkout = pathlib.Path(name).read_bytes()
-                          tracked = subprocess.check_output(["git", "show", f"HEAD:{name}"])
-                          print(f"MISMATCH: {name}")
-                          print(f"  original={hashlib.sha256(before).hexdigest()} rebuild={hashlib.sha256(after).hexdigest()}")
-                          print(f"  checkout={hashlib.sha256(checkout).hexdigest()} git={hashlib.sha256(tracked).hexdigest()}")
-                          print(f"  CRLF original={before.count(bytes([13,10]))} rebuilt={after.count(bytes([13,10]))}")
-              raise AssertionError("Windows release rebuild differs from committed ZIP")
-          assert pathlib.Path("dist/council-flow.zip.sha256").read_text("ascii").split()[0] == original_sha
-
-      - name: Verify the release archive holds only the skill, roles and install notes
+      - name: Verify the plugin archive holds the 2.x skill and no v1 entries
         shell: python
         run: |
           import zipfile
 
-          with zipfile.ZipFile("dist/council-flow.zip") as archive:
+          with zipfile.ZipFile("dist/councilflow-claude-plugin.zip") as archive:
               names = archive.namelist()
           stray = [n for n in names
-                   if not n.startswith((".agents/skills/council-flow/", ".codex/agents/"))
-                   and n not in ("README.md", "AGENTS.md")]
-          assert not stray, f"unrelated files in the download: {stray}"
+                   if (n.startswith("skills/") and n.split("/")[1] not in ("flow", "brief"))
+                   or (n.startswith("agents/") and not n.startswith("agents/flow-"))]
+          assert not stray, f"entries outside the 2.x skills and agents: {stray}"
+          for required in ("skills/flow/SKILL.md", ".claude-plugin/plugin.json"):
+              assert required in names, f"missing from the plugin archive: {required}"

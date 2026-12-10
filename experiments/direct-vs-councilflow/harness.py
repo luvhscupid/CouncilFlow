@@ -6,6 +6,7 @@ by checks the evaluated agent edited.
 
   prepare DEST              copy fixture/ to DEST (must not exist) as a git repository with one commit
   rescore WORKSPACE TASK    run TASK's criterion commands against WORKSPACE's final state with the pristine checks
+                            (--tasks tasks-hard.json also runs the task's checks from hidden/)
 
 Rescoring never reads WORKSPACE/checks. The authoritative checks are copied from this repository's fixture/checks
 into a separate oracle directory, the workspace is copied into a separate scoring directory, and each check runs in
@@ -25,7 +26,8 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 FIXTURE = HERE / "fixture"
-COMMAND = re.compile(r"python -m checks\.([a-z_]+)((?: [a-z_]+)*)")
+HIDDEN = HERE / "hidden"  # scoring-only checks; prepare never copies them
+COMMAND = re.compile(r"python -m checks\.([a-z0-9_]+)((?: [a-z_]+)*)")
 TIMEOUT = 60
 # argv: oracle root, scoring root, module, case args. -I drops cwd, PYTHON* variables and user site from the path.
 # The scoring dir goes last, so a workspace `html/` or `json.py` cannot stand in for a stdlib module the check imports.
@@ -79,16 +81,19 @@ def rescore(workspace, task_id, tasks=None, checks=FIXTURE / "checks") -> dict:
     if not workspace.is_dir():
         raise HarnessError(f"{workspace} is not a directory")
     plan = []
-    for c in tasks[task_id]["criteria"]:
+    hidden = tasks[task_id].get("hidden", [])
+    for c in tasks[task_id]["criteria"] + hidden:
         m = COMMAND.fullmatch(c["command"])
         if not m:
             raise HarnessError(f"{c['id']}: command {c['command']!r} is not `python -m checks.<module> <case>`")
-        if not (checks / f"{m.group(1)}.py").is_file():
+        if not ((HIDDEN if c in hidden else checks) / f"{m.group(1)}.py").is_file():
             raise HarnessError(f"{c['id']}: the authoritative oracle has no checks/{m.group(1)}.py; refusing to score")
         plan.append((c, m.group(1), m.group(2).split()))
     with tempfile.TemporaryDirectory(prefix="cf-rescore-") as tmp:
         oracle, scoring = Path(tmp) / "oracle", Path(tmp) / "scoring"
         shutil.copytree(checks, oracle / "checks", ignore=IGNORE)
+        if hidden:
+            shutil.copytree(HIDDEN, oracle / "checks", ignore=IGNORE, dirs_exist_ok=True)
         (oracle / "checks" / "__init__.py").touch()  # a regular package on the first path entry: nothing later can join it
         digest = oracle_digest(oracle / "checks")
         shutil.copytree(workspace, scoring, ignore=IGNORE)
@@ -114,12 +119,13 @@ def main(argv=None) -> int:
     r = sub.add_parser("rescore")
     r.add_argument("workspace")
     r.add_argument("task_id")
+    r.add_argument("--tasks", default=str(HERE / "tasks.json"))
     args = parser.parse_args(argv)
     try:
         if args.cmd == "prepare":
             print(json.dumps({"dir": args.dest, "commit": prepare(args.dest)}))
         else:
-            print(json.dumps(rescore(args.workspace, args.task_id), indent=2))
+            print(json.dumps(rescore(args.workspace, args.task_id, load_tasks(args.tasks)), indent=2))
     except (HarnessError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

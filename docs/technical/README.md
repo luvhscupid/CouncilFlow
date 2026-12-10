@@ -11,12 +11,12 @@ the host's models, tools and native delegation.
 
 | Document | What it covers |
 | --- | --- |
-| [Host packages](host-packages.md) | The Codex and Claude Code packages, how each is built, and their verification status. |
-| [Claude Code plugin](claude-code-plugin.md) | Loading the plugin, the `/councilflow:run` command, and how the Manager launches plugin agents. |
-| [Structured communication](structured-communication.md) | The UTF-8 JSON message format, the validator commands, and their limits. |
-| [Codebase Memory context](codebase-memory.md) | How the optional Codebase Memory tool is used for existing projects, and its fallbacks. |
-| [Optional efficiency helpers](efficiency-helpers.md) | The opt-in recorder and digest helpers, and their unverified claims. |
+| [Support, install and upgrade](support.md) | Supported platforms (Windows only), the two documented install paths, the upgrade from an earlier 2.x release, and the limitations. |
+| [Codebase Memory in 2.x](codebase-memory.md) | Which roles use the optional Codebase Memory tool, and the Grep and Read fallback. |
 | [Evolution helpers](multi-agent-evolution.md) | Offline role capability reporting, diagnostics, graph validation, caller-claimed review metadata, and the experimental run journal. |
+| [2.x execution model](execution-model.md) | Every process the plugin starts (command source, trust, shell, directory, environment, timeout, cleanup, evidence), how run states are derived from files, and the failure scenarios with their tests. |
+| [Responsibility map](responsibility-map.md) | Every plugin module with its responsibility, state and tests, the generated outputs, and the duplicated schemas. |
+| [2.x trust model](trust-model.md) | The threat register, completion contract, evidence classes, capability lifecycle, and what the dispatch nonce does and does not prove. |
 
 ## Where authoritative sources live
 
@@ -24,8 +24,9 @@ These technical pages explain the workflow. They do not replace the controlling 
 
 - The [Gate 3 Owner Charter](../gate3/CouncilFlow-Gate3-v0.2/01-OWNER-CHARTER.md), existing
   Owner decisions, and frozen specifications keep their authority.
-- The normative references, policy and scripts live inside the installed skill at
-  [`.agents/skills/council-flow/`](../../.agents/skills/council-flow/SKILL.md).
+- The 2.x workflow, policy and scripts live in the plugin skill
+  [`plugins/councilflow/skills/flow/SKILL.md`](../../plugins/councilflow/skills/flow/SKILL.md).
+  The retired v1 skill is described in [archive/v1/README.md](../../archive/v1/README.md).
 - [Research proposals](../research/README.md) are non-normative.
 - Historical planning material is in [docs/CouncilFlow-Full-Plan](../CouncilFlow-Full-Plan/README.md),
   and the Gate 3 record is in [docs/gate3](../gate3/README.md).

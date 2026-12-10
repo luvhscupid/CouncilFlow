@@ -644,6 +644,46 @@ class CommandOnlyGateTests(Flow):
         self.assertEqual(self.next()["action"], "run_check")
 
 
+class CriterionTimeoutTests(Flow):
+    """A criterion may pin its own command timeout (integer seconds, 1..3600); the default stays EXEC_TIMEOUT."""
+    SLEEP = "python -c \"import time; time.sleep(3)\""
+
+    def crit(self, timeout):
+        return [{"id": "AC1", "text": "slow command", "command": self.SLEEP, "timeout": timeout}]
+
+    def test_a_pinned_timeout_is_written_to_the_baseline_and_honoured_by_check(self):
+        crit = self.crit(1) + [{"id": "AC2", "text": "same command, longer limit", "command": self.SLEEP, "timeout": 30}]
+        self.to_verifier(crit, stage3=False)
+        base = json.loads((self.dir / "baseline.json").read_text(encoding="utf-8"))
+        self.assertEqual({c["id"]: c["timeout"] for c in base["criteria"]}, {"AC1": 1, "AC2": 30})
+        rows = {r["id"]: r for r in json.loads((self.dir / "check-a1.json").read_text(encoding="utf-8"))["criteria"]}
+        self.assertEqual(rows["AC1"]["result"], "fail")
+        self.assertIn("timeout after 1s", rows["AC1"]["evidence"])
+        self.assertEqual(rows["AC2"]["result"], "pass", rows["AC2"]["evidence"])
+
+    def test_invalid_timeouts_are_refused_at_start(self):
+        for bad in (0, -5, 3601, "10", True, 1.5):
+            with self.subTest(timeout=bad):
+                code, _, err = self.start(self.crit(bad))
+                self.assertEqual(code, 2, err)
+                self.assertIn("timeout must be an integer from 1 to 3600", err)
+        for ok in (1, 3600):
+            with self.subTest(timeout=ok):
+                self.assertEqual(self.start(self.crit(ok), task=f"T{ok}")[0], 0)
+
+    def test_a_packet_that_drops_or_changes_a_timeout_differs_from_the_baseline(self):
+        self.packet(self.crit(1))
+        base = cf.load_baseline(self.dir)
+        for edit in (lambda c: c.pop("timeout"), lambda c: c.update(timeout=3600)):
+            p = json.loads((self.dir / "packet-a1.json").read_text(encoding="utf-8"))
+            edit(p["criteria"][0])
+            self.assertIn("modified ['AC1']", " ".join(cf.check_packet(p, baseline=base)))
+
+    def test_the_default_timeout_is_unchanged(self):
+        self.assertEqual(cf.EXEC_TIMEOUT, 120)
+        self.assertNotIn("timeout", cf.pin_criteria(CRITERIA)[0])
+
+
 class MutationGateTests(Flow):
     """`cf.py mutate` reverts the changed files to a base commit in a copy and reruns each command there.
     A command that still passes cannot show the change; PASS on it needs an explicit regression_guard."""

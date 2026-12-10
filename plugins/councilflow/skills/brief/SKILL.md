@@ -19,7 +19,7 @@ Produce text only. Do not implement, edit or write files, dispatch roles or run 
 1. **Objective**: the real problem and the wanted result.
 2. **Files**: the paths the task is expected to touch.
 3. **Constraints**: what must not change.
-4. **Criteria**: one JSON block, exactly what `cf.py start --criteria` reads: a bare list of `{"id","text","command"}` with no other keys. Write 2 to 6 observable criteria with unique ids, every one with a command that should fail before the change.
+4. **Criteria**: one JSON block, exactly what `cf.py start --criteria` reads: a bare list of `{"id","text","command"}`, plus an optional integer `timeout` (1 to 3600 seconds, default 120) only when a command needs longer than the default; no other keys. Write 2 to 6 observable criteria with unique ids, every one with a command that should fail before the change.
 5. **Why each fails today**: after the JSON block, outside it, one line per criterion id.
 
 Command rules:
