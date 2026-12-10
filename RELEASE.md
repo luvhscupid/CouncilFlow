@@ -72,6 +72,10 @@ by agent id, then log line; redaction covers secrets nested in quoted values and
 quotes. A URL password containing a raw `/` (invalid per RFC 3986) is no longer redacted,
 so `host:port/path@x` URLs stay intact.
 
+**Criterion timeout.** A criterion may carry an optional integer `timeout` (seconds, 1..3600). It is pinned
+with the criterion and honoured by `cf.py check` and `cf.py mutate`. Additive: without it the 120 s default
+applies, so no migration is needed.
+
 **Custom registries.** Since 2.2 every capability in `capabilities.json` needs
 `observation` and `application`: each names its evidence source or says
 `unknown: <reason>`. A registry written for 2.1 is rejected with a message naming

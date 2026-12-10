@@ -68,7 +68,7 @@ COMPRESSED = re.compile(r"compressed[^\]\n]*hash=|hash=[0-9a-f]{8,}|<<ccr:[0-9a-
 PACKET_FIELDS = ("task_id", "attempt", "objective", "context", "instructions", "files", "constraints",
                  "criteria", "expected_output", "tests", "decisions", "worker")
 VERBATIM = ("objective", "instructions", "files", "constraints", "criteria", "tests")
-CRITERION_KEYS = {"id", "text", "command", "check"}  # `check` is advisory prose from the Planner and is not pinned
+CRITERION_KEYS = {"id", "text", "command", "check", "timeout"}  # `check` is advisory prose, not pinned; `timeout` is pinned
 TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 BASES = ("observed", "inference", "missing", "contradictory", "unverified_claim")  # optional per-criterion evidence basis
 NO_PASS_BASES = ("missing", "contradictory", "unverified_claim")
@@ -84,7 +84,7 @@ def file_sha(path) -> str:
 
 
 def pin_criteria(criteria) -> list[dict]:
-    """Project criteria onto the fields that define acceptance (id, text, command), in order. Raises ValueError."""
+    """Project criteria onto the fields that define acceptance (id, text, command, timeout), in order. Raises ValueError."""
     if not isinstance(criteria, list) or not criteria:
         raise ValueError("criteria must be a nonempty list")
     out = []
@@ -103,6 +103,10 @@ def pin_criteria(criteria) -> list[dict]:
             if not isinstance(c["command"], str) or not c["command"].strip():
                 raise ValueError(f"criterion {c['id']} command must be a non-empty string")
             item["command"] = c["command"]
+        if "timeout" in c:
+            if type(c["timeout"]) is not int or not 1 <= c["timeout"] <= 3600:
+                raise ValueError(f"criterion {c['id']} timeout must be an integer from 1 to 3600 seconds")
+            item["timeout"] = c["timeout"]
         out.append(item)
     ids = [i["id"] for i in out]
     if len(set(ids)) != len(ids):
@@ -949,11 +953,11 @@ def run_check(run_dir) -> int:
     packet = _load(p["packet"])
     results, corrections = [], []
     for c in packet["criteria"]:
-        code, output, timed_out = _run_shell(c["command"])
+        code, output, timed_out = _run_shell(c["command"], timeout=c.get("timeout"))
         code = -1 if code is None else code
         ok = code == 0 and not timed_out
         # redact the whole output before the tail cut so a cut cannot leave part of a secret behind
-        tail = f"timeout after {EXEC_TIMEOUT}s" if timed_out else _redact(output).strip()[-300:]
+        tail = f"timeout after {c.get('timeout') or EXEC_TIMEOUT}s" if timed_out else _redact(output).strip()[-300:]
         evidence = tail if timed_out else f"exit {code}: {tail}"
         results.append({"id": c["id"], "command": c["command"], "exit": code, "result": "pass" if ok else "fail", "evidence": evidence})
         if not ok:
@@ -1160,7 +1164,7 @@ def _revert(work: Path, old: dict) -> None:
             t.write_bytes(content)
 
 
-def _fresh_run(root: Path, command: str, old: dict | None) -> dict:
+def _fresh_run(root: Path, command: str, old: dict | None, timeout: int | None = None) -> dict:
     """One command in its own fresh copy of root (reverted to `old` when given), so no run sees another run's files."""
     tmp = Path(tempfile.mkdtemp(prefix="cf-mutation-")).resolve()
     work = tmp / "repo"
@@ -1174,7 +1178,7 @@ def _fresh_run(root: Path, command: str, old: dict | None) -> dict:
     except Exception as exc:
         out["setup_error"] = f"{type(exc).__name__}: {exc}"
     else:
-        out["exit"], out["output"], out["timed_out"] = _run_shell(command, cwd=work, env=_copy_env(tmp))
+        out["exit"], out["output"], out["timed_out"] = _run_shell(command, cwd=work, timeout=timeout, env=_copy_env(tmp))
     shutil.rmtree(tmp, ignore_errors=True)
     out["leftover"] = str(tmp) if tmp.exists() else None  # e.g. a file a killed process still holds open on Windows
     return out
@@ -1196,7 +1200,7 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
         if own_path in canon(c["command"]):
             row["reason"] = "not run: the command contains the repository's absolute path, so it would act on the real tree"
         else:
-            ctl = _fresh_run(root, c["command"], None)
+            ctl = _fresh_run(root, c["command"], None, c.get("timeout"))
             leftovers.append(ctl["leftover"])
             row["control_exit"] = ctl["exit"]
             if ctl["setup_error"]:
@@ -1209,7 +1213,7 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
                 tail = _redact(ctl["output"]).strip()[-200:]
                 row["reason"] = f"inconclusive: the control run on the unreverted copy exited {ctl['exit']}, not 0" + (f": {tail}" if tail else "")
             else:
-                rev = _fresh_run(root, c["command"], old)
+                rev = _fresh_run(root, c["command"], old, c.get("timeout"))
                 leftovers.append(rev["leftover"])
                 row["baseline_exit"] = rev["exit"]
                 if rev["setup_error"]:
@@ -1218,7 +1222,7 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
                     row["reason"] = "inconclusive: the run with the change reverted " + ("timed out" if rev["timed_out"] else "could not start")
                 elif rev["exit"] != 0 and doubtful:
                     # the change discriminates only if the revert still fails with the doubtful files left in place
-                    kept = _fresh_run(root, c["command"], kept_revert) if kept_revert else ctl
+                    kept = _fresh_run(root, c["command"], kept_revert, c.get("timeout")) if kept_revert else ctl
                     leftovers.append(kept.get("leftover") if kept is not ctl else None)
                     row["new_files_kept_exit"] = None if kept["setup_error"] else kept["exit"]
                     if isinstance(row["new_files_kept_exit"], int) and row["new_files_kept_exit"] != 0:
