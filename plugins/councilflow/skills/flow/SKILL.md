@@ -27,7 +27,7 @@ Optional: for a vague request the user may first run `/councilflow:brief <reques
 Size gate: skip the Planner only when every criterion has a `command` and the task names at most 3 files (CF refuses a skip otherwise). Skipping the Planner skips nothing else.
 - Skipped: write `<dir>/draft.json` yourself in the Planner's JSON shape, then `CF packet <dir>/draft.json --task-id <id> --dir <dir> --planner skipped`.
 - Run: `CF resolve <dir> --role planner`, then dispatch the printed `agent` (`flow-planner`, or `flow-planner-adhd` when ADHD fired; pass no `model` or `effort`) with the objective, why, scope, criteria verbatim, constraints and known files. Save its JSON with `CF save-json <file> <dir>/draft.json` (a `{"blocked": ...}` answer from the ADHD Planner is a blocker: report it, never replace ADHD) and run `CF packet <dir>/draft.json --task-id <id> --dir <dir> --planner ran`. If `packet` rejects the draft it moves it to `<dir>/rejected/`; dispatch a fresh Planner with the errors, save its draft the same way and run `packet` again. Never edit a draft yourself.
-- `packet` routes the tags with the Aurelio semantic router (`--engine v1-lexical` is an explicit, recorded fallback), raises a below-floor Worker to the floor, and prints both tiers. `criteria_ids` must equal yours. Answer the printed `questions`.
+- `packet` routes the tags with the Aurelio semantic router (there is no fallback engine: an uninstalled router is a hard error), raises a below-floor Worker to the floor, and prints both tiers. `criteria_ids` must equal yours. Answer the printed `questions`.
 
 ## 3. Loop
 Run `CF next <dir>`, do exactly the action it names, and repeat.

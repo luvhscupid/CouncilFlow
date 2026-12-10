@@ -57,7 +57,7 @@
       "application": "unknown: a route decision is advice about the model tier, not proof it was applied",
       "source": "https://github.com/aurelio-labs/semantic-router",
       "installed": "pip semantic-router 1.3.1 (Aurelio AI)",
-      "mechanism": "cfcaps.route_aurelio: aurelio-labs/semantic-router IndexedRouter with FastEmbedEncoder (BAAI/bge-small-en-v1.5, cached, offline) over routes.json. v1's own routing package is a separate, frozen implementation and is only used when `cf.py route --engine v1-lexical` is passed explicitly; the choice is recorded as a fallback.",
+      "mechanism": "cfcaps.route_aurelio: aurelio-labs/semantic-router IndexedRouter with FastEmbedEncoder (BAAI/bge-small-en-v1.5, cached, offline) over routes.json.",
       "categories": [
         "backend",
         "frontend",

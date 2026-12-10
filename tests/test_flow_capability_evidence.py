@@ -185,7 +185,7 @@ class ObservedTests(EvCase):
         self.reg_edit(lambda r: r["capabilities"].append(self.ROUTER))
         self.to_verifier()
         p = json.loads((self.dir / "packet-a1.json").read_text(encoding="utf-8"))
-        for route in (cf.route("small bug fix", engine="v1-lexical"), {**p["route"], "fallback": True}, {"engine": "something-else"}):
+        for route in ({"engine": "fallback-engine", "fallback": True}, {**p["route"], "fallback": True}, {"engine": "something-else"}):
             jdump(self.dir / "packet-a1.json", {**p, "route": route})
             got = self.row(self.rep(), "worker", "semantic-router")["observed"]
             self.assertEqual(got["state"], "not_observed", route)
