@@ -17,6 +17,7 @@ the host's models, tools and native delegation.
 | [Codebase Memory context](codebase-memory.md) | How the optional Codebase Memory tool is used for existing projects, and its fallbacks. |
 | [Optional efficiency helpers](efficiency-helpers.md) | The opt-in recorder and digest helpers, and their unverified claims. |
 | [Evolution helpers](multi-agent-evolution.md) | Offline role capability reporting, diagnostics, graph validation, caller-claimed review metadata, and the experimental run journal. |
+| [2.x trust model](trust-model.md) | The threat register, completion contract, evidence classes, capability lifecycle, and what the dispatch nonce does and does not prove. |
 
 ## Where authoritative sources live
 
