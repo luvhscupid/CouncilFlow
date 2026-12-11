@@ -40,7 +40,11 @@ def main() -> None:
         agent = "lead"  # the main session; only its compression call is recorded, `resolve --role worker` needs it
     elif not str(agent).startswith("councilflow:flow-"):  # a subagent named "lead" must not pass as the Lead
         return
-    d = active_run(Path(os.environ.get("CLAUDE_PROJECT_DIR") or e["cwd"]).resolve())
+    # the session's working directory first: CLAUDE_PROJECT_DIR can sit above the repository (a monorepo or parent folder)
+    d = None
+    for start in (e.get("cwd"), os.environ.get("CLAUDE_PROJECT_DIR")):
+        if start and d is None:
+            d = active_run(Path(start).resolve())
     if d is None:
         return
     rec = {"ts": round(time.time(), 3), "session": e.get("session_id"), "agent": agent, "tool": e["tool_name"],

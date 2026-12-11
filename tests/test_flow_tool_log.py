@@ -115,6 +115,16 @@ class ToolLogTests(te.EvCase):
         self.assertEqual(self.entries(), [])
         self.assertFalse((self.project / "tool-log.jsonl").exists())
 
+    def test_a_session_whose_project_dir_is_above_the_repo_still_logs(self):
+        # Claude Code opened on a parent folder (a monorepo): CLAUDE_PROJECT_DIR is above the run's repository
+        data = json.dumps({"hook_event_name": "PostToolUse", "tool_name": "Bash", "agent_type": self.agent("worker"),
+                           "session_id": "s1", "cwd": str(self.project)})
+        env = {**{k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}, "CLAUDE_PROJECT_DIR": str(self.tmp)}
+        p = subprocess.run([sys.executable, "-I", str(HOOKS / "toollog.py")], input=data, capture_output=True, text=True,
+                           env=env, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual([e["tool"] for e in self.entries()], ["Bash"])
+
     def test_the_plugin_registers_the_hook(self):
         hooks = json.loads((HOOKS / "hooks.json").read_text(encoding="utf-8"))["hooks"]
         self.assertEqual(sorted(hooks), ["PostToolUse", "PostToolUseFailure"])

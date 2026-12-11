@@ -73,11 +73,18 @@ def blocked(evidence: Evidence, guarded: set, name: str) -> dict:
     """Unproven criteria the Verifier did not set regression_guard on: id -> why a PASS is refused."""
     out = {}
     for cid, row in evidence.unproven.items():
+        if classify(row) == "non_discriminating" and row.get("code_only_exit") == 0 and row.get("code_changed"):
+            # the Worker changed code, and its test passes without that code: the command proves nothing about the code
+            out[cid] = (f"criterion {cid}: {row.get('reason')} ({name}), so the command proves nothing about the code "
+                        "change, and a regression guard cannot stand in for that: the fix needs a test that fails "
+                        "without it")
+            continue
         if cid in guarded:
             continue
         if classify(row) == "non_discriminating" and row.get("code_only_exit") == 0:
-            out[cid] = (f"criterion {cid}: {row.get('reason')} ({name}), so it cannot show the code change; a PASS "
-                        "needs command_assessments regression_guard: true with a reason")
+            out[cid] = (f"criterion {cid}: {row.get('reason')} ({name}), so its command cannot show that any code "
+                        "works; a PASS stands only if the task asked for tests alone (command_assessments "
+                        "regression_guard: true, with a reason that says so)")
         elif classify(row) == "non_discriminating":
             out[cid] = (f"criterion {cid}: its command also passes with the change reverted ({name}), so it "
                         "cannot show the change; a PASS needs command_assessments regression_guard: true with a reason")

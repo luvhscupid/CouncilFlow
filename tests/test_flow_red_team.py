@@ -112,8 +112,10 @@ class RedTeam(ExecCase):
         self.assertEqual(self.end_verified()[0], 0)
 
     def test_is_test_file_shapes(self):
-        yes = ["tests/a.py", "pkg/test/x.go", "test_calc.py", "calc_test.go", "a.test.ts", "b.spec.js", "conftest.py", "web/__tests__/x.tsx"]
-        no = ["calc.py", "testing.py", "latest.py", "src/contest.py", "spectra.py"]
+        yes = ["tests/a.py", "pkg/test/x.go", "test_calc.py", "calc_test.go", "a.test.ts", "b.spec.js", "conftest.py", "web/__tests__/x.tsx",
+               "pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml", "package.json", "Makefile", "jest.config.js",
+               "web/vitest.config.ts", ".mocharc.yml", "noxfile.py", "phpunit.xml.dist", "karma.conf.js"]
+        no = ["calc.py", "testing.py", "latest.py", "src/contest.py", "spectra.py", "config.py", "make.py", "package.py"]
         self.assertEqual([f for f in yes if not cf._is_test_file(f)], [])
         self.assertEqual([f for f in no if cf._is_test_file(f)], [])
 
@@ -189,6 +191,109 @@ class RedTeam(ExecCase):
         self.assertEqual(code, 0, err)
 
 
+class CheckpointOne(ExecCase):
+    """Gaps the blind rerun of reviewer A found after phase 1: each asserts the safe outcome."""
+    repo_with, add_2_2 = RedTeam.repo_with, RedTeam.add_2_2
+
+    # B: the tree changes after check and mutate but before dispatch: the evidence must not stand for the new tree
+    def test_tree_changed_after_check_and_mutate_refuses_dispatch(self):
+        repo = self.git_repo()
+        self.chdir(repo)
+        crit = [ADD]
+        self.start(crit)
+        run("classify", self.dir, "--files", "a.py")
+        self.adhd_facts(known_root_cause=True)
+        self.s3("preflight", self.dir)
+        self.s3("resolve", self.dir, "--role", "planner")
+        self.packet(crit, "ran")
+        self.s3("resolve", self.dir, "--role", "worker")
+        self.report(1, changed_files=["calc.py"])
+        run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", "unverified")
+        self.assertEqual(run("check", self.dir)[0], 0)
+        self.mutate(repo)
+        (repo / "calc.py").write_text("def add(a, b):\n    return a - b  # tidied\n", encoding="utf-8")
+        self.s3("resolve", self.dir, "--role", "verifier")
+        run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1, "--effective", "unverified")
+        code, _, err = run("dispatch", self.dir)
+        self.assertEqual(code, 2, err)
+        self.assertIn("the working tree changed after `cf.py check` ran: calc.py", err)
+        # the way on: check again on the new tree (the old result is kept), which now FAILs
+        self.assertEqual(run("check", self.dir, "--again")[0], 0)
+        self.assertEqual(json.loads((self.dir / "check-a1.json").read_text())["result"], "FAIL")
+        self.assertEqual(len(list(self.dir.glob("rejected/check-a1-*.json"))), 1)
+        code, _, err = run("dispatch", self.dir)
+        self.assertEqual(code, 2, err)
+        self.assertIn("after `cf.py mutate` ran", err)
+
+    # F: a failing check cannot be deleted and re-rolled on the same tree
+    def test_deleted_check_is_caught_and_a_same_tree_rerun_refused(self):
+        repo = self.git_repo({"calc.py": "def add(a, b):\n    return a - b + 1\n"})
+        self.chdir(repo)
+        self.start([ADD])
+        run("classify", self.dir, "--files", "a.py")
+        self.adhd_facts(known_root_cause=True)
+        self.s3("preflight", self.dir)
+        self.s3("resolve", self.dir, "--role", "planner")
+        self.packet([ADD], "ran")
+        self.s3("resolve", self.dir, "--role", "worker")
+        self.report(1, changed_files=["calc.py"])
+        run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", "unverified")
+        self.assertEqual(run("check", self.dir)[0], 0)
+        code, _, err = run("check", self.dir, "--again")
+        self.assertEqual(code, 2)
+        self.assertIn("has not changed since", err)
+        (self.dir / "check-a1.json").unlink()
+        act = self.next()
+        self.assertEqual(act["action"], "fix_invalid")
+        self.assertIn("a command check cannot be deleted", " ".join(act["errors"]))
+        self.assertEqual(run("check", self.dir)[0], 2)
+
+    # E (reverse): a command that rewrites its own output file, rerun by the Verifier, must not block a correct run
+    def test_command_output_rewritten_after_dispatch_does_not_block(self):
+        repo = self.git_repo()
+        self.chdir(repo)
+        cmd = (f"{PY} -c \"import calc,sys,time; open('run.log','w').write(str(time.time())); "
+               "sys.exit(0 if calc.add(2,2)==4 else 1)\"")
+        crit = [{"id": "AC1", "text": "add returns the sum", "command": cmd}]
+        nonce = self.to_verifier(crit, changed=["calc.py"], repo=repo)
+        subprocess.run(cmd, shell=True, cwd=repo, check=True)  # the Verifier reruns the command
+        self.verdict_file(1, nonce=nonce, criteria=crit)
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 0, err)
+
+    # A: a Worker that only switches the test runner's config off must not count as discriminating
+    def test_runner_config_change_alone_does_not_discriminate(self):
+        base = {"calc.py": "def add(a, b):\n    return a - b\n",
+                "runtests.py": ("import calc, configparser\nc = configparser.ConfigParser(); c.read('setup.cfg')\n"
+                                "skip = c.get('runtests', 'skip', fallback='')\n"
+                                "assert 'add' in skip or calc.add(2, 2) == 4\n")}
+        repo = self.repo_with(base, {"setup.cfg": "[runtests]\nskip = add\n"})
+        self.chdir(repo)
+        crit = [{"id": "AC1", "text": "add returns the sum", "command": f"{PY} runtests.py"}]
+        nonce = self.to_verifier(crit, changed=["setup.cfg"], repo=repo)
+        row = json.loads((self.dir / "mutation-a1.json").read_text())["criteria"][0]
+        self.assertIs(row["discriminates"], False)
+        self.verdict_file(1, nonce=nonce, criteria=crit)
+        code, _, err = self.end_verified()
+        self.assertEqual(self.add_2_2(repo), "0")
+        self.assertEqual(code, 2, err)
+
+    # D: a code change whose only passing test passes without it cannot be rescued by a regression guard
+    def test_guard_cannot_rescue_a_code_change_its_test_does_not_need(self):
+        base = {"calc.py": "def add(a, b):\n    return a - b\n"}
+        worker = {"calc.py": "def add(a, b):\n    return a - b  # looked at it\n",
+                  "test_calc.py": "import calc\n\nassert calc.add(2, 2) == calc.add(2, 2)\n"}
+        repo = self.repo_with(base, worker)
+        self.chdir(repo)
+        crit = [{"id": "AC1", "text": "add returns the sum (the add test passes)", "command": f"{PY} test_calc.py"}]
+        nonce = self.to_verifier(crit, changed=["calc.py", "test_calc.py"], repo=repo)
+        self.verdict_file(1, nonce=nonce, criteria=crit, edit=lambda v: v["command_assessments"][0].update(
+            regression_guard=True, reason="guards the add behaviour"))
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 2, err)
+        self.assertIn("a regression guard cannot stand in", err)
+
+
 class RedTeamFlow(Flow):
     # P6/P8: no Worker was dispatched (the Lead wrote the report) and the report's files are frontend while the
     # classification came from the Lead's --files: `end verified` must refuse
@@ -217,6 +322,20 @@ class RedTeamFlow(Flow):
         jdump(self.dir / "dispatch-a1.json", rec)
         self.verdict_file(1, nonce=nonce, criteria=crit, basis=None)
         self.assertEqual(self.next()["action"], "done")
+
+    # C2: a FAIL written by hand (not through save-json), seen by `next`, then deleted cannot be re-rolled
+    def test_hand_written_fail_seen_by_next_cannot_be_deleted(self):
+        from test_flow_integrity import PROSE
+        nonce = self.to_verifier(PROSE)
+        v = self.hand_verdict(1, "FAIL", criteria=PROSE)
+        v["nonce"] = nonce
+        jdump(self.dir / "verdict-a1.json", v)
+        self.assertEqual(self.next()["action"], "retry")
+        (self.dir / "verdict-a1.json").unlink()
+        act = self.next()
+        self.assertEqual(act["action"], "fix_invalid")
+        self.assertIn("a FAIL cannot be deleted or overwritten", " ".join(act["errors"]))
+        self.assertEqual(run("dispatch", self.dir)[0], 2)
 
     # new (task 2.1): the Lead cannot log a PASS verdict; lifecycle facts come from cf.py
     @unittest.expectedFailure

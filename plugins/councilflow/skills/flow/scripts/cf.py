@@ -571,7 +571,7 @@ def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_
             errors.append(f"source files changed after the Verifier was dispatched: {', '.join(changed)}; "
                           "restore them, or run `cf.py dispatch` and verify again")
         elif isinstance(rec.get("tree"), dict):
-            moved = _tree_diff(rec["tree"], _tree_state(rec.get("root", ".")))
+            moved = _tree_diff(rec["tree"], _tree_state(rec.get("root", ".")), rec.get("ignore") or ())
             if moved:
                 errors.append(f"the working tree changed after the Verifier was dispatched: {', '.join(moved[:10])}; "
                               "restore it, or run `cf.py dispatch` and verify again")
@@ -663,12 +663,17 @@ def evaluate_attempt(d: Path, k: int, base: dict, max_attempts: int) -> dict:
             return {"action": "blocked", "blocker": report["blocker"], "command": f"cf.py retry {p['packet']} {p['report']}"}
         fail_source = None
         if any_command(packet):
+            erased = [f"a command check recorded for attempt {k} (verdicts.jsonl, sha256 {e[:12]}) is missing: a command "
+                      "check cannot be deleted or rewritten; restore it (to check a changed tree, `cf.py check --again` "
+                      "keeps the old result)" for e in _erased_checks(d, k)][:1]
             if not p["check"].exists():
+                if erased:
+                    return bad(p["check"], erased)
                 return {"action": "run_check", "attempt": k, "command": f"cf.py check {d}"}
             cur = p["check"]
             errors, result = validate_check(d, k, packet)
-            if errors:
-                return bad(p["check"], errors)
+            if errors or erased:
+                return bad(p["check"], errors or erased)
             # a failing check still goes to the Verifier: it confirms the failure is real and not a broken command
         if any_command(packet):
             if not p["mutation"].exists():
@@ -689,6 +694,7 @@ def evaluate_attempt(d: Path, k: int, base: dict, max_attempts: int) -> dict:
                         "check": str(p["check"]) if any_command(packet) else None,
                         "mutation": str(p["mutation"]) if any_command(packet) else None, **_tier(packet, "verifier")}
             cur = p["verdict"]
+            _note_fail(d, k)
             errors, nxt = check_independent_verdict(d, k, packet, _load(p["verdict"]), max_attempts)
             if errors:
                 return bad(p["verdict"], errors)
@@ -705,7 +711,8 @@ def evaluate_attempt(d: Path, k: int, base: dict, max_attempts: int) -> dict:
 
 
 def next_action(run_dir, max_attempts: int = 3) -> dict:
-    """Read-only: derive the Lead's single next action from the files in run_dir."""
+    """Derive the Lead's single next action from the files in run_dir. Its only write: a verdict file that claims FAIL
+    and is not yet in verdicts.jsonl is recorded there, so it cannot be deleted unseen."""
     d = Path(run_dir)
     try:
         base = load_baseline(d)
@@ -1000,8 +1007,28 @@ def _run_shell(command: str, cwd=None, timeout=None, env=None) -> tuple[int | No
         return None, partial if isinstance(partial, str) else "", True
 
 
-def run_check(run_dir) -> int:
+def _again(d: Path, kind: str) -> list[str]:
+    """`cf.py check|mutate --again`: set the attempt's result aside (kept under rejected/ and in the ledger) so it can run
+    on a tree that has changed since. A result is never rerun on the same tree, so a failing or flaky one is not re-rolled."""
+    n = _latest(d)
+    label = "check" if kind == "check" else "mutate"
+    if not n or not _paths(d, n)[kind].is_file():
+        return [f"nothing to run again: there is no {kind}-a{n}.json; run `cf.py {label}`"]
+    p = _paths(d, n)
+    if p["verdict"].exists():
+        return [f"{p['verdict'].name} exists: the evidence of a verified attempt cannot be replaced; retry instead"]
+    old = _load_or_empty(p[kind])
+    ignore = _load_or_empty(p["check"]).get("outputs") or ()
+    if not isinstance(old.get("tree"), dict) or not _tree_diff(old["tree"], _tree_state(_run_root(d)), ignore):
+        return [f"the working tree has not changed since {p[kind].name} ran; a {kind} result is never rerun on the same tree"]
+    _set_aside(d, p[kind], kind, n)
+    return []
+
+
+def run_check(run_dir, again=False) -> int:
     d = Path(run_dir)
+    if again and (errors := _again(d, "check")):
+        return _fail(errors)
     act = next_action(d)
     if act["action"] == "dispatch_verifier" and not any_command(_load(_paths(d, act["attempt"])["packet"])):
         packet = _load(_paths(d, act["attempt"])["packet"])
@@ -1013,6 +1040,8 @@ def run_check(run_dir) -> int:
     p = _paths(d, n)
     packet = _load(p["packet"])
     results, corrections = [], []
+    root = _run_root(d)
+    before = _tree_state(root)
     for c in (c for c in packet["criteria"] if _has_cmd(c)):  # prose criteria are the Verifier's alone
         code, output, timed_out = _run_shell(c["command"], timeout=c.get("timeout"))
         code = -1 if code is None else code
@@ -1026,9 +1055,13 @@ def run_check(run_dir) -> int:
     out = {"schema": "cf-check-1", "task_id": packet["task_id"], "attempt": n, "kind": "command_check",
            "verified_by": "cf.py check", "independent": False, "result": "FAIL" if corrections else "PASS",
            "cwd": str(Path.cwd().resolve()), "criteria": results, "corrections": corrections,
-           "packet_sha256": file_sha(p["packet"]), "report_sha256": file_sha(p["report"])}
+           "packet_sha256": file_sha(p["packet"]), "report_sha256": file_sha(p["report"]),
+           # the tree the commands ran on, and the files they rewrote themselves (ignored by later tree comparisons)
+           "tree": before, "outputs": _tree_files_moved(before, _tree_state(root)) if before is not None else []}
     with open(p["check"], "x", encoding="utf-8", newline="\n") as fh:  # one command check per attempt, never overwritten
         fh.write(json.dumps(out, indent=2, ensure_ascii=False) + "\n")
+    _ledger_append(d, {"kind": "check", "attempt": n, "sha256": file_sha(p["check"]), "result": out["result"],
+                       "ts": round(time.time(), 3)})
     print(json.dumps({"result": out["result"], "check_file": str(p["check"]), "independent": False,
                       "criteria": [{"id": r["id"], "result": r["result"]} for r in results]}))
     return 0
@@ -1260,14 +1293,19 @@ def _fresh_run(root: Path, command: str, old: dict | None, timeout: int | None =
 
 
 TEST_DIRS = ("tests", "test", "__tests__", "spec", "specs")
+# files that decide which tests run and how: switching a test off here is a test change, not a code change
+RUNNER_FILES = {"conftest.py", "pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml", "noxfile.py", ".coveragerc",
+                "package.json", "makefile", "gnumakefile", "justfile", "phpunit.xml", "phpunit.xml.dist"}
+RUNNER_PATTERN = r"^(?:(?:jest|vitest|karma|playwright|cypress|mocha|ava)\.conf(?:ig)?\.[^.]+|\.mocharc(?:\.[^.]+)?)$"
 
 
 def _is_test_file(f: str) -> bool:
-    """A test by its path: under a tests/ directory, or named test_*, *_test.*, *.test.*, *.spec.* or conftest.py."""
+    """A test or a test-runner setting by its path: under a tests/ directory, named test_*, *_test.*, *.test.* or
+    *.spec.*, or one of the files that choose which tests run (pytest.ini, setup.cfg, package.json, jest.config.js, ...)."""
     parts = _norm(f).split("/")
     name = parts[-1].lower()
-    return any(p.lower() in TEST_DIRS for p in parts[:-1]) or name.startswith("test_") or name == "conftest.py" \
-        or bool(re.search(r"(_test|\.test|\.spec)\.[^.]+$", name))
+    return any(p.lower() in TEST_DIRS for p in parts[:-1]) or name.startswith("test_") or name in RUNNER_FILES \
+        or bool(re.search(r"(_test|\.test|\.spec)\.[^.]+$", name)) or bool(re.match(RUNNER_PATTERN, name))
 
 
 def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> dict:
@@ -1327,6 +1365,7 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
                     # a failing revert proves nothing when it only drops the Worker's own test: the code change must
                     # make the difference with the Worker's tests kept (plan task 1.1)
                     code_only = {f: v for f, v in kept_revert.items() if f not in tests_of(c)}
+                    row["code_changed"] = bool(code_only)
                     if code_only:
                         co = _fresh_run(root, c["command"], code_only, c.get("timeout"))
                         leftovers.append(co["leftover"])
@@ -1337,8 +1376,7 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
                         row["discriminates"] = False
                         row["reason"] = ("only the Worker's test changed: with the code reverted and the Worker's tests "
                                          f"({', '.join(sorted(tests_of(c)))}) kept, the command still passes"
-                                         + ("" if code_only else "; the change touches tests only, so a PASS needs "
-                                            "regression_guard"))
+                                         + ("" if code_only else "; the change touches tests only"))
                     elif row["code_only_exit"] is None:
                         row["discriminates"] = None
                         row["reason"] = "inconclusive: the run with only the code reverted (tests kept) did not finish"
@@ -1352,14 +1390,17 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
     return out
 
 
-def run_mutation(run_dir, repo=".", base="HEAD") -> int:
+def run_mutation(run_dir, repo=".", base="HEAD", again=False) -> int:
     d = Path(run_dir)
+    if again and (errors := _again(d, "mutation")):
+        return _fail(errors)
     act = next_action(d)
     if act["action"] != "run_mutation":
         return _fail([f"cannot run the mutation check now: next action is {act['action']}"] + list(act.get("errors", [])))
     n = act["attempt"]
     p = _paths(d, n)
     packet, report = _load(p["packet"]), _load(p["report"])
+    tree = _tree_state(Path(repo).resolve())  # the tree the copies were made from
     res = mutation_probe(Path(repo), base, report["changed_files"], [c for c in packet["criteria"] if _has_cmd(c)],
                          _snapshot_for(d, repo), _reported_files(d, n - 1))
     if res["status"] == "invalid_report":  # nothing is written: the report must be fixed, so a later probe sees the new one
@@ -1368,7 +1409,7 @@ def run_mutation(run_dir, repo=".", base="HEAD") -> int:
     if res["status"] == "invalid_base":
         return _fail([res["reason"]])
     out = {"schema": "cf-mutation-1", "task_id": packet["task_id"], "attempt": n, **res, "base": base,
-           "packet_sha256": file_sha(p["packet"]), "report_sha256": file_sha(p["report"])}
+           "packet_sha256": file_sha(p["packet"]), "report_sha256": file_sha(p["report"]), "tree": tree}
     with open(p["mutation"], "x", encoding="utf-8", newline="\n") as fh:  # one mutation check per attempt, never overwritten
         fh.write(json.dumps(out, indent=2, ensure_ascii=False) + "\n")
     print(json.dumps({"status": out["status"], "reason": out["reason"], "mutation_file": str(p["mutation"]),
@@ -1414,13 +1455,25 @@ def _tree_state(root) -> dict | None:
             "files": _tree_hashes(root, sorted(set(names)))}
 
 
-def _tree_diff(old: dict, new: dict | None) -> list[str]:
-    """What differs between two _tree_state results, for an error message."""
+def _tree_files_moved(old: dict | None, new: dict | None) -> list[str]:
+    """Files whose state differs between two _tree_state results (no HEAD comparison)."""
+    a, b = (old or {}).get("files") or {}, (new or {}).get("files") or {}
+    return sorted(f for f in set(a) | set(b) if a.get(f, "<clean>") != b.get(f, "<clean>"))
+
+
+def _tree_diff(old: dict, new: dict | None, ignore=()) -> list[str]:
+    """What differs between two _tree_state results, for an error message. `ignore`: files a command criterion itself
+    rewrites (recorded by `cf.py check` as its outputs), so rerunning the commands does not count as a change."""
     if new is None:
         return ["the repository can no longer be read"]
     out = [f"HEAD moved from {str(old.get('head'))[:12]} to {str(new.get('head'))[:12]}"] if old.get("head") != new["head"] else []
-    a, b = old.get("files") or {}, new["files"]
-    return out + sorted(f for f in set(a) | set(b) if a.get(f, "<clean>") != b.get(f, "<clean>"))
+    skip = set(ignore or ())
+    return out + [f for f in _tree_files_moved(old, new) if f not in skip]
+
+
+def _run_root(d: Path) -> str:
+    """The repository a run works in: start-snapshot.json's root, else the current directory."""
+    return str((_try(Path(d) / "start-snapshot.json") or {}).get("root") or Path.cwd().resolve())
 
 
 def _load_or_empty(path) -> dict:
@@ -1438,7 +1491,8 @@ def _claimed(path):
     return v.strip().upper() if isinstance(v, str) else None
 
 
-LEDGER = "verdicts.jsonl"  # append-only record of every verdict file `cf.py save-json` wrote (plan task 1.4)
+LEDGER = "verdicts.jsonl"  # append-only record of every verdict file `cf.py save-json` wrote or `cf.py next` saw claim FAIL
+# (plan task 1.4), and of every command check `cf.py check` wrote (kind "check")
 
 
 def _ledger_append(d: Path, entry: dict) -> None:
@@ -1468,8 +1522,25 @@ def _erased_fails(d: Path, n: int) -> list[str]:
     """FAIL verdicts the ledger recorded for attempt n whose file is neither verdict-a<n>.json nor kept in rejected/."""
     p = _paths(d, n)["verdict"]
     kept = {file_sha(f) for f in [p, *_rejected(d, n, "verdict")] if f.is_file()}
-    return [e["sha256"] for e in _ledger(d) if e["attempt"] == n and str(e.get("verdict", "")).strip().upper() == "FAIL"
-            and e["sha256"] not in kept]
+    return [e["sha256"] for e in _ledger(d) if e["attempt"] == n and e.get("kind", "verdict") == "verdict"
+            and str(e.get("verdict", "")).strip().upper() == "FAIL" and e["sha256"] not in kept]
+
+
+def _erased_checks(d: Path, n: int) -> list[str]:
+    """Command checks the ledger recorded for attempt n whose file is neither check-a<n>.json nor kept in rejected/."""
+    p = _paths(d, n)["check"]
+    kept = {file_sha(f) for f in [p, *_rejected(d, n, "check")] if f.is_file()}
+    return [e["sha256"] for e in _ledger(d) if e["attempt"] == n and e.get("kind") == "check" and e["sha256"] not in kept]
+
+
+def _note_fail(d: Path, n: int) -> None:
+    """A verdict file that claims FAIL but was not saved through `cf.py save-json` (the Lead wrote it some other way) is
+    recorded the first time `cf.py next` sees it, so deleting it afterwards cannot re-roll the attempt."""
+    f = _paths(d, n)["verdict"]
+    if _claimed(f) == "FAIL":
+        sha = file_sha(f)
+        if not any(e["sha256"] == sha for e in _ledger(d)):
+            _ledger_append(d, {"attempt": n, "sha256": sha, "verdict": "FAIL", "seen_by": "cf.py next", "ts": round(time.time(), 3)})
 
 
 def _rejected(d: Path, n: int, kind: str) -> list[Path]:
@@ -1503,6 +1574,20 @@ def issue_dispatch(run_dir, max_attempts: int = 3) -> tuple[dict | None, list[st
     n = act["attempt"]
     p = _paths(d, n)
     packet = _load(p["packet"])
+    root = _run_root(d)
+    tree = _tree_state(root)
+    ignore = list(_load_or_empty(p["check"]).get("outputs") or []) if any_command(packet) else []
+    if any_command(packet) and tree is not None:
+        # the check and the mutation describe the tree they ran on: the Verifier must be sent to that same tree
+        stale = []
+        for kind, label in (("check", "check"), ("mutation", "mutate")):
+            old = _load_or_empty(p[kind]).get("tree")
+            moved = _tree_diff(old, tree, ignore) if isinstance(old, dict) else []
+            if moved:
+                stale.append(f"the working tree changed after `cf.py {label}` ran: {', '.join(moved[:10])}; run "
+                             f"`cf.py {label} {d} --again` so its evidence describes the tree the Verifier will see")
+        if stale:
+            return None, stale
     # a superseded record is kept under rejected/ so the number of Verifier dispatches stays visible
     old = _load_or_empty(p["dispatch"])
     if p["dispatch"].exists():
@@ -1512,9 +1597,10 @@ def issue_dispatch(run_dir, max_attempts: int = 3) -> tuple[dict | None, list[st
            "check_sha256": file_sha(p["check"]) if any_command(packet) and p["check"].is_file() else None,
            "mutation_sha256": file_sha(p["mutation"]) if any_command(packet) and p["mutation"].is_file() else None,
            "issued_ts": round(time.time(), 3), "verdict_schema": VERDICT_SCHEMA}
-    rec["root"] = str((_try(d / "start-snapshot.json") or {}).get("root") or Path.cwd().resolve())
+    rec["root"] = root
     rec["files_sha256"] = _tree_hashes(rec["root"], _reported_files(d, n))
-    rec["tree"] = _tree_state(rec["root"])  # the whole tree, so an unreported edit after dispatch is caught too (task 1.3)
+    rec["tree"] = tree  # the whole tree, so an unreported edit after dispatch is caught too (task 1.3)
+    rec["ignore"] = ignore  # files the command criteria rewrite themselves; a Verifier that reruns them may change these
     if claimed == "FAIL" or old.get("locked_outcome") == "FAIL" or any(_claimed(f) == "FAIL" for f in _rejected(d, n, "verdict")):
         rec["locked_outcome"] = "FAIL"
     with open(p["dispatch"], "x", encoding="utf-8", newline="\n") as fh:
@@ -2320,11 +2406,11 @@ def main(argv=None) -> int:
         if cmd == "check":
             if not Path(rest[0]).is_dir():
                 return _fail([f"{rest[0]} is not a directory"])
-            return run_check(rest[0])
+            return run_check(rest[0], "--again" in rest)
         if cmd == "mutate":
             if not Path(rest[0]).is_dir():
                 return _fail([f"{rest[0]} is not a directory"])
-            return run_mutation(rest[0], _opt(rest, "--repo", "."), _opt(rest, "--base", "HEAD"))
+            return run_mutation(rest[0], _opt(rest, "--repo", "."), _opt(rest, "--base", "HEAD"), "--again" in rest)
         if cmd == "next":
             if not Path(rest[0]).is_dir():
                 return _fail([f"{rest[0]} is not a directory"])
