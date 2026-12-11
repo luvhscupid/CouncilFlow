@@ -1242,6 +1242,17 @@ def _fresh_run(root: Path, command: str, old: dict | None, timeout: int | None =
     return out
 
 
+TEST_DIRS = ("tests", "test", "__tests__", "spec", "specs")
+
+
+def _is_test_file(f: str) -> bool:
+    """A test by its path: under a tests/ directory, or named test_*, *_test.*, *.test.*, *.spec.* or conftest.py."""
+    parts = _norm(f).split("/")
+    name = parts[-1].lower()
+    return any(p.lower() in TEST_DIRS for p in parts[:-1]) or name.startswith("test_") or name == "conftest.py" \
+        or bool(re.search(r"(_test|\.test|\.spec)\.[^.]+$", name))
+
+
 def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> dict:
     """Per command: a control run on a fresh unreverted copy, then a run on a fresh reverted copy. Only control 0 plus a
     reverted exit code is conclusive; every other row is inconclusive and needs a regression guard."""
@@ -1251,6 +1262,10 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
     own_path = canon(root.as_posix())
     # `doubtful`: files whose pre-Worker state already differed from base; reverting them must not be what makes a command fail
     kept_revert = {f: c for f, c in old.items() if f not in doubtful}
+
+    def tests_of(c):  # reverted files that are tests: by path shape, or named in the criterion's command
+        cmd = c["command"].replace("\\", "/")
+        return {f for f in old if _is_test_file(f) or re.search(r"(?<![\w.-])(?:\./)?" + re.escape(f) + r"(?![\w/-])", cmd)}
     rows, leftovers = [], []
     for c in criteria:
         row = {"id": c["id"], "command": c["command"], "control_exit": None, "baseline_exit": None, "discriminates": None}
@@ -1291,6 +1306,25 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
                                          "ran (or no start-snapshot.json for this repository shows otherwise)")
                 else:
                     row["discriminates"] = rev["exit"] != 0
+                if row["discriminates"] is True and tests_of(c):
+                    # a failing revert proves nothing when it only drops the Worker's own test: the code change must
+                    # make the difference with the Worker's tests kept (plan task 1.1)
+                    code_only = {f: v for f, v in kept_revert.items() if f not in tests_of(c)}
+                    if code_only:
+                        co = _fresh_run(root, c["command"], code_only, c.get("timeout"))
+                        leftovers.append(co["leftover"])
+                        row["code_only_exit"] = None if co["setup_error"] or co["timed_out"] else co["exit"]
+                    else:
+                        row["code_only_exit"] = ctl["exit"]  # nothing but tests changed: the code-only revert is the control
+                    if row["code_only_exit"] == 0:
+                        row["discriminates"] = False
+                        row["reason"] = ("only the Worker's test changed: with the code reverted and the Worker's tests "
+                                         f"({', '.join(sorted(tests_of(c)))}) kept, the command still passes"
+                                         + ("" if code_only else "; the change touches tests only, so a PASS needs "
+                                            "regression_guard"))
+                    elif row["code_only_exit"] is None:
+                        row["discriminates"] = None
+                        row["reason"] = "inconclusive: the run with only the code reverted (tests kept) did not finish"
         if row["discriminates"] is None:
             row["reason"] += "; a PASS needs regression_guard"
             row["needs_guard"] = True

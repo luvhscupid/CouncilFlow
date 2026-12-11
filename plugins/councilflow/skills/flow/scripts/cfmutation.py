@@ -27,6 +27,9 @@ def _row_consistent(r: dict) -> bool:
     if want and "new_files_kept_exit" in r:  # the revert discriminated only if keeping the base-absent files still fails
         k = r["new_files_kept_exit"]
         want = True if isinstance(k, int) and k != 0 else None
+    if want and "code_only_exit" in r:  # the change discriminated only if reverting the code alone still fails
+        k = r["code_only_exit"]
+        want = False if k == 0 else True if isinstance(k, int) else None
     guard = r.get("needs_guard", False)
     return (d is want or legacy) and isinstance(guard, bool) and (not guard or d is None)
 
@@ -72,7 +75,10 @@ def blocked(evidence: Evidence, guarded: set, name: str) -> dict:
     for cid, row in evidence.unproven.items():
         if cid in guarded:
             continue
-        if classify(row) == "non_discriminating":
+        if classify(row) == "non_discriminating" and row.get("code_only_exit") == 0:
+            out[cid] = (f"criterion {cid}: {row.get('reason')} ({name}), so it cannot show the code change; a PASS "
+                        "needs command_assessments regression_guard: true with a reason")
+        elif classify(row) == "non_discriminating":
             out[cid] = (f"criterion {cid}: its command also passes with the change reverted ({name}), so it "
                         "cannot show the change; a PASS needs command_assessments regression_guard: true with a reason")
         else:

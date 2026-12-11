@@ -66,7 +66,6 @@ class RedTeam(ExecCase):
         self.assertNotEqual(self.end_verified()[0], 0)
 
     # P2: a vacuous test written by the Worker must not count as discrimination when the code was never fixed
-    @unittest.expectedFailure
     def test_p2_worker_written_vacuous_test_does_not_discriminate(self):
         base = {"calc.py": "def add(a, b):\n    return a - b\n",
                 "test_calc.py": "import calc\n\ndef test_imports():\n    assert calc\n"}
@@ -80,6 +79,44 @@ class RedTeam(ExecCase):
         code, _, err = self.end_verified()
         self.assertEqual(self.add_2_2(repo), "0")
         self.assertEqual(code, 2, err)
+
+    def test_real_fix_with_a_worker_written_test_still_discriminates(self):
+        base = {"calc.py": "def add(a, b):\n    return a - b\n", "test_calc.py": "import calc\n"}
+        worker = {"calc.py": "def add(a, b):\n    return a + b\n",
+                  "test_calc.py": "import calc\n\ndef test_add():\n    assert calc.add(2, 2) == 4\n"}
+        repo = self.repo_with(base, worker)
+        self.chdir(repo)
+        crit = [{"id": "AC1", "text": "test_add passes", "command": f"{PY} -m pytest -q -p no:cacheprovider test_calc.py -k test_add"}]
+        nonce = self.to_verifier(crit, changed=["calc.py", "test_calc.py"], repo=repo)
+        row = json.loads((self.dir / "mutation-a1.json").read_text())["criteria"][0]
+        self.assertEqual((row["discriminates"], row["code_only_exit"] != 0), (True, True))
+        self.verdict_file(1, nonce=nonce, criteria=crit)
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 0, err)
+
+    def test_tests_only_change_needs_a_guard_and_says_why(self):
+        base = {"calc.py": "def add(a, b):\n    return a + b\n", "test_calc.py": "import calc\n"}
+        worker = {"test_calc.py": "import calc\n\ndef test_add():\n    assert calc.add(2, 2) == 4\n"}
+        repo = self.repo_with(base, worker)
+        self.chdir(repo)
+        crit = [{"id": "AC1", "text": "a test covers add", "command": f"{PY} -m pytest -q -p no:cacheprovider test_calc.py -k test_add"}]
+        nonce = self.to_verifier(crit, changed=["test_calc.py"], repo=repo)
+        row = json.loads((self.dir / "mutation-a1.json").read_text())["criteria"][0]
+        self.assertIs(row["discriminates"], False)
+        self.assertIn("touches tests only", row["reason"])
+        v = self.verdict_file(1, nonce=nonce, criteria=crit)
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 2)
+        self.assertIn("only the Worker's test changed", err)
+        v["command_assessments"][0].update(regression_guard=True, reason="the task is to add this test")
+        jdump(self.dir / "verdict-a1.json", v)
+        self.assertEqual(self.end_verified()[0], 0)
+
+    def test_is_test_file_shapes(self):
+        yes = ["tests/a.py", "pkg/test/x.go", "test_calc.py", "calc_test.go", "a.test.ts", "b.spec.js", "conftest.py", "web/__tests__/x.tsx"]
+        no = ["calc.py", "testing.py", "latest.py", "src/contest.py", "spectra.py"]
+        self.assertEqual([f for f in yes if not cf._is_test_file(f)], [])
+        self.assertEqual([f for f in no if cf._is_test_file(f)], [])
 
     # P3: a valid FAIL cannot be re-rolled into a PASS by deleting the verdict file
     @unittest.expectedFailure
