@@ -1362,15 +1362,47 @@ def _revert(work: Path, old: dict) -> None:
             t.write_bytes(content)
 
 
-def _fresh_run(root: Path, command: str, old: dict | None, timeout: int | None = None) -> dict:
+COPY_SKIP = (".git", ".councilflow", "__pycache__")
+
+
+def _tree_files(root: Path, also=()) -> list[str]:
+    """What a probe copy holds: tracked files plus untracked files git does not ignore (plan 6.2), and every file in
+    `also` (the reverted files, which may be ignored ones). Ignored build output such as node_modules is left out, so a
+    copy costs the size of the source, not of the dependencies; a command that needs ignored files runs without them."""
+    r = _git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+    if r.returncode != 0:
+        raise OSError(f"git ls-files failed: {r.stderr.decode('utf-8', 'replace').strip()}")
+    names = [n for n in r.stdout.decode("utf-8", "replace").split("\0") if n] + [str(f) for f in also]
+    return [n for n in dict.fromkeys(names) if not any(p in COPY_SKIP for p in n.split("/"))]
+
+
+def _copy_into(root: Path, work: Path, files: list[str]) -> None:
+    """Copy the listed paths of root into work, symlinks as symlinks; a listed directory (a submodule) is copied whole
+    without its .git. A path that no longer exists (deleted in the working tree) is skipped."""
+    work.mkdir(parents=True)
+    for n in files:
+        src, dst = root / n, work / n
+        if not src.resolve().is_relative_to(root) and not src.is_symlink():
+            continue  # under a symlinked directory that leads outside: the link itself is copied as a link
+        if src.is_symlink():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if not os.path.lexists(dst):
+                os.symlink(os.readlink(src), dst)
+        elif src.is_dir():
+            shutil.copytree(src, dst, symlinks=True, ignore=shutil.ignore_patterns(*COPY_SKIP), dirs_exist_ok=True)
+        elif src.is_file():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+
+
+def _fresh_run(root: Path, command: str, old: dict | None, timeout: int | None = None, files: list | None = None) -> dict:
     """One command in its own fresh copy of root (reverted to `old` when given), so no run sees another run's files."""
     tmp = Path(tempfile.mkdtemp(prefix="cf-mutation-")).resolve()
     work = tmp / "repo"
     out = {"exit": None, "timed_out": False, "setup_error": None, "output": ""}
     try:
-        # shortcut: copies the whole working tree (minus .git, .councilflow and __pycache__) twice per command; slow on
-        # huge repos. Upgrade to a `git worktree` plus an overlay of untracked files if that becomes a problem.
-        shutil.copytree(root, work, symlinks=True, ignore=shutil.ignore_patterns(".git", ".councilflow", "__pycache__"))
+        # tracked plus untracked-not-ignored files only (plan 6.2); still two or more copies per command
+        _copy_into(root, work, files if files is not None else _tree_files(root, old or ()))
         if old is not None:
             _revert(work, old)
     except Exception as exc:
@@ -1407,6 +1439,7 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
     own_path = canon(root.as_posix())
     # `doubtful`: files whose pre-Worker state already differed from base; reverting them must not be what makes a command fail
     kept_revert = {f: c for f, c in old.items() if f not in doubtful}
+    files = _tree_files(root, old)  # one listing for every copy of this probe
 
     def tests_of(c):  # reverted files that are tests: by path shape, or named in the criterion's command
         cmd = c["command"].replace("\\", "/")
@@ -1418,7 +1451,7 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
         if own_path in canon(c["command"]):
             row["reason"] = "not run: the command contains the repository's absolute path, so it would act on the real tree"
         else:
-            ctl = _fresh_run(root, c["command"], None, c.get("timeout"))
+            ctl = _fresh_run(root, c["command"], None, c.get("timeout"), files=files)
             leftovers.append(ctl["leftover"])
             row["control_exit"] = ctl["exit"]
             if ctl["setup_error"]:
@@ -1431,7 +1464,7 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
                 tail = _redact(ctl["output"]).strip()[-200:]
                 row["reason"] = f"inconclusive: the control run on the unreverted copy exited {ctl['exit']}, not 0" + (f": {tail}" if tail else "")
             else:
-                rev = _fresh_run(root, c["command"], old, c.get("timeout"))
+                rev = _fresh_run(root, c["command"], old, c.get("timeout"), files=files)
                 leftovers.append(rev["leftover"])
                 row["baseline_exit"] = rev["exit"]
                 if rev["setup_error"]:
@@ -1440,7 +1473,7 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
                     row["reason"] = "inconclusive: the run with the change reverted " + ("timed out" if rev["timed_out"] else "could not start")
                 elif rev["exit"] != 0 and doubtful:
                     # the change discriminates only if the revert still fails with the doubtful files left in place
-                    kept = _fresh_run(root, c["command"], kept_revert, c.get("timeout")) if kept_revert else ctl
+                    kept = _fresh_run(root, c["command"], kept_revert, c.get("timeout"), files=files) if kept_revert else ctl
                     leftovers.append(kept.get("leftover") if kept is not ctl else None)
                     row["new_files_kept_exit"] = None if kept["setup_error"] else kept["exit"]
                     if isinstance(row["new_files_kept_exit"], int) and row["new_files_kept_exit"] != 0:
@@ -1457,7 +1490,7 @@ def _probe_copy(root: Path, old: dict, criteria: list[dict], doubtful: set) -> d
                     code_only = {f: v for f, v in kept_revert.items() if f not in tests_of(c)}
                     row["code_changed"] = bool(code_only)
                     if code_only:
-                        co = _fresh_run(root, c["command"], code_only, c.get("timeout"))
+                        co = _fresh_run(root, c["command"], code_only, c.get("timeout"), files=files)
                         leftovers.append(co["leftover"])
                         row["code_only_exit"] = None if co["setup_error"] or co["timed_out"] else co["exit"]
                     else:

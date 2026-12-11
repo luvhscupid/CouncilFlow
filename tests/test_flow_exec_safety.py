@@ -271,9 +271,33 @@ class MutationExecTests(ExecCase):
             self.assertIn("absolute path", row["reason"])
             self.assertFalse((repo / f"marker{i}").exists())
 
+    def test_probe_copies_skip_ignored_files(self):
+        # plan 6.2: copies hold tracked and untracked-not-ignored files; an ignored node_modules is not copied
+        repo = self.git_repo()
+        (repo / ".gitignore").write_text("node_modules/\n", encoding="utf-8")
+        (repo / "node_modules" / "big").mkdir(parents=True)
+        (repo / "node_modules" / "big" / "index.js").write_text("x", encoding="utf-8")
+        (repo / "notes.txt").write_text("untracked, not ignored", encoding="utf-8")
+        probe = ("python -c \"import os, sys; sys.exit(0 if not os.path.exists('node_modules') and "
+                 "os.path.exists('notes.txt') and os.path.exists('.gitignore') else 3)\"")
+        crit = [dict(ADD), {"id": "AC2", "text": "copy shape", "command": probe}]
+        res = cf.mutation_probe(repo, "HEAD", ["calc.py"], crit)
+        self.assertEqual(res["status"], "ran")
+        self.assertIs(res["criteria"][0]["discriminates"], True)
+        self.assertEqual(res["criteria"][1]["control_exit"], 0, res["criteria"][1].get("reason"))
+
+    def test_an_ignored_changed_file_is_still_in_the_copy(self):
+        repo = self.git_repo()
+        (repo / ".gitignore").write_text("gen/\n", encoding="utf-8")
+        (repo / "gen").mkdir()
+        (repo / "gen" / "flag.txt").write_text("on", encoding="utf-8")
+        cmd = "python -c \"import sys; sys.exit(0 if open('gen/flag.txt').read() == 'on' else 1)\""
+        res = cf.mutation_probe(repo, "HEAD", ["gen/flag.txt"], [{"id": "AC1", "text": "flag", "command": cmd}])
+        self.assertEqual(res["criteria"][0]["control_exit"], 0, res)
+
     def test_copy_failures_are_inconclusive_rows_that_need_a_guard(self):
         repo = self.git_repo()
-        real = shutil.copytree
+        real = cf._copy_into
         for fail_on, where in ((1, "control copy"), (2, "reverted copy")):
             calls = []
 
@@ -282,7 +306,7 @@ class MutationExecTests(ExecCase):
                 if len(calls) == fail_on:
                     raise OSError("disk full")
                 return real(*a, **kw)
-            with mock.patch.object(cf.shutil, "copytree", side_effect=flaky):
+            with mock.patch.object(cf, "_copy_into", side_effect=flaky):
                 res = cf.mutation_probe(repo, "HEAD", ["calc.py"], [ADD])
             row = res["criteria"][0]
             self.assertEqual((res["status"], row["discriminates"], row["needs_guard"]), ("ran", None, True), where)
