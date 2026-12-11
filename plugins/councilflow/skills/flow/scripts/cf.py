@@ -1142,6 +1142,42 @@ def start_snapshot(cwd: Path) -> dict | None:
             "ignored": sorted(n for n in ignored.stdout.decode("utf-8", "replace").split("\0") if n)}
 
 
+START_FILES = "start-files"  # run-dir folder: content of files that already differed at start, named by sha256
+START_FILE_CAP, START_FILES_CAP = 2_000_000, 20_000_000  # bytes per file, bytes in all; bigger files stay doubtful
+
+
+def store_start_files(snap: dict, d: Path) -> int:
+    """Keep the content of each file that already differed from HEAD at `cf.py start` (the user's own uncommitted work),
+    so the mutation check can put exactly that content back instead of calling the file doubtful (plan 6.1, reviewer A
+    F8). Each copy is named by its sha256 and checked against it before use; files over the caps are not kept."""
+    root, out, total = Path(snap["root"]), Path(d) / START_FILES, 0
+    for name, sha in snap["files"].items():
+        t = root / name
+        if sha is None or not t.is_file() or t.is_symlink():
+            continue
+        size = t.stat().st_size
+        if size > START_FILE_CAP or total + size > START_FILES_CAP:
+            continue
+        data = t.read_bytes()
+        if _sha(data) != sha:  # changed between the hash and the read: not the state at start
+            continue
+        out.mkdir(parents=True, exist_ok=True)
+        (out / sha).write_bytes(data)
+        total += size
+    return total
+
+
+def _start_content(d: Path | None, sha: str | None):
+    """The stored start content for sha, or None when it was not kept or no longer matches its name."""
+    if d is None or not sha or not re.fullmatch(r"[0-9a-f]{64}", sha):
+        return None
+    p = Path(d) / START_FILES / sha
+    if not p.is_file():
+        return None
+    data = p.read_bytes()
+    return data if _sha(data) == sha else None
+
+
 def _snapshot_for(d: Path, repo) -> dict | None:
     """start-snapshot.json when it describes this repository root, else None (another root's state proves nothing)."""
     snap = _try(d / "start-snapshot.json")
@@ -1152,7 +1188,7 @@ def _snapshot_for(d: Path, repo) -> dict | None:
 
 
 def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict], snapshot: dict | None = None,
-                   earlier: list = ()) -> dict:
+                   earlier: list = (), run_dir: Path | None = None) -> dict:
     """Run each criterion command on a copy of root whose changed files are reverted to `base`.
 
     A command that still exits 0 there cannot tell the change apart from no change (`discriminates: false`). A row that
@@ -1161,7 +1197,8 @@ def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict], s
     PASS without regression_guard. `invalid_report` means the Worker's changed_files cannot drive the probe.
     `snapshot` is the tree recorded by `cf.py start` (start_snapshot). A listed file unchanged since then is not the Worker's
     change (invalid_report). A listed file whose state at start already differed from base (staged, edited, untracked,
-    ignored) is `doubtful`: deleting or reverting it must not be what makes a command fail (see _probe_copy). Without a
+    ignored) is `doubtful`: deleting or reverting it must not be what makes a command fail (see _probe_copy). When the
+    start content was kept (store_start_files in `run_dir`), the file is reverted to that start content instead, which is exactly "without the Worker", and it is not doubtful. Without a
     snapshot every listed file absent from base is doubtful.
     `earlier` lists files from earlier attempts' reports: they are reverted too, and one that no longer qualifies is
     skipped instead of invalidating this attempt's report.
@@ -1229,8 +1266,14 @@ def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict], s
         if start_sha == now:  # also a file already deleted (or absent) at start that is still gone
             return (f"changed file {f!r} is unchanged since `cf.py start`, so it is not the Worker's change "
                            f"(if the change was committed before the run started, rerun with --base)")
-        if start_sha != base_sha or any(f == e.rstrip("/") or f.startswith(e.rstrip("/") + "/") for e in snapshot["ignored"]):
-            doubtful.add(f)  # staged, edited, untracked, ignored or committed differently before the Worker ran
+        if any(f == e.rstrip("/") or f.startswith(e.rstrip("/") + "/") for e in snapshot["ignored"]):
+            doubtful.add(f)  # ignored at start: its content was never recorded
+        elif start_sha != base_sha:
+            kept = _start_content(run_dir, start_sha) if at_start is not None else None
+            if kept is not None:
+                old[f] = kept  # the user's own content before the Worker ran
+            else:  # not kept (too big, a symlink, deleted at start) or committed differently: unknown start state
+                doubtful.add(f)  # staged, edited, untracked, ignored or committed differently before the Worker ran
         return None
 
     own = list(dict.fromkeys(_norm(x) for x in changed))
@@ -1449,7 +1492,7 @@ def run_mutation(run_dir, repo=".", base="HEAD", again=False) -> int:
     packet, report = _load(p["packet"]), _load(p["report"])
     tree = _tree_state(Path(repo).resolve())  # the tree the copies were made from
     res = mutation_probe(Path(repo), base, report["changed_files"], [c for c in packet["criteria"] if _has_cmd(c)],
-                         _snapshot_for(d, repo), _reported_files(d, n - 1))
+                         _snapshot_for(d, repo), _reported_files(d, n - 1), run_dir=d)
     if res["status"] == "invalid_report":  # nothing is written: the report must be fixed, so a later probe sees the new one
         return _fail([f"{p['report'].name}: changed_files cannot drive the mutation check: {res['reason']}",
                       "have the Worker report exactly the files it changed, then rerun `cf.py mutate`"])
@@ -2540,6 +2583,7 @@ def main(argv=None) -> int:
             snap = start_snapshot(Path.cwd())
             if created and snap:
                 _write_json(d / "start-snapshot.json", snap)
+                store_start_files(snap, d)
             warnings = []  # said up front, before any Worker is paid for (reviewer C, F5)
             if any(_has_cmd(c) for c in base["criteria"]) and snap is None:
                 warnings.append("not a git repository: the mutation check cannot run here, so a command criterion can pass "

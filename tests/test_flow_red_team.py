@@ -181,7 +181,6 @@ class RedTeam(ExecCase):
         self.assertTrue(json.loads(self.log.read_text().splitlines()[-1])["evidence"]["tree_sha256"])
 
     # P5 (reverse): a correct fix to a file that already held the user's uncommitted work can pass honestly
-    @unittest.expectedFailure
     def test_p5_correct_fix_on_a_file_with_user_wip_passes_without_a_guard(self):
         repo = self.git_repo({"calc.py": "# user WIP note\ndef add(a, b):\n    return a + b\n"})
         self.pre_worker = [(repo / "calc.py", b"# user WIP note\ndef add(a, b):\n    return a - b\n")]
@@ -191,6 +190,30 @@ class RedTeam(ExecCase):
         code, _, err = self.end_verified()
         self.assertEqual(code, 0, err)
 
+
+    # 6.1: the start content is what the probe puts back, so a cosmetic edit on top of the user's WIP still cannot pass
+    def test_p5_cosmetic_edit_on_user_wip_does_not_discriminate(self):
+        repo = self.git_repo({"calc.py": "# user WIP note, tidied\ndef add(a, b):\n    return a + b\n"})
+        self.pre_worker = [(repo / "calc.py", b"# user WIP note\ndef add(a, b):\n    return a + b\n")]
+        self.chdir(repo)
+        nonce = self.to_verifier([ADD], changed=["calc.py"], repo=repo)
+        row = json.loads((self.dir / "mutation-a1.json").read_text())["criteria"][0]
+        self.assertIs(row["discriminates"], False)
+        self.verdict_file(1, nonce=nonce, criteria=[ADD])
+        self.assertEqual(self.end_verified()[0], 2)
+
+    def test_p5_tampered_start_copy_is_not_used(self):
+        repo = self.git_repo({"calc.py": "# user WIP note\ndef add(a, b):\n    return a + b\n"})
+        self.pre_worker = [(repo / "calc.py", b"# user WIP note\ndef add(a, b):\n    return a - b\n")]
+        self.chdir(repo)
+        self.start([ADD])
+        kept = list((self.dir / "start-files").iterdir())
+        self.assertEqual(len(kept), 1)
+        kept[0].write_bytes(b"def add(a, b):\n    raise SystemExit(1)\n")  # no longer matches its name
+        nonce = self.to_verifier([ADD], changed=["calc.py"], repo=repo)
+        row = json.loads((self.dir / "mutation-a1.json").read_text())["criteria"][0]
+        self.assertIsNone(row["discriminates"])  # back to doubtful: a guard is needed
+        self.assertIn("calc.py", row["reason"])
 
 class CheckpointOne(ExecCase):
     """Gaps the blind rerun of reviewer A found after phase 1: each asserts the safe outcome."""
