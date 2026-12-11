@@ -2,6 +2,8 @@
 
 3.1 the registry is policy only and a machine's skill pins live in .councilflow/capabilities.lock.json.
 3.4 doctor runs the same capability and preflight checks a run would, so a clean HOME is not reported healthy.
+3.5 a compatible (newer) package version passes, a `pip install --user` copy is found under `python -I`, and Headroom is
+    judged by its MCP connection, not by pip metadata.
 """
 import hashlib
 import json
@@ -95,6 +97,47 @@ class HonestDoctor(InstallCase):
         code, out, err = self.cf("doctor", "--static")
         self.assertEqual(code, 0, out)
         self.assertFalse(any("capabilities resolve" in r["check"] for r in json.loads(out)))
+
+
+
+PROBE = """import json, sys
+sys.path.insert(0, sys.argv[1])
+import cfcaps
+print(json.dumps(cfcaps.probe({"kind": "python_package", "name": "package", "package": sys.argv[2], "version": sys.argv[3]}, {})))
+"""
+
+
+class EasierInstallChecks(InstallCase):
+    def probe_isolated(self, package, version, userbase=None):
+        """Run one python_package probe the way SKILL.md runs cf.py: `python -I`."""
+        env = dict(os.environ, PYTHONUSERBASE=str(userbase or self.tmp / "nobase"))
+        p = subprocess.run([sys.executable, "-I", "-c", PROBE, str(Path(CF_PATH).parent), package, version],
+                           env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def user_install(self, name, version):
+        import site
+        rel = Path(site.getusersitepackages()).relative_to(site.getuserbase())
+        dist = self.tmp / "userbase" / rel / f"{name.replace('-', '_')}-{version}.dist-info"
+        dist.mkdir(parents=True)
+        (dist / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n", encoding="utf-8")
+        return self.tmp / "userbase"
+
+    def test_a_newer_compatible_version_passes(self):
+        row = self.probe_isolated("cf-fake-pkg", "1.2.0", self.user_install("cf-fake-pkg", "1.4.1"))
+        self.assertTrue(row["ok"], row)
+        self.assertFalse(self.probe_isolated("cf-fake-pkg", "1.5", self.tmp / "userbase")["ok"])  # older is still refused
+
+    def test_a_user_site_install_is_found_under_python_isolated(self):
+        row = self.probe_isolated("cf-fake-pkg", "1.4.1", self.user_install("cf-fake-pkg", "1.4.1"))
+        self.assertTrue(row["ok"], row)
+
+    def test_headroom_is_judged_by_its_mcp_connection(self):
+        reg = json.loads(REGISTRY.read_text(encoding="utf-8"))
+        probes = next(c for c in reg["capabilities"] if c["id"] == "headroom")["probes"]
+        self.assertTrue(any(p["kind"] == "mcp_server" and p.get("required", True) for p in probes))
+        self.assertEqual([p["name"] for p in probes if p["kind"] == "python_package" and p.get("required", True)], [])
 
 
 if __name__ == "__main__":

@@ -423,6 +423,31 @@ def check_agent_file(agents_dir: Path, agent: str, bundle: list[dict]) -> list[s
 
 
 # ---- infrastructure probes
+def with_user_site() -> None:
+    """SKILL.md runs cf.py as `python -I`, which leaves out the user's site-packages, so a `pip install --user` copy of a
+    required package is invisible. Append that one directory (never the current directory or PYTHONPATH) so it is found;
+    a venv's packages are already visible when its python runs cf.py (task 3.5)."""
+    import site
+    try:
+        p = site.getusersitepackages()
+    except Exception:  # some embedded Pythons have no user site
+        return
+    if p and os.path.isdir(p) and p not in sys.path:
+        sys.path.append(p)
+
+
+def _vtuple(v: str) -> tuple:
+    return tuple(int(x) for x in re.findall(r"\d+", str(v).split("+")[0])[:4])
+
+
+def version_ok(have: str, want: str) -> bool:
+    """A compatible version: the registry names the oldest version it was checked with, and a newer one passes."""
+    try:
+        return _vtuple(have) >= _vtuple(want)
+    except ValueError:
+        return False
+
+
 def _run(argv, timeout=60) -> tuple[int, str]:
     try:
         p = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
@@ -442,8 +467,9 @@ def probe(p: dict, ctx: dict) -> dict:
             res["detail"] = out.strip()[-200:]
         elif kind == "python_package":
             from importlib import metadata
+            with_user_site()
             v = metadata.version(p["package"])
-            res["ok"], res["detail"] = v == p["version"], f"{p['package']} {v} (pinned {p['version']})"
+            res["ok"], res["detail"] = version_ok(v, p["version"]), f"{p['package']} {v} (needs >= {p['version']})"
         elif kind == "mcp_server":
             lines = ctx.get("mcp_list")
             if lines is None:
@@ -477,9 +503,10 @@ def probe(p: dict, ctx: dict) -> dict:
 
 def aurelio_probe(p: dict) -> dict:
     from importlib import metadata
+    with_user_site()
     v = metadata.version("semantic-router")
-    if v != p["version"]:
-        return {"ok": False, "detail": f"semantic-router {v} != pinned {p['version']}"}
+    if not version_ok(v, p["version"]):
+        return {"ok": False, "detail": f"semantic-router {v} is older than {p['version']}"}
     out = route_aurelio(p["canary"], p)
     ok = out["status"] == "MATCHED" and out["route"] == p["canary_route"]
     return {"ok": ok, "detail": f"semantic-router {v}, canary {p['canary']!r} -> {out['status']} {out['route']} ({out['confidence']})"}
@@ -526,11 +553,12 @@ def memory_probe(p: dict, ctx: dict) -> dict:
 # ---- Aurelio semantic router
 def route_aurelio(tags: str, cfg: dict, routes_file: Path | None = None) -> dict:
     """Classify route tags with aurelio-labs/semantic-router (IndexedRouter + FastEmbedEncoder), offline once the model is cached."""
+    with_user_site()  # a `pip install --user` copy is found under `python -I` too (task 3.5)
     try:
         from semantic_router import IndexedRouter, Route
         from semantic_router.encoders import FastEmbedEncoder
     except ImportError as exc:  # a ValueError so cf.py reports it cleanly; there is no fallback engine
-        raise ValueError(f"semantic-router/fastembed not installed ({exc}); install semantic-router==1.3.1 and fastembed==0.9.1") from exc
+        raise ValueError(f"semantic-router/fastembed not installed ({exc}); install semantic-router>=1.3.1 and fastembed>=0.9.1 (in the python that runs cf.py, or with pip install --user)") from exc
     cfgfile = json.loads((routes_file or HERE.parent / "routes.json").read_text(encoding="utf-8"))
     routes = [Route(name=r["name"], utterances=r["examples"], metadata=r["metadata"]) for r in cfgfile["routes"]]
     os.environ.setdefault("HF_HUB_OFFLINE", "1")

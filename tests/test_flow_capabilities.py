@@ -640,8 +640,8 @@ class RouterTests(unittest.TestCase):
         r = cf.route("qwerty zzz plugh")
         self.assertEqual((r["status"], r["route"], r["worker_floor"]), ("NO_MATCH", None, None))
 
-    def test_router_unavailable_or_wrong_version_fails_the_probe(self):
-        self.assertFalse(cfcaps.probe({"kind": "aurelio_router", "version": "0.0.1", "canary": "small bug fix", "canary_route": "simple_change"}, {})["ok"])
+    def test_router_unavailable_or_too_old_fails_the_probe(self):  # the registry version is the oldest accepted
+        self.assertFalse(cfcaps.probe({"kind": "aurelio_router", "version": "99.0", "canary": "small bug fix", "canary_route": "simple_change"}, {})["ok"])
 
     def test_invalid_configuration_fails_closed(self):
         import tempfile

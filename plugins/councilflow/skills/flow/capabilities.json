@@ -30,7 +30,9 @@
           "name": "package",
           "kind": "python_package",
           "package": "headroom-ai",
-          "version": "0.45.0"
+          "version": "0.45.0",
+          "required": false,
+          "note": "informational: the MCP server may run from another Python (pipx, a venv); the connection below decides"
         },
         {
           "name": "mcp connected",
