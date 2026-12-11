@@ -10,7 +10,7 @@
                                                      check and mutate run commands through the shell, unsandboxed; a timeout kills the shell's
                                                      process group (POSIX) or its process tree via taskkill /T (Windows), but descendants
                                                      that detach can survive; secret-named environment values are redacted from recorded output
-                                                     (changed_files may be repo-relative or absolute paths inside the repository)
+                                                     (changed_files must be repo-relative; the files of every attempt are reverted)
   cf.py dispatch RUNDIR                              record the Verifier dispatch (dispatch-a<N>.json) and print its nonce; running it
                                                      again keeps the old record under rejected/dispatch-a<N>-<ms>.json
   cf.py classify RUNDIR [--files F...] [--declare CAT...]   deterministic task categories -> classification.json
@@ -39,6 +39,7 @@ Exit 0 = valid, 2 = invalid (errors on stderr as JSON). Checks are structural; t
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import hmac
@@ -340,18 +341,54 @@ def _key(e: dict) -> str:
 
 
 def _events(path) -> list[dict]:
-    return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+    """Every well-formed event. A torn or foreign line is reported on stderr and skipped, so it cannot block every task."""
+    out = []
+    for i, line in enumerate(Path(path).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            e = json.loads(line)
+        except ValueError:
+            e = None
+        if isinstance(e, dict) and "task_id" in e and "event" in e:
+            out.append(e)
+        else:
+            print(f"warning: skipped bad line {i} of {path}", file=sys.stderr)
+    return out
+
+
+@contextlib.contextmanager
+def _locked(path: Path):
+    """Exclusive lock on a sidecar file; the OS releases it if the process dies, so it cannot go stale."""
+    with open(path.with_name(path.name + ".lock"), "a+b") as fh:
+        if os.name == "nt":
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)  # retries for about 10 s, then OSError
+            try:
+                yield
+            finally:
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            yield
 
 
 def _append_event(path, event: dict) -> bool:
     """Append unless an identical event (ignoring ts) is already there; False means skipped."""
     path = Path(path)
-    if path.exists() and _key(event) in {_key(e) for e in _events(path)}:
-        return False
-    event.setdefault("ts", round(time.time(), 3))
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(event, sort_keys=True) + "\n")
+    with _locked(path):
+        if path.exists() and _key(event) in {_key(e) for e in _events(path)}:
+            return False
+        event.setdefault("ts", round(time.time(), 3))
+        old = path.read_bytes() if path.exists() else b""
+        with open(path, "a", encoding="utf-8", newline="\n") as f:
+            if old and not old.endswith(b"\n"):  # a torn last line must not swallow this event
+                f.write("\n")
+            f.write(json.dumps(event, sort_keys=True) + "\n")
     return True
 
 
@@ -519,6 +556,13 @@ def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_
         errors.append("a PASS verdict cannot stand against a failing command check")
     if any_command(packet) and rec.get("mutation_sha256") != (file_sha(paths["mutation"]) if paths["mutation"].is_file() else None):
         errors.append("the mutation check changed after the Verifier was dispatched")
+    seen = rec.get("files_sha256")
+    if isinstance(seen, dict) and isinstance(verdict, dict) and verdict.get("verdict") == "PASS":
+        now = _tree_hashes(rec.get("root", "."), seen)
+        changed = sorted(f for f in seen if now[f] != seen[f])
+        if changed:
+            errors.append(f"source files changed after the Verifier was dispatched: {', '.join(changed)}; "
+                          "restore them, or run `cf.py dispatch` and verify again")
     if not isinstance(verdict, dict) or not hmac.compare_digest(str(verdict.get("nonce", "")), str(rec.get("nonce") or secrets.token_hex(16))):
         old = [_load_or_empty(f).get("nonce") for f in _rejected(d, n, "dispatch")]
         stale = isinstance(verdict, dict) and str(verdict.get("nonce", "")) in [o for o in old if isinstance(o, str) and o]
@@ -1011,7 +1055,8 @@ def _snapshot_for(d: Path, repo) -> dict | None:
     return snap if ok else None
 
 
-def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict], snapshot: dict | None = None) -> dict:
+def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict], snapshot: dict | None = None,
+                   earlier: list = ()) -> dict:
     """Run each criterion command on a copy of root whose changed files are reverted to `base`.
 
     A command that still exits 0 there cannot tell the change apart from no change (`discriminates: false`). A row that
@@ -1022,6 +1067,8 @@ def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict], s
     change (invalid_report). A listed file whose state at start already differed from base (staged, edited, untracked,
     ignored) is `doubtful`: deleting or reverting it must not be what makes a command fail (see _probe_copy). Without a
     snapshot every listed file absent from base is doubtful.
+    `earlier` lists files from earlier attempts' reports: they are reverted too, and one that no longer qualifies is
+    skipped instead of invalidating this attempt's report.
     This proves only that a command can fail, not that the Verifier judged the criterion correctly.
     """
     def unavailable(reason):
@@ -1049,31 +1096,32 @@ def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict], s
     snap_files = snapshot.get("files", {}) if snapshot else {}
     snap_fold = {n.casefold(): n for n in snap_files}
     old, doubtful = {}, set()
-    for f in [_norm(x) for x in changed]:
+    def take(f):
+        """Record f's base content in `old`, or return why it cannot be reverted."""
         t = root / f
         if not t.resolve().is_relative_to(root):  # through a symlinked directory or a symlink itself
-            return invalid(f"changed file {f!r} resolves outside the repository through a symlink")
+            return f"changed file {f!r} resolves outside the repository through a symlink"
         if t.is_dir():
-            return invalid(f"changed entry {f!r} is a directory; list the files the Worker changed")
+            return f"changed entry {f!r} is a directory; list the files the Worker changed"
         if os.path.lexists(t) and not _exact_name(root, f):  # CALC.PY or calc.py. would alias calc.py on Windows/macOS
-            return invalid(f"changed file {f!r} does not match the name on disk exactly (letter case, trailing dot or space); "
+            return (f"changed file {f!r} does not match the name on disk exactly (letter case, trailing dot or space); "
                            "list each file under its real name")
         if any(f == g or f.startswith(g + "/") for g in gitlinks):
-            return invalid(f"changed file {f!r} is inside a git submodule; the mutation check reverts only this repository's files")
+            return f"changed file {f!r} is inside a git submodule; the mutation check reverts only this repository's files"
         r = _git(root, "cat-file", "--filters", f"{base}:./{f}")  # checkout filters, so CRLF checkouts compare equal
         old[f] = r.stdout if r.returncode == 0 else None  # None: the file does not exist in base
         if old[f] is None and base_names.get(f.casefold(), f) != f:
-            return invalid(f"changed file {f!r} differs only in letter case from {base_names[f.casefold()]!r} in {base}; a case "
+            return (f"changed file {f!r} differs only in letter case from {base_names[f.casefold()]!r} in {base}; a case "
                            "rename would read as a new file, so list the real change")
         now = file_sha(t) if t.is_file() else None
         if (t.read_bytes() if t.is_file() else None) == old[f]:
-            return invalid(f"changed file {f!r} does not differ from {base}: it was not changed, does not exist, or the change "
+            return (f"changed file {f!r} does not differ from {base}: it was not changed, does not exist, or the change "
                            "is already committed (then rerun with --base <commit before the change>)")
         base_sha = _sha(old[f]) if old[f] is not None else None
         if snapshot is None:
             if old[f] is None:
                 doubtful.add(f)
-            continue
+            return None
         at_start = snap_fold.get(f.casefold())  # a case rename of a pre-existing file is still that file
         if at_start is not None:
             start_sha = snap_files[at_start]
@@ -1083,10 +1131,20 @@ def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict], s
         else:
             start_sha = None
         if start_sha == now:  # also a file already deleted (or absent) at start that is still gone
-            return invalid(f"changed file {f!r} is unchanged since `cf.py start`, so it is not the Worker's change "
+            return (f"changed file {f!r} is unchanged since `cf.py start`, so it is not the Worker's change "
                            f"(if the change was committed before the run started, rerun with --base)")
         if start_sha != base_sha or any(f == e.rstrip("/") or f.startswith(e.rstrip("/") + "/") for e in snapshot["ignored"]):
             doubtful.add(f)  # staged, edited, untracked, ignored or committed differently before the Worker ran
+        return None
+
+    own = list(dict.fromkeys(_norm(x) for x in changed))
+    for f in own + [e for e in dict.fromkeys(_norm(x) for x in earlier) if e not in own]:
+        why = take(f)
+        if why:
+            old.pop(f, None)
+            doubtful.discard(f)
+            if f in own:
+                return invalid(why)
     try:
         res = _probe_copy(root, old, criteria, doubtful)
     except Exception as exc:  # an ordinary failure is recorded, never counted as a probe that ran; it still needs a guard
@@ -1252,7 +1310,7 @@ def run_mutation(run_dir, repo=".", base="HEAD") -> int:
     p = _paths(d, n)
     packet, report = _load(p["packet"]), _load(p["report"])
     res = mutation_probe(Path(repo), base, report["changed_files"], [c for c in packet["criteria"] if _has_cmd(c)],
-                         _snapshot_for(d, repo))
+                         _snapshot_for(d, repo), _reported_files(d, n - 1))
     if res["status"] == "invalid_report":  # nothing is written: the report must be fixed, so a later probe sees the new one
         return _fail([f"{p['report'].name}: changed_files cannot drive the mutation check: {res['reason']}",
                       "have the Worker report exactly the files it changed, then rerun `cf.py mutate`"])
@@ -1267,6 +1325,19 @@ def run_mutation(run_dir, repo=".", base="HEAD") -> int:
                       "criteria": [{"id": r["id"], "discriminates": r["discriminates"], "needs_guard": bool(r.get("needs_guard"))}
                                    for r in out["criteria"]]}))
     return 0
+
+
+def _reported_files(d: Path, last: int) -> list[str]:
+    """Plain repo-relative paths from the Worker reports of attempts 1..last."""
+    out = []
+    for k in range(1, last + 1):
+        files = _load_or_empty(_paths(d, k)["report"]).get("changed_files")
+        out += [_norm(f) for f in files if not _changed_file_errors([f])] if isinstance(files, list) else []
+    return list(dict.fromkeys(out))
+
+
+def _tree_hashes(root, names) -> dict:
+    return {f: file_sha(Path(root) / f) if (Path(root) / f).is_file() else None for f in names}
 
 
 def _load_or_empty(path) -> dict:
@@ -1323,6 +1394,8 @@ def issue_dispatch(run_dir, max_attempts: int = 3) -> tuple[dict | None, list[st
            "check_sha256": file_sha(p["check"]) if all_commands(packet) and p["check"].is_file() else None,
            "mutation_sha256": file_sha(p["mutation"]) if any_command(packet) and p["mutation"].is_file() else None,
            "issued_ts": round(time.time(), 3)}
+    rec["root"] = str((_try(d / "start-snapshot.json") or {}).get("root") or Path.cwd().resolve())
+    rec["files_sha256"] = _tree_hashes(rec["root"], _reported_files(d, n))
     if claimed == "FAIL" or old.get("locked_outcome") == "FAIL" or any(_claimed(f) == "FAIL" for f in _rejected(d, n, "verdict")):
         rec["locked_outcome"] = "FAIL"
     with open(p["dispatch"], "x", encoding="utf-8", newline="\n") as fh:
@@ -1402,6 +1475,23 @@ def adhd_run(d: Path, facts: dict) -> dict:
     return rec
 
 
+def _lead_called(d: Path, tool: str) -> bool:
+    """A successful call to `tool` by the main session, as hooks/toollog.py recorded it. It shows the call happened,
+    not what was passed to it."""
+    try:
+        lines = (d / "tool-log.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        try:
+            e = json.loads(line)
+            if e["agent"] == "lead" and e["tool"] == tool and e["ok"] is True:
+                return True
+        except (ValueError, KeyError, TypeError):
+            continue
+    return False
+
+
 def resolve_run(d: Path, role: str, registry=None, home=None, agents=None) -> dict:
     """Resolve one role's mandatory bundle. Blocked (and recorded as blocked) if anything is missing, disabled,
     malformed, drifted, unresolved, wrongly preloaded, or if the global preflight did not pass."""
@@ -1450,6 +1540,11 @@ def resolve_run(d: Path, role: str, registry=None, home=None, agents=None) -> di
         if not ok and c["mandatory"]:
             blocked_by.append(f"{c['id']}: {entry['state']}: " + "; ".join(entry["errors"]))
         caps_out.append(entry)
+    if role == "worker":
+        for c in reg["capabilities"]:
+            if c.get("lead_call") and not _lead_called(d, c["lead_call"]):
+                blocked_by.append(f"{c['id']}: the Lead has not run `{c['lead_call']}` in this run (no successful call in "
+                                  "tool-log.jsonl); call it, then resolve again")
     manifest_errors = cfcaps.check_agent_file(agents, agent, bundle)
     blocked_by += manifest_errors
     for e in caps_out:
@@ -1974,6 +2069,10 @@ def main(argv=None) -> int:
                 return _fail(["task id must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}"])
             criteria = json.loads(Path(_opt(rest, "--criteria")).read_text(encoding="utf-8"))
             d = runs.parent / task
+            ignore = runs.parent / ".gitignore"
+            if runs.parent.parent.name == ".councilflow" and not ignore.exists():  # never "*" in any other directory
+                runs.parent.mkdir(parents=True, exist_ok=True)
+                ignore.write_text("*\n", encoding="utf-8", newline="\n")
             base, created = write_baseline(d, task, criteria)
             if created and (snap := start_snapshot(Path.cwd())):
                 _write_json(d / "start-snapshot.json", snap)

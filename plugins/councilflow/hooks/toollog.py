@@ -1,4 +1,5 @@
-"""PostToolUse(Failure) hook: append which tool a CouncilFlow role called to the active run's tool-log.jsonl.
+"""PostToolUse(Failure) hook: append which tool a CouncilFlow role called to the active run's tool-log.jsonl, plus the
+main session's (agent "lead") mcp__headroom__headroom_compress calls.
 
 Records the tool name only, never inputs or outputs. It never blocks or fails a tool call: any problem means no log line.
 """
@@ -35,7 +36,9 @@ def active_run(start: Path) -> Path | None:
 def main() -> None:
     e = json.load(sys.stdin)
     agent = e.get("agent_type")
-    if not str(agent).startswith("councilflow:flow-"):
+    if agent is None and e.get("tool_name") == "mcp__headroom__headroom_compress":
+        agent = "lead"  # the main session; only its compression call is recorded, `resolve --role worker` needs it
+    elif not str(agent).startswith("councilflow:flow-"):  # a subagent named "lead" must not pass as the Lead
         return
     d = active_run(Path(os.environ.get("CLAUDE_PROJECT_DIR") or e["cwd"]).resolve())
     if d is None:

@@ -4,6 +4,7 @@
   "capabilities": [
     {
       "id": "headroom",
+      "lead_call": "mcp__headroom__headroom_compress",
       "name": "Headroom",
       "type": "infrastructure",
       "mandatory": true,

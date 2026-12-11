@@ -16,8 +16,9 @@ process-group kill on timeout), but nothing here claims they work.
 
 Requirements:
 
-- `python` on PATH. The plugin's hook (`hooks/toollog.py`) and every `cf.py` call use it. The
-  standard-library tests need Python 3.11 or newer.
+- `python` on PATH. The plugin's hook (`hooks/toollog.py`) and every `cf.py` call use it. Without
+  the hook no Lead `headroom_compress` call is logged, so `cf.py resolve --role worker` stays
+  blocked. The standard-library tests need Python 3.11 or newer.
 - `claude` (Claude Code) to load the plugin.
 - `cmd.exe` as the shell. Criterion `command` strings run through the platform shell, so on Windows
   single quotes do not group arguments.
@@ -71,8 +72,8 @@ exercised.
   user's permissions. See the [execution model](execution-model.md).
 - The dispatch nonce is correlation, not authentication. Anyone who can edit the run directory can
   bypass the checks. See the [trust model](trust-model.md).
-- `runs.jsonl` events are appended without a lock, so concurrent `cf.py` processes can duplicate or
-  interleave events (finding F-3 in the trust model).
+- Concurrent open runs in one repository are not told apart by the tool-use log (finding F-3 in the
+  trust model). Edits to files no Worker report lists are not detected after verification (F-1).
 - A command that detaches a descendant process can outlive a timeout (F-8).
 - Whether a skill was loaded or applied depends on host evidence and the Verifier's judgement; the
   plugin cannot prove either.
