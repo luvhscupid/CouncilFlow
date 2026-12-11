@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 import sys
 
-SCRIPT_DIR = Path(__file__).resolve().parents[1] / "experiments" / "multi-agent-evolution"  # offline prototype, not shipped
+SCRIPT_DIR = Path(__file__).resolve().parent  # the offline prototype beside this test, not shipped
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from role_capabilities import resolve_role, validate_profile

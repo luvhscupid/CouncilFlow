@@ -96,3 +96,30 @@ class ReleaseContractMutationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLayoutTests(unittest.TestCase):
+    """Plan 7.2 (reviewer B, F10): the plugin's test suite holds plugin tests only; experiment tests live beside their
+    experiment, and CI runs them and the release-archive check as jobs of their own."""
+
+    def test_no_plugin_test_loads_experiment_code(self):
+        stray = [p.name for p in sorted((ROOT / "tests").glob("test_*.py"))
+                 if p.name != Path(__file__).name and "experiments" in p.read_text(encoding="utf-8")]
+        self.assertEqual(stray, [])
+
+    def test_experiment_tests_sit_beside_the_experiment(self):
+        here = ROOT / "experiments" / "multi-agent-evolution"
+        for name in ("test_journal.py", "test_experience.py", "test_role_capabilities.py"):
+            self.assertTrue((here / name).is_file(), name)
+
+    def test_ci_runs_the_zip_check_and_the_experiment_tests_as_separate_jobs(self):
+        wf = (ROOT / ".github" / "workflows" / "verify-portable-release.yml").read_text(encoding="utf-8")
+        jobs = re.split(r"^  (?=[\w-]+:\n)", wf.split("\njobs:\n", 1)[1], flags=re.M)
+        zip_jobs = [j for j in jobs if "build_claude_plugin.py" in j]
+        self.assertEqual(len(zip_jobs), 1)
+        self.assertNotIn("discover -s tests", zip_jobs[0])
+        self.assertIn("test_committed_release_artifacts_match_isolated_rebuilds", zip_jobs[0])
+        test_jobs = [j for j in jobs if "discover -s tests" in j]
+        self.assertEqual(len(test_jobs), 1)
+        self.assertIn("CF_SKIP_ZIP_CHECK: '1'", test_jobs[0])
+        self.assertTrue(any("discover -s experiments/multi-agent-evolution" in j for j in jobs))

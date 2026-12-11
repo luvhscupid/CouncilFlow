@@ -36,7 +36,7 @@ tool name to `tool-log.jsonl`.
 recorded events are `start` and `end` (written by `cf.py start` and `cf.py end`) plus `dispatch`
 and `verdict` events the Lead adds with `cf.py log`; `_append_event()` writes them. The twelve
 states below are the upgrade plan's names, mapped to what actually exists. (`cfdash.py` folds the
-events into its own display state, and the experimental run journal tested in `tests/test_journal.py`
+events into its own display state, and the experimental run journal tested in `experiments/multi-agent-evolution/test_journal.py`
 has separate states; neither drives `cf.py`.)
 
 | State | Implemented as | Tests |

@@ -103,6 +103,9 @@ class RuntimeTests(unittest.TestCase):
 
 
 class PackageTests(unittest.TestCase):
+    # CI runs this check in its own release-archive job (plan 7.2), so a source edit without a rebuilt ZIP shows there
+    # and does not crowd out real failures in the test job, which sets CF_SKIP_ZIP_CHECK=1. Locally it runs by default.
+    @unittest.skipIf(os.environ.get("CF_SKIP_ZIP_CHECK") == "1", "the release-archive CI job runs this check")
     def test_committed_release_artifacts_match_isolated_rebuilds(self):
         """Fail when either committed ZIP or sidecar is stale versus current sources."""
         with tempfile.TemporaryDirectory() as tmp:

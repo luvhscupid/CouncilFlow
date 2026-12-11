@@ -124,6 +124,9 @@ dashboard, the release contract and the plugin archive. It does not establish li
 behaviour or real role independence; the contract in
 [docs/councilflow-2.0.md](docs/councilflow-2.0.md) records what live runs showed.
 
+The offline experiment prototypes have their own tests beside them (`python3 -m unittest discover -s experiments/multi-agent-evolution -v`). In CI the committed plugin
+archive is checked in a job of its own, so a source edit without a rebuilt ZIP does not hide other failures.
+
 Release packaging and portability checks are described in [RELEASE.md](RELEASE.md).
 
 ## Glossary

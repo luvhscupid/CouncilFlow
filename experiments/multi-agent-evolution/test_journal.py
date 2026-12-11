@@ -9,8 +9,7 @@ from pathlib import Path
 import sys
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "experiments" / "multi-agent-evolution"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # the offline prototype beside this test, not shipped
 
 from journal import Journal, JournalError
 import journal as journal_module
