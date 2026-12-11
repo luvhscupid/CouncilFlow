@@ -423,5 +423,34 @@ class MaxAttempts(Flow):
         self.assertIn("max_attempts the runs log recorded", " ".join(self.next()["errors"]))
 
 
+
+class LateEvidence(Flow):
+    """Task 2.4 (maintainer probe probe_late_resolve.py): capability evidence made after the Verifier ran is refused."""
+
+    def test_stage3_evidence_recorded_after_dispatch_is_refused(self):
+        nonce = self.to_verifier(stage3=False)
+        self.verdict_file(1, nonce=nonce)
+        self.assertEqual(self.end_verified()[0], 2)
+        # record everything AFTER the Worker and the Verifier already ran
+        self.assertEqual(run("classify", self.dir, "--files", "a.py")[0], 0)
+        self.adhd_facts(known_root_cause=True)
+        self.s3("preflight", self.dir)
+        for role in ("planner", "worker", "verifier"):
+            self.s3("resolve", self.dir, "--role", role)
+        for role in ("worker", "verifier"):
+            run("model-evidence", self.dir, "--role", role, "--attempt", 1, "--effective", "unverified")
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 2, err)
+        self.assertIn("classification.json was created after the Verifier was dispatched", err)
+
+    def test_a_bundle_re_resolved_after_dispatch_is_refused(self):
+        nonce = self.to_verifier()
+        self.verdict_file(1, nonce=nonce)
+        self.s3("resolve", self.dir, "--role", "worker")
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 2, err)
+        self.assertIn("bundle-worker-a1.json changed after the Verifier was dispatched", err)
+
+
 if __name__ == "__main__":
     unittest.main()

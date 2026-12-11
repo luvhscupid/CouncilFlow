@@ -1632,6 +1632,8 @@ def issue_dispatch(run_dir) -> tuple[dict | None, list[str]]:
     rec["files_sha256"] = _tree_hashes(rec["root"], _reported_files(d, n))
     rec["tree"] = tree  # the whole tree, so an unreported edit after dispatch is caught too (task 1.3)
     rec["ignore"] = ignore  # files the command criteria rewrite themselves; a Verifier that reruns them may change these
+    # the capability evidence as it stood when the Verifier was sent: end verified accepts only this (plan task 2.4)
+    rec["stage3_sha256"] = {f: file_sha(d / f) if (d / f).is_file() else None for f in _stage3_files(n)}
     if claimed == "FAIL" or old.get("locked_outcome") == "FAIL" or any(_claimed(f) == "FAIL" for f in _rejected(d, n, "verdict")):
         rec["locked_outcome"] = "FAIL"
     with open(p["dispatch"], "x", encoding="utf-8", newline="\n") as fh:
@@ -1898,9 +1900,32 @@ def host_evidence(d: Path, role: str, attempt: int, log_text: str, occurrence: i
     return rec
 
 
+def _stage3_files(n: int) -> list[str]:
+    """The capability evidence files of attempt n that must exist, unchanged, before its Verifier is dispatched."""
+    return ["classification.json", "adhd.json", "adhd-result.json", "preflight.json", "planner-gate.json",
+            "bundle-planner.json", f"bundle-worker-a{n}.json", f"bundle-verifier-a{n}.json", f"model-worker-a{n}.json"]
+
+
+def _late_evidence(d: Path, n: int) -> list[str]:
+    """Capability evidence created or changed after attempt n's Verifier dispatch (records from before 2.4: none)."""
+    seen = _load_or_empty(_paths(d, n)["dispatch"]).get("stage3_sha256")
+    if not isinstance(seen, dict):
+        return []
+    out = []
+    for f, old in seen.items():
+        now = file_sha(d / f) if (d / f).is_file() else None
+        if now != old:
+            out.append(f"{f} was created after the Verifier was dispatched" if old is None else
+                       f"{f} was deleted after the Verifier was dispatched" if now is None else
+                       f"{f} changed after the Verifier was dispatched")
+    return [f"{x}: capability evidence must exist before the Verifier is dispatched, so this attempt cannot be "
+            "verified with it" for x in out]
+
+
 def stage3_errors(d: Path, n: int, packet: dict, verdict: dict, registry=None) -> list[str]:
-    """Completion requires the capability evidence too. Planner skipping removes the Planner bundle, nothing else."""
-    errors = []
+    """Completion requires the capability evidence too, as it stood at the Verifier dispatch. Planner skipping removes
+    the Planner bundle, nothing else."""
+    errors = _late_evidence(d, n)
     try:
         reg = _registry(registry)
         cls = load_classification(d)

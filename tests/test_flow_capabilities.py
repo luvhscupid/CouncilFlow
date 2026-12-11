@@ -176,8 +176,22 @@ class AdhdTests(CapCase):
         code, _, err = self.end_verified()
         self.assertEqual(code, 2)
         self.assertIn("adhd-result.json lacks", err)
+        # made after the Verifier ran, the ADHD result cannot rescue this attempt (plan task 2.4)
         jdump(self.dir / "adhd-result.json", {"candidates": ["queue", "cron"], "selected": "queue", "rationale": "x",
                                               "parallel_evidence": ["agent-1", "agent-2"]})
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 2)
+        self.assertIn("adhd-result.json was created after the Verifier was dispatched", err)
+
+    def test_triggered_task_completes_with_an_adhd_result_made_before_the_worker(self):
+        self.start()
+        self.assertEqual(self.classify()[0], 0)
+        self.adhd_facts(decision_points=[self.TWO])
+        jdump(self.dir / "adhd-result.json", {"candidates": ["queue", "cron"], "selected": "queue", "rationale": "x",
+                                              "parallel_evidence": ["agent-1", "agent-2"]})
+        self.assertEqual(self.s3("preflight", self.dir)[0], 0)
+        self.assertEqual(self.s3("resolve", self.dir, "--role", "planner")[0], 0)
+        self.verdict_file(1, nonce=self._rest(planner="ran"))
         self.assertEqual(self.end_verified()[0], 0)
 
     def _rest(self, planner):
