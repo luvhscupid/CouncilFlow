@@ -308,9 +308,10 @@ class SecondReviewTests(ExecCase):
     def test_r2_run_mutation_uses_the_start_snapshot_only_for_the_same_repository(self):
         repo = self.git_repo({"calc.py": "def add(a, b):\n    return a + b\n", "extra.py": "X = 1\n"})
         crit = [{"id": "AC1", "text": "extra exists", "command": f"{PY} -c \"import extra\""},
-                {"id": "AC2", "text": "the change reads clearly"}]  # prose too, so no command check runs first
+                {"id": "AC2", "text": "the change reads clearly"}]
         self.assertEqual(self.packet(crit)[0], 0)
         self.report(1, changed_files=["calc.py", "extra.py"])
+        self.assertEqual(run("check", self.dir)[0], 0)
         snap = {"schema": "cf-start-snapshot-2", **clean_snapshot(repo)}
         jdump(self.dir / "start-snapshot.json", {**snap, "root": str(self.tmp)})
         code, out, err = run("mutate", self.dir, "--repo", repo)
@@ -419,6 +420,7 @@ class ThirdReviewTests(ExecCase):
         crit = [ADD, {"id": "AC2", "text": "the change reads clearly"}]
         self.assertEqual(self.packet(crit)[0], 0)
         self.report(1, changed_files=["calc.py"])
+        self.assertEqual(run("check", self.dir)[0], 0)
         code, _, err = run("mutate", self.dir, "--repo", repo, "--base", "HAED")
         self.assertEqual(code, 2)
         self.assertIn("'HAED' is not a commit", err)

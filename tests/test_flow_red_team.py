@@ -40,7 +40,6 @@ class RedTeam(ExecCase):
                               capture_output=True, text=True).stdout.strip()
 
     # P1: a mixed packet whose command criterion FAILS on the Worker's tree must not end verified, guard or not
-    @unittest.expectedFailure
     def test_p1_mixed_packet_failing_command_is_refused_even_with_a_guard(self):
         repo = self.git_repo({"calc.py": "def add(a, b):\n    return a - b + 1\n"})  # still wrong: add(2,2) == 1
         self.chdir(repo)

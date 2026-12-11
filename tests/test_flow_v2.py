@@ -496,11 +496,13 @@ class CheckTests(RunDirCase):
         self.assertEqual(self.check_file(2)["result"], "PASS")
         self.assertEqual(self.check_file(1)["result"], "FAIL")
 
-    def test_check_needs_verifier_when_a_criterion_lacks_command(self):
+    def test_check_runs_only_the_command_criteria_of_a_mixed_packet(self):
         self.setup_run([self.OK, None])
         code, out, _ = run("check", self.d)
-        self.assertEqual((code, json.loads(out)), (0, {"needs_verifier": True, "criteria": ["C2"]}))
-        self.assertFalse((self.d / "check-a1.json").exists())
+        self.assertEqual(code, 0)
+        self.assertEqual([r["id"] for r in json.loads(out)["criteria"]], ["C1"])
+        self.assertEqual([r["id"] for r in json.loads((self.d / "check-a1.json").read_text())["criteria"]], ["C1"])
+        self.assertEqual(cf.next_action(self.d)["action"], "run_mutation")
 
     def test_prose_packet_goes_straight_to_the_verifier(self):
         write(self.d / "packet-a1.json", PACKET)

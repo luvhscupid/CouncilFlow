@@ -237,7 +237,7 @@ class Flow(RunCase):
         self.report(1, changed_files=list(changed))
         if stage3:
             self.assertEqual(run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", "unverified")[0], 0)
-        if all("command" in c for c in criteria):
+        if any("command" in c for c in criteria):
             self.assertEqual(run("check", self.dir)[0], 0)
         if any("command" in c for c in criteria):
             self.mutate(repo)
@@ -808,9 +808,11 @@ class MutationGateTests(Flow):
         self.assertEqual(ev["mutation"]["status"], "unavailable")  # reported, never hidden
 
     def test_run_mutation_action_appears_and_the_file_is_written_once(self):
-        mixed = [CRITERIA[0], PROSE[1]]  # not all commands: no command check, but the mutation check still runs
+        mixed = [CRITERIA[0], PROSE[1]]  # a mixed packet: the command check runs first, then the mutation check
         self.packet(mixed)
         self.report(1)
+        self.assertEqual(self.next()["action"], "run_check")
+        self.assertEqual(run("check", self.dir)[0], 0)
         a = self.next()
         self.assertEqual((a["action"], a["attempt"]), ("run_mutation", 1))
         self.assertIn("cf.py mutate", a["command"])
@@ -820,19 +822,19 @@ class MutationGateTests(Flow):
         self.assertEqual(run("mutate", self.dir, "--repo", self.tmp)[0], 2)
         self.assertEqual((self.dir / "mutation-a1.json").read_bytes(), before)
         a = self.next()
-        self.assertEqual((a["action"], a["mutation"], a["check"]), ("dispatch_verifier", str(self.dir / "mutation-a1.json"), None))
+        self.assertEqual((a["action"], a["mutation"], a["check"]), ("dispatch_verifier", str(self.dir / "mutation-a1.json"), str(self.dir / "check-a1.json")))
 
     def test_stale_mutation_after_a_packet_change_is_rejected(self):
         mixed = [CRITERIA[0], PROSE[1]]
         self.packet(mixed)
         self.report(1)
+        run("check", self.dir)
         self.mutate()
         p = json.loads((self.dir / "packet-a1.json").read_text(encoding="utf-8"))
         p["context"] = "changed after the mutation check"
         jdump(self.dir / "packet-a1.json", p)
-        a = self.next()
-        self.assertEqual((a["action"], a["file"]), ("fix_invalid", str(self.dir / "mutation-a1.json")))
-        self.assertIn("mutation result is stale", " ".join(a["errors"]))
+        self.assertEqual(self.next()["action"], "fix_invalid")  # the command check is stale first
+        self.assertIn("mutation result is stale", " ".join(cf.validate_mutation(self.dir, 1, p)))
 
     def test_mutation_forged_after_dispatch_is_detected(self):
         repo = self.git_repo()

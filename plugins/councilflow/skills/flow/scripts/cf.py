@@ -4,7 +4,8 @@
   cf.py packet DRAFT --task-id ID --dir RUNDIR       Planner draft -> RUNDIR/packet-a1.json (+ risks.json)
   cf.py next RUNDIR [--max-attempts N]               read-only: the one next action for the Lead
   cf.py retry PACKET VERDICT_OR_REPORT [--max-attempts N] [--note TEXT]   write packet-a<N+1>.json
-  cf.py check RUNDIR                                 run every criterion `command`, write check-a<N>.json (a command check, NOT a verdict)
+  cf.py check RUNDIR                                 run every criterion `command` on the real tree (mixed packets too), write
+                                                     check-a<N>.json (a command check, NOT a verdict); a FAIL blocks every PASS
   cf.py mutate RUNDIR [--repo ROOT] [--base REF]     run each criterion `command` on a copy (control), then again with the changed files
                                                      reverted to REF (default HEAD) -> mutation-a<N>.json: can the command fail without the change?
                                                      check and mutate run commands through the shell, unsandboxed; a timeout kills the shell's
@@ -504,9 +505,9 @@ def validate_check(d: Path, n: int, packet: dict) -> tuple[list[str], str | None
     if c.get("packet_sha256") != file_sha(pf) or c.get("report_sha256") != file_sha(rf):
         errors.append("check result is stale: the packet or report changed after the check ran")
     rows = c.get("criteria")
-    ids = [x["id"] for x in packet["criteria"]]
+    ids = [x["id"] for x in packet["criteria"] if _has_cmd(x)]
     if not isinstance(rows, list) or [r.get("id") if isinstance(r, dict) else None for r in rows] != ids:
-        errors.append("check result must list every criterion once, in packet order")
+        errors.append("check result must list every command criterion once, in packet order")
     elif c.get("result") == "PASS" and any(r.get("result") != "pass" or r.get("exit") != 0 for r in rows):
         errors.append("check result PASS contradicts its criterion rows")
     elif c.get("result") == "FAIL" and not c.get("corrections"):
@@ -538,7 +539,7 @@ def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_
     """
     errors, nxt = check_verdict(packet, verdict, max_attempts)
     paths = _paths(d, n)
-    needs_check = all_commands(packet)
+    needs_check = any_command(packet)  # every command runs on the real tree, mixed packets too (plan task 1.2)
     try:
         rec = _load(paths["dispatch"])
     except (OSError, ValueError):
@@ -650,7 +651,7 @@ def evaluate_attempt(d: Path, k: int, base: dict, max_attempts: int) -> dict:
         if report["status"] == "blocked":
             return {"action": "blocked", "blocker": report["blocker"], "command": f"cf.py retry {p['packet']} {p['report']}"}
         fail_source = None
-        if all_commands(packet):
+        if any_command(packet):
             if not p["check"].exists():
                 return {"action": "run_check", "attempt": k, "command": f"cf.py check {d}"}
             cur = p["check"]
@@ -670,7 +671,7 @@ def evaluate_attempt(d: Path, k: int, base: dict, max_attempts: int) -> dict:
                 risks = d / "risks.json"
                 return {"action": "dispatch_verifier", "attempt": k, "packet": str(p["packet"]), "report": str(p["report"]),
                         "risks": str(risks) if risks.exists() else None, "prepare": f"cf.py dispatch {d}",
-                        "check": str(p["check"]) if all_commands(packet) else None,
+                        "check": str(p["check"]) if any_command(packet) else None,
                         "mutation": str(p["mutation"]) if any_command(packet) else None, **_tier(packet, "verifier")}
             cur = p["verdict"]
             errors, nxt = check_independent_verdict(d, k, packet, _load(p["verdict"]), max_attempts)
@@ -986,7 +987,7 @@ def _run_shell(command: str, cwd=None, timeout=None, env=None) -> tuple[int | No
 def run_check(run_dir) -> int:
     d = Path(run_dir)
     act = next_action(d)
-    if act["action"] in ("dispatch_verifier", "run_mutation") and not all_commands(_load(_paths(d, act["attempt"])["packet"])):
+    if act["action"] == "dispatch_verifier" and not any_command(_load(_paths(d, act["attempt"])["packet"])):
         packet = _load(_paths(d, act["attempt"])["packet"])
         print(json.dumps({"needs_verifier": True, "criteria": [c["id"] for c in packet["criteria"] if not str(c.get("command", "")).strip()]}))
         return 0
@@ -996,7 +997,7 @@ def run_check(run_dir) -> int:
     p = _paths(d, n)
     packet = _load(p["packet"])
     results, corrections = [], []
-    for c in packet["criteria"]:
+    for c in (c for c in packet["criteria"] if _has_cmd(c)):  # prose criteria are the Verifier's alone
         code, output, timed_out = _run_shell(c["command"], timeout=c.get("timeout"))
         code = -1 if code is None else code
         ok = code == 0 and not timed_out
@@ -1425,7 +1426,7 @@ def issue_dispatch(run_dir, max_attempts: int = 3) -> tuple[dict | None, list[st
         _set_aside(d, p["dispatch"], "dispatch", n)
     rec = {"schema": "cf-dispatch-1", "task_id": packet["task_id"], "attempt": n, "role": "verifier",
            "nonce": secrets.token_hex(16), "packet_sha256": file_sha(p["packet"]), "report_sha256": file_sha(p["report"]),
-           "check_sha256": file_sha(p["check"]) if all_commands(packet) and p["check"].is_file() else None,
+           "check_sha256": file_sha(p["check"]) if any_command(packet) and p["check"].is_file() else None,
            "mutation_sha256": file_sha(p["mutation"]) if any_command(packet) and p["mutation"].is_file() else None,
            "issued_ts": round(time.time(), 3)}
     rec["root"] = str((_try(d / "start-snapshot.json") or {}).get("root") or Path.cwd().resolve())
