@@ -201,13 +201,22 @@ class RedTeamFlow(Flow):
         self.assertEqual(code, 2, err)
 
     # P6 (basis): a PASS whose evidence is "looked fine" with no basis must be refused
-    @unittest.expectedFailure
     def test_p6_pass_without_basis_is_refused(self):
         crit = [{"id": "AC1", "text": "page shows the total"}, {"id": "AC2", "text": "README mentions it"}]
         nonce = self.to_verifier(crit)
-        self.verdict_file(1, nonce=nonce, criteria=crit)  # hand_verdict writes evidence "looked fine" and no basis
+        self.verdict_file(1, nonce=nonce, criteria=crit, basis=None)  # evidence "looked fine" and no basis
         code, _, err = self.end_verified()
         self.assertEqual(code, 2, err)
+        self.assertIn("criterion AC1 has no basis", err)
+
+    def test_verdict_for_a_dispatch_without_a_schema_keeps_basis_optional(self):
+        crit = [{"id": "AC1", "text": "page shows the total"}, {"id": "AC2", "text": "README mentions it"}]
+        nonce = self.to_verifier(crit)
+        rec = json.loads((self.dir / "dispatch-a1.json").read_text())
+        rec.pop("verdict_schema")  # a dispatch record written before this version
+        jdump(self.dir / "dispatch-a1.json", rec)
+        self.verdict_file(1, nonce=nonce, criteria=crit, basis=None)
+        self.assertEqual(self.next()["action"], "done")
 
     # new (task 2.1): the Lead cannot log a PASS verdict; lifecycle facts come from cf.py
     @unittest.expectedFailure

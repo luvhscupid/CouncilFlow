@@ -152,10 +152,10 @@ class RunCase(unittest.TestCase):
         jdump(self.dir / f"report-a{n}.json", {"task_id": "T1", "attempt": n, "status": "done",
                                                "changed_files": ["a.py"], "commands": [], **extra})
 
-    def hand_verdict(self, n, v="PASS", criteria=CRITERIA, **extra):
+    def hand_verdict(self, n, v="PASS", criteria=CRITERIA, basis="observed", **extra):
         data = {"task_id": "T1", "attempt": n, "verdict": v, "commands": [], "regressions": [],
-                "criteria": [{"id": c["id"], "result": "pass" if v == "PASS" else "fail", "evidence": "looked fine"}
-                             for c in criteria],
+                "criteria": [{"id": c["id"], "result": "pass" if v == "PASS" else "fail", "evidence": "looked fine",
+                              **({"basis": basis} if basis else {})} for c in criteria],
                 "corrections": [] if v == "PASS" else [{"criterion": "AC1", "fix": "x", "location": "a.py:1", "repro": "y"}],
                 **extra}
         jdump(self.dir / f"verdict-a{n}.json", data)

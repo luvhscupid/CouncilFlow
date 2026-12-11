@@ -55,7 +55,7 @@ class Lessons(unittest.TestCase):
         if fix:
             jdump(self.v2 / tid / "verdict-a1.json", {
                 "task_id": tid, "attempt": 1, "verdict": "FAIL", "regressions": [],
-                "criteria": [{"id": "AC1", "result": "fail", "evidence": "exit 1"}],
+                "criteria": [{"id": "AC1", "result": "fail", "basis": "observed", "evidence": "exit 1"}],
                 "corrections": [{"criterion": "AC1", "fix": fix, "location": "x"}]})
         if escalate:
             self.assertEqual(run("end", tid, "escalated", "--runs", self.log)[0], 0)

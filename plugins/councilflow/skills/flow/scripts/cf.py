@@ -72,8 +72,9 @@ PACKET_FIELDS = ("task_id", "attempt", "objective", "context", "instructions", "
 VERBATIM = ("objective", "instructions", "files", "constraints", "criteria", "tests")
 CRITERION_KEYS = {"id", "text", "command", "check", "timeout"}  # `check` is advisory prose, not pinned; `timeout` is pinned
 TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-BASES = ("observed", "inference", "missing", "contradictory", "unverified_claim")  # optional per-criterion evidence basis
+BASES = ("observed", "inference", "missing", "contradictory", "unverified_claim")  # per-criterion evidence basis (required, task 1.5)
 NO_PASS_BASES = ("missing", "contradictory", "unverified_claim")
+VERDICT_SCHEMA = "cf-verdict-2"  # recorded in each dispatch: verdicts answering it need a basis on every criterion result
 VERDICT_REQUIREMENT_FIELDS = ("rendered_evidence",)  # bundle `requirements` that name a non-empty list in the verdict
 
 
@@ -539,6 +540,11 @@ def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_
     """
     errors, nxt = check_verdict(packet, verdict, max_attempts)
     paths = _paths(d, n)
+    rec0 = _load_or_empty(paths["dispatch"])
+    if rec0.get("verdict_schema") == VERDICT_SCHEMA and isinstance(verdict, dict) and isinstance(verdict.get("criteria"), list):
+        # a dispatch issued by this version requires a basis on every result; older dispatch records keep it optional
+        errors += [f"criterion {r.get('id')} has no basis (one of {', '.join(BASES)}); every result must say what it rests on"
+                   for r in verdict["criteria"] if isinstance(r, dict) and "basis" not in r]
     needs_check = any_command(packet)  # every command runs on the real tree, mixed packets too (plan task 1.2)
     try:
         rec = _load(paths["dispatch"])
@@ -1505,7 +1511,7 @@ def issue_dispatch(run_dir, max_attempts: int = 3) -> tuple[dict | None, list[st
            "nonce": secrets.token_hex(16), "packet_sha256": file_sha(p["packet"]), "report_sha256": file_sha(p["report"]),
            "check_sha256": file_sha(p["check"]) if any_command(packet) and p["check"].is_file() else None,
            "mutation_sha256": file_sha(p["mutation"]) if any_command(packet) and p["mutation"].is_file() else None,
-           "issued_ts": round(time.time(), 3)}
+           "issued_ts": round(time.time(), 3), "verdict_schema": VERDICT_SCHEMA}
     rec["root"] = str((_try(d / "start-snapshot.json") or {}).get("root") or Path.cwd().resolve())
     rec["files_sha256"] = _tree_hashes(rec["root"], _reported_files(d, n))
     rec["tree"] = _tree_state(rec["root"])  # the whole tree, so an unreported edit after dispatch is caught too (task 1.3)

@@ -68,7 +68,7 @@ def write(path, data):
 def verdict(attempt, v, corrections=None, nonce=None, **extra):
     res = "pass" if v == "PASS" else "fail"
     return {"task_id": "T1", "attempt": attempt, "verdict": v, "corrections": corrections or [],
-            "criteria": [{"id": c["id"], "result": res, "evidence": "pytest exit 0"} for c in PACKET["criteria"]],
+            "criteria": [{"id": c["id"], "result": res, "basis": "observed", "evidence": "pytest exit 0"} for c in PACKET["criteria"]],
             **({"nonce": nonce} if nonce else {}), **extra}
 
 
@@ -145,7 +145,7 @@ class ReportTests(unittest.TestCase):
 class VerdictTests(unittest.TestCase):
     def verdict(self, v, results, **extra):
         return {"task_id": "T1", "attempt": extra.pop("attempt", 1), "verdict": v,
-                "criteria": [{"id": i, "result": r, "evidence": "pytest exit 0"} for i, r in results], **extra}
+                "criteria": [{"id": i, "result": r, "basis": "observed", "evidence": "pytest exit 0"} for i, r in results], **extra}
 
     def test_pass(self):
         self.assertEqual(cf.check_verdict(PACKET, self.verdict("PASS", [("AC1", "pass"), ("AC2", "pass")])), ([], "done"))
@@ -437,7 +437,7 @@ class CheckTests(RunDirCase):
     def fail_verdict(self, n, ids):
         nonce = dispatch(self.d)
         write(self.d / f"verdict-a{n}.json", {"task_id": "T1", "attempt": n, "verdict": "FAIL", "nonce": nonce, "corrections": FIX,
-                                             "criteria": [{"id": i, "result": "fail", "evidence": "check exit 3, confirmed"} for i in ids]})
+                                             "criteria": [{"id": i, "result": "fail", "basis": "observed", "evidence": "check exit 3, confirmed"} for i in ids]})
 
     def test_check_failure_still_goes_to_the_verifier_then_retries(self):
         self.setup_run([self.OK, self.BAD])
@@ -449,7 +449,7 @@ class CheckTests(RunDirCase):
         self.mutate()
         self.assertEqual(cf.next_action(self.d)["action"], "dispatch_verifier")  # was a direct retry before
         nonce = dispatch(self.d)
-        crit = [{"id": i, "result": "pass", "evidence": "x"} for i in ("C1", "C2")]
+        crit = [{"id": i, "result": "pass", "basis": "observed", "evidence": "x"} for i in ("C1", "C2")]
         write(self.d / "verdict-a1.json", {"task_id": "T1", "attempt": 1, "verdict": "PASS", "nonce": nonce, "criteria": crit,
                                            "command_assessments": [{"id": i, "meaningful": True, "reason": "r"} for i in ("C1", "C2")]})
         a = cf.next_action(self.d)
@@ -464,7 +464,7 @@ class CheckTests(RunDirCase):
     def fail_verdict_with_current_nonce(self, ids, n=1):
         nonce = json.loads((self.d / f"dispatch-a{n}.json").read_text(encoding="utf-8"))["nonce"]
         write(self.d / f"verdict-a{n}.json", {"task_id": "T1", "attempt": n, "verdict": "FAIL", "nonce": nonce, "corrections": FIX,
-                                             "criteria": [{"id": i, "result": "fail", "evidence": "check exit 3, confirmed"} for i in ids]})
+                                             "criteria": [{"id": i, "result": "fail", "basis": "observed", "evidence": "check exit 3, confirmed"} for i in ids]})
 
     def test_check_is_not_rerunnable_so_a_failure_cannot_be_laundered(self):
         self.setup_run([self.BAD])
