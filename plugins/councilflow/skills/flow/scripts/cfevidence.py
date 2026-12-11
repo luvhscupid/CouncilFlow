@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from pathlib import Path, PureWindowsPath
 import re
+import secrets
 import sys
 import time
 
@@ -14,11 +15,12 @@ HERE = Path(__file__).resolve().parent
 
 import cfcaps  # noqa: E402
 from cfcore import (  # noqa: E402
-    _claimed, _events, _latest, _ledger, _ledger_append, _load, _load_or_empty, _paths, _registry, _strings, _text,
-    _tier, _try, _write_json, all_commands, file_sha, load_baseline,
+    VERDICT_SCHEMA, _cf_event, _fail, _run_root, _set_aside, _sha, any_command, _claimed, _events, _latest, _ledger,
+    _ledger_append, _load, _load_or_empty, _paths, _registry, _strings, _text, _tier, _try, _write_json,
+    all_commands, file_sha, load_baseline,
 )
 from cfexec import (  # noqa: E402
-    _reported_files,
+    _reported_files, _tree_diff, _tree_hashes, _tree_state,
 )
 
 
@@ -594,3 +596,186 @@ def doctor(agents_dir: Path = HERE.parents[2] / "agents", config_path: Path = HE
     if machine:
         _machine_checks(add, registry, home, memory_status)
     return out
+
+
+def capability_report(d: Path, attempt: int | None = None) -> dict:
+    """Read-only. CONFIGURED (resolved for the role), PRELOADED (in the agent's preload manifest), OBSERVED (host debug log
+    bound to this attempt's dispatch; the router's packet record is only `declared`) and APPLIED (a capability_application
+    entry of a verdict that passes check_independent_verdict) are recorded separately; none is inferred from another, and
+    missing telemetry stays `unknown`. Writes nothing."""
+    from cfgates import check_independent_verdict  # gates sit above this module
+    d = Path(d)
+    n = attempt if attempt is not None else (_latest(d) or 1)
+    skipped = bool((_try(d / "planner-gate.json") or {}).get("skipped"))
+    roles, notes = {}, []
+    for role in ("planner", "worker", "verifier"):
+        bname = "bundle-planner.json" if role == "planner" else f"bundle-{role}-a{n}.json"
+        if role == "planner" and (skipped or not (d / bname).is_file()):
+            continue
+        b = _try(d / bname)
+        if b is None:
+            notes.append(f"{bname} is missing or unreadable")
+            continue
+        hf = d / f"host-evidence-{role}-a{n}.json"
+        if role == "planner":
+            hf = d / "host-evidence-planner-a0.json"
+            hf = hf if hf.is_file() else next(iter(sorted(d.glob("host-evidence-planner-a*.json"))), hf)
+        host = _try(hf)
+        pname = "packet-a1.json" if role == "planner" else f"packet-a{n}.json"
+        route = (_try(d / pname) or {}).get("route")
+        route = route if isinstance(route, dict) else {}
+        cited, why_unknown = {}, "no Verifier-cited capability_application entry for this Worker capability"
+        if role == "worker":  # only Worker capabilities can be cited; the first well-formed entry per id counts
+            verdict = _try(d / f"verdict-a{n}.json")
+            if verdict is not None:  # held to the same check as `end verified`: nonce, dispatch binding, structure
+                try:
+                    verr = check_independent_verdict(d, n, _load(_paths(d, n)["packet"]), verdict)[0]
+                except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                    verr = [str(exc)]
+                if verr:
+                    why_unknown = f"verdict-a{n}.json is not a valid verdict for this attempt: {verr[0]}"
+                    notes.append(f"{why_unknown} (it evidences no application)")
+                    verdict = None
+            for e in (verdict or {}).get("capability_application") or []:
+                if isinstance(e, dict) and _text(e.get("id")) and _text(e.get("evidence")):
+                    cited.setdefault(e["id"], e["evidence"])
+        infra = b.get("infrastructure")
+        if not isinstance(infra, list):
+            notes.append(f"{bname}: bundle predates infrastructure rows")
+            infra = []
+        rows = []
+        for c, in_bundle in [(c, True) for c in b.get("capabilities") or []] + [(c, False) for c in infra]:
+            if not isinstance(c, dict):
+                continue
+            cid, kind = c.get("id"), c.get("kind")
+            ev = c.get("evidence") if isinstance(c.get("evidence"), dict) else {}
+            if kind == "skill" and c.get("preload_name"):
+                if host is None:
+                    obs = {"state": "unknown", "source": f"no {hf.name} recorded"}
+                else:
+                    seen = host.get("preloaded_by_host")
+                    got = isinstance(seen, list) and c["preload_name"] in seen
+                    obs = {"state": "observed" if got else "not_observed", "source": f"{hf.name} preloaded_by_host"}
+            elif cid == "semantic-router":
+                if not route.get("engine"):
+                    obs = {"state": "unknown", "source": f"no route recorded in {pname}"}
+                else:
+                    # the packet is an editable file, so its route field is the Lead's record, not an independent observation
+                    got = route["engine"] == "aurelio-labs/semantic-router" and not route.get("fallback")
+                    obs = {"state": "declared" if got else "not_observed",
+                           "source": f"{pname} route engine={route['engine']} route={route.get('route')} fallback={bool(route.get('fallback'))} "
+                                     "(declared in the editable packet, not independently observed)"}
+            elif cid in MCP_SERVERS:
+                calls = _tool_calls(d, role, n, b)
+                hits = sorted({e["tool"] for e in calls or [] if e.get("ok") is True and e["tool"].startswith("mcp__")
+                               and MCP_SERVERS[cid](e["tool"].split("__")[1])})
+                if hits:
+                    obs = {"state": "observed", "source": "tool-log.jsonl (hook-written, editable file): " + ", ".join(hits)}
+                else:
+                    obs = {"state": "unknown", "source": "no tool-log.jsonl recorded (preflight probe shows availability only)"
+                           if calls is None else "tool-log.jsonl has no successful call by this role in this attempt"}
+            else:
+                obs = {"state": "unknown", "source": "no retrieval/compression/event is recorded (preflight probe shows availability only)"
+                       if not in_bundle else "not a preloadable skill; no host event"}
+            if in_bundle and cid in cited:
+                app = {"state": "evidenced", "source": f"verdict-a{n}.json", "evidence": cited[cid]}
+            else:
+                app = {"state": "unknown", "source": why_unknown if role == "worker" and in_bundle
+                       else "capability_application can only cite Worker capabilities"}
+            rows.append({"task_id": b.get("task_id"), "attempt": n, "role": role, "capability": cid, "kind": kind,
+                         "mandatory": bool(c.get("mandatory")), "sha256": c.get("sha256"), "bundle_ts": b.get("ts"), "source_file": bname,
+                         "configured": bool(ev.get("resolved") if in_bundle else c.get("resolved")),
+                         "preloaded": bool(ev.get("configured")) if kind == "skill" else None, "observed": obs, "applied": app})
+        roles[role] = {"agent": b.get("agent"), "bundle_file": bname, "bundle_ts": b.get("ts"),
+                       "registry_sha256": b.get("registry_sha256"), "rows": rows}
+    if not roles:
+        raise ValueError(f"no readable capability bundle in {d}")
+    return {"attempt": n, "roles": roles, "notes": notes}
+
+
+def issue_dispatch(run_dir) -> tuple[dict | None, list[str]]:
+    from cfgates import next_action  # gates sit above this module
+    d = Path(run_dir)
+    act = next_action(d)
+    n = _latest(d)
+    claimed = None
+    if act["action"] == "fix_invalid" and n and act.get("file") == str(_paths(d, n)["verdict"]):
+        # an invalid verdict is kept as evidence and re-dispatched; a valid FAIL or PASS can never be re-rolled
+        claimed = _claimed(_paths(d, n)["verdict"])
+        _set_aside(d, _paths(d, n)["verdict"], "verdict", n)
+        act = next_action(d)
+    if act["action"] != "dispatch_verifier":
+        return None, [f"cannot record a Verifier dispatch now: next action is {act['action']}"] + list(act.get("errors", []))
+    n = act["attempt"]
+    p = _paths(d, n)
+    packet = _load(p["packet"])
+    grown = _category_growth(d, n) + _worker_changed(d, n)
+    if (d / "classification.json").is_file() and not (d / f"model-worker-a{n}.json").is_file():
+        # recorded after the Verifier it would be late evidence for good (task 2.4), so it is asked for here (reviewer C, F3)
+        grown.append(f"no model-worker-a{n}.json: record the Worker's model first (`cf.py model-evidence {d} --role worker "
+                     f"--attempt {n} --effective <model or unverified>`, or `cf.py host-evidence`), then dispatch")
+    if grown:
+        return None, grown
+    root = _run_root(d)
+    tree = _tree_state(root)
+    ignore = list(_load_or_empty(p["check"]).get("outputs") or []) if any_command(packet) else []
+    if any_command(packet) and tree is not None:
+        # the check and the mutation describe the tree they ran on: the Verifier must be sent to that same tree
+        stale = []
+        for kind, label in (("check", "check"), ("mutation", "mutate")):
+            old = _load_or_empty(p[kind]).get("tree")
+            moved = _tree_diff(old, tree, ignore) if isinstance(old, dict) else []
+            if moved:
+                stale.append(f"the working tree changed after `cf.py {label}` ran: {', '.join(moved[:10])}; run "
+                             f"`cf.py {label} {d} --again` so its evidence describes the tree the Verifier will see")
+        if stale:
+            return None, stale
+    # a superseded record is kept under rejected/ so the number of Verifier dispatches stays visible
+    old = _load_or_empty(p["dispatch"])
+    if p["dispatch"].exists():
+        _set_aside(d, p["dispatch"], "dispatch", n)
+    rec = {"schema": "cf-dispatch-1", "task_id": packet["task_id"], "attempt": n, "role": "verifier",
+           "nonce": secrets.token_hex(16), "packet_sha256": file_sha(p["packet"]), "report_sha256": file_sha(p["report"]),
+           "check_sha256": file_sha(p["check"]) if any_command(packet) and p["check"].is_file() else None,
+           "mutation_sha256": file_sha(p["mutation"]) if any_command(packet) and p["mutation"].is_file() else None,
+           "issued_ts": round(time.time(), 3), "verdict_schema": VERDICT_SCHEMA}
+    rec["root"] = root
+    rec["files_sha256"] = _tree_hashes(rec["root"], _reported_files(d, n))
+    rec["tree"] = tree  # the whole tree, so an unreported edit after dispatch is caught too (task 1.3)
+    rec["ignore"] = ignore  # files the command criteria rewrite themselves; a Verifier that reruns them may change these
+    # the capability evidence as it stood when the Verifier was sent: end verified accepts only this (plan task 2.4)
+    rec["stage3_sha256"] = {f: file_sha(d / f) if (d / f).is_file() else None for f in _stage3_files(n)}
+    if claimed == "FAIL" or old.get("locked_outcome") == "FAIL" or any(_claimed(f) == "FAIL" for f in _rejected(d, n, "verdict")):
+        rec["locked_outcome"] = "FAIL"
+    with open(p["dispatch"], "x", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps(rec, indent=2) + "\n")
+    _cf_event(d, {"event": "dispatch", "role": "verifier", "attempt": n, "nonce_sha256": _sha(rec["nonce"].encode()),
+                  **{k: v for k, v in _tier(packet, "verifier").items() if k in ("model", "effort")}})
+    return rec, []
+
+
+def role_dispatch(run_dir, role: str) -> int:
+    """`cf.py dispatch DIR --role planner|worker`: record in the runs log, with "source": "cf", that the Lead is about to
+    dispatch that role, so the dashboard and `end` read the dispatch from cf.py and not from the Lead's own log line."""
+    from cfgates import next_action  # gates sit above this module
+    d = Path(run_dir)
+    act = next_action(d)
+    want = {"planner": "plan", "worker": "dispatch_worker"}.get(role)
+    if want is None:
+        return _fail(["--role must be planner, worker or verifier"])
+    if act["action"] != want:
+        return _fail([f"cannot record a {role} dispatch now: next action is {act['action']}"] + list(act.get("errors", [])))
+    event = {"event": "dispatch", "role": role, "attempt": act.get("attempt", 0)}
+    if role == "worker":
+        if (d / "classification.json").is_file() and not (d / f"bundle-worker-a{act['attempt']}.json").is_file():
+            return _fail([f"no bundle-worker-a{act['attempt']}.json: run `cf.py resolve {d} --role worker` first, so the "
+                          "Worker is dispatched with the bundle chosen for this task"])
+        event.update(_tier(_load(_paths(d, act["attempt"])["packet"]), "worker"))
+        # what the Worker was chosen for: a later re-classification or re-resolve cannot rewrite it (reviewer B, F1)
+        cls = _try(d / "classification.json") or {}
+        bundle = d / f"bundle-worker-a{act['attempt']}.json"
+        event["categories"] = sorted(cls.get("categories") or [])
+        event["bundle_sha256"] = file_sha(bundle) if bundle.is_file() else None
+    _cf_event(d, event)
+    print(json.dumps({"recorded": event}))
+    return 0

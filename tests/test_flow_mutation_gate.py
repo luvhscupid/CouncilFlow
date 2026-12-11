@@ -109,7 +109,7 @@ class InconclusiveGateTests(ExecCase):
         # _load rejects a JSON list, so capability_report sees no host evidence; the file never reaches the summary as a list
         (self.dir / "host-evidence-verifier-a1.json").write_text("[]", encoding="utf-8")
         # any AttributeError from the report is recorded in the summary instead of aborting the end
-        with mock.patch.object(cf, "capability_report", side_effect=AttributeError("'list' object has no attribute 'get'")):
+        with mock.patch.object(cf.cfgates, "capability_report", side_effect=AttributeError("'list' object has no attribute 'get'")):
             code, _, err = self.end_verified()
         self.assertEqual(code, 0, err)
         last = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()][-1]

@@ -4,15 +4,19 @@ The command check's shell runs, the start snapshot, the mutation probe and its f
 show what changed. Commands run unsandboxed with the user's permissions (see docs/technical/execution-model.md)."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import subprocess
 import tempfile
+import time
 
+from cfmutation import summary as mutation_summary  # noqa: E402
 from cfcore import (  # noqa: E402
-    _latest, _load_or_empty, _norm, _paths, _run_root, _set_aside, _sha, _try, file_sha,
+    _fail, _has_cmd, _ledger_append, _load, any_command, _latest, _load_or_empty, _norm, _paths, _run_root,
+    _set_aside, _sha, _try, file_sha,
 )
 
 
@@ -582,3 +586,76 @@ def _output_shape(f: str) -> tuple:
     parent, _, name = f.rpartition("/")
     stem, dot, ext = name.rpartition(".") if "." in name.lstrip(".") else (name, "", "")
     return parent, re.sub(r"\d+", "#", stem), ext
+
+
+def run_check(run_dir, again=False) -> int:
+    from cfgates import next_action  # gates sit above this module
+    d = Path(run_dir)
+    if again and (errors := _again(d, "check")):
+        return _fail(errors)
+    act = next_action(d)
+    if act["action"] == "dispatch_verifier" and not any_command(_load(_paths(d, act["attempt"])["packet"])):
+        packet = _load(_paths(d, act["attempt"])["packet"])
+        print(json.dumps({"needs_verifier": True, "criteria": [c["id"] for c in packet["criteria"] if not str(c.get("command", "")).strip()]}))
+        return 0
+    if act["action"] != "run_check":
+        return _fail([f"cannot run the command check now: next action is {act['action']}"] + list(act.get("errors", [])))
+    n = act["attempt"]
+    p = _paths(d, n)
+    packet = _load(p["packet"])
+    results, corrections = [], []
+    root = _run_root(d)
+    before = _tree_state(root)
+    for c in (c for c in packet["criteria"] if _has_cmd(c)):  # prose criteria are the Verifier's alone
+        code, output, timed_out = _run_shell(c["command"], timeout=c.get("timeout"))
+        code = -1 if code is None else code
+        ok = code == 0 and not timed_out
+        # redact the whole output before the tail cut so a cut cannot leave part of a secret behind
+        tail = f"timeout after {c.get('timeout') or EXEC_TIMEOUT}s" if timed_out else _redact(output).strip()[-300:]
+        evidence = tail if timed_out else f"exit {code}: {tail}"
+        results.append({"id": c["id"], "command": c["command"], "exit": code, "result": "pass" if ok else "fail", "evidence": evidence})
+        if not ok:
+            corrections.append({"criterion": c["id"], "command": c["command"], "output": tail})
+    out = {"schema": "cf-check-1", "task_id": packet["task_id"], "attempt": n, "kind": "command_check",
+           "verified_by": "cf.py check", "independent": False, "result": "FAIL" if corrections else "PASS",
+           "cwd": str(Path.cwd().resolve()), "criteria": results, "corrections": corrections,
+           "packet_sha256": file_sha(p["packet"]), "report_sha256": file_sha(p["report"]),
+           # the tree the commands ran on, and the files they rewrote themselves (ignored by later tree comparisons)
+           "tree": before, "outputs": _tree_files_moved(before, _tree_state(root)) if before is not None else []}
+    with open(p["check"], "x", encoding="utf-8", newline="\n") as fh:  # one command check per attempt, never overwritten
+        fh.write(json.dumps(out, indent=2, ensure_ascii=False) + "\n")
+    _ledger_append(d, {"kind": "check", "attempt": n, "sha256": file_sha(p["check"]), "result": out["result"],
+                       "ts": round(time.time(), 3)})
+    print(json.dumps({"result": out["result"], "check_file": str(p["check"]), "independent": False,
+                      "criteria": [{"id": r["id"], "result": r["result"]} for r in results]}))
+    return 0
+
+
+def run_mutation(run_dir, repo=".", base="HEAD", again=False) -> int:
+    from cfgates import next_action  # gates sit above this module
+    d = Path(run_dir)
+    if again and (errors := _again(d, "mutation")):
+        return _fail(errors)
+    act = next_action(d)
+    if act["action"] != "run_mutation":
+        return _fail([f"cannot run the mutation check now: next action is {act['action']}"] + list(act.get("errors", [])))
+    n = act["attempt"]
+    p = _paths(d, n)
+    packet, report = _load(p["packet"]), _load(p["report"])
+    tree = _tree_state(Path(repo).resolve())  # the tree the copies were made from
+    res = mutation_probe(Path(repo), base, report["changed_files"], [c for c in packet["criteria"] if _has_cmd(c)],
+                         _snapshot_for(d, repo), _reported_files(d, n - 1), run_dir=d)
+    if res["status"] == "invalid_report":  # nothing is written: the report must be fixed, so a later probe sees the new one
+        return _fail([f"{p['report'].name}: changed_files cannot drive the mutation check: {res['reason']}",
+                      "have the Worker report exactly the files it changed, then rerun `cf.py mutate`"])
+    if res["status"] == "invalid_base":
+        return _fail([res["reason"]])
+    out = {"schema": "cf-mutation-1", "task_id": packet["task_id"], "attempt": n, **res, "base": base,
+           "packet_sha256": file_sha(p["packet"]), "report_sha256": file_sha(p["report"]), "tree": tree}
+    with open(p["mutation"], "x", encoding="utf-8", newline="\n") as fh:  # one mutation check per attempt, never overwritten
+        fh.write(json.dumps(out, indent=2, ensure_ascii=False) + "\n")
+    print(json.dumps({"status": out["status"], "reason": out["reason"], "mutation_file": str(p["mutation"]),
+                      "summary": mutation_summary(out, None, packet), "unreported_changes": out.get("unreported_changes", []),
+                      "criteria": [{"id": r["id"], "discriminates": r["discriminates"], "needs_guard": bool(r.get("needs_guard"))}
+                                   for r in out["criteria"]]}))
+    return 0

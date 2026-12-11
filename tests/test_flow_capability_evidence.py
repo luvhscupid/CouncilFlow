@@ -395,9 +395,9 @@ class GateTests(EvCase):
 
     def test_a_summary_that_cannot_be_computed_never_blocks(self):
         self.verified_run()
-        orig = cf.capability_report
-        cf.capability_report = lambda *a, **k: (_ for _ in ()).throw(ValueError("boom"))
-        self.addCleanup(setattr, cf, "capability_report", orig)
+        orig = cf.cfgates.capability_report  # verify_completion looks it up in the gates module
+        cf.cfgates.capability_report = lambda *a, **k: (_ for _ in ()).throw(ValueError("boom"))
+        self.addCleanup(setattr, cf.cfgates, "capability_report", orig)
         code, out, err = self.end_verified()
         self.assertEqual((code, json.loads(out)["capability_summary"]), (0, {"error": "boom"}), err)
 
