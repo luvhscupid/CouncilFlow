@@ -488,5 +488,114 @@ class LateEvidence(Flow):
         self.assertIn("bundle-worker-a1.json changed after the Verifier was dispatched", err)
 
 
+class CheckpointTwo(ExecCase):
+    """State bugs the blind rerun of reviewer B found after phase 2: each asserts the safe outcome."""
+
+    def fullstack_agents(self):
+        for name, sk in (("flow-worker-fullstack", ["m-base", "m-front"]), ("flow-verifier-fullstack", ["m-base"])):
+            (self.tmp / "agents" / f"{name}.md").write_text("\n".join(
+                ["---", f"name: {name}", "description: test", "tools: Read", "skills:"] + [f"  - {x}" for x in sk]
+                + ["---", "body", ""]), encoding="utf-8")
+
+    def grown_attempt_one(self):
+        self.fullstack_agents()
+        self.start(PROSE_CRIT)
+        run("classify", self.dir, "--files", "a.py")
+        self.adhd_facts(known_root_cause=True)
+        self.s3("preflight", self.dir)
+        self.s3("resolve", self.dir, "--role", "planner")
+        self.packet(PROSE_CRIT, "ran")
+        self.s3("resolve", self.dir, "--role", "worker")
+        self.report(1, changed_files=["a.py", "ui.tsx"])
+        run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", "unverified")
+        self.assertEqual(run("dispatch", self.dir)[0], 2)
+        # the Lead re-classifies with the Worker's files and re-resolves, after the Worker already ran
+        self.assertEqual(run("classify", self.dir, "--files", "a.py", "ui.tsx")[0], 0)
+        self.s3("preflight", self.dir)
+        self.s3("resolve", self.dir, "--role", "planner")
+
+    # F1: re-classifying after the Worker ran must not launder a backend Worker into a fullstack one
+    def test_reclassify_after_the_worker_ran_is_refused(self):
+        self.grown_attempt_one()
+        self.s3("resolve", self.dir, "--role", "worker")
+        self.s3("resolve", self.dir, "--role", "verifier")
+        run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1, "--effective", "unverified")
+        code, out, err = run("dispatch", self.dir)
+        self.assertEqual(code, 2, out)
+        self.assertIn("after the Worker of attempt 1 was dispatched", err)
+
+    # F1, the way on: a new attempt with a Worker of the grown category completes
+    def test_a_grown_report_is_retried_with_a_worker_of_the_new_category(self):
+        self.grown_attempt_one()
+        code, out, err = run("retry", self.dir / "packet-a1.json", self.dir / "report-a1.json")
+        self.assertEqual(code, 0, err)
+        self.s3("resolve", self.dir, "--role", "worker")
+        self.assertEqual(json.loads((self.dir / "bundle-worker-a2.json").read_text())["agent"], "flow-worker-fullstack")
+        self.report(2, changed_files=["a.py", "ui.tsx"])
+        run("model-evidence", self.dir, "--role", "worker", "--attempt", 2, "--effective", "unverified")
+        self.s3("resolve", self.dir, "--role", "verifier")
+        run("model-evidence", self.dir, "--role", "verifier", "--attempt", 2, "--effective", "unverified")
+        code, out, err = run("dispatch", self.dir)
+        self.assertEqual(code, 0, err)
+        self.verdict_file(2, nonce=json.loads(out)["nonce"], criteria=PROSE_CRIT)
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 0, err)
+
+    # F2: a recorded model mismatch cannot be replaced by a weaker status
+    def test_a_model_mismatch_cannot_be_erased(self):
+        nonce = self.to_verifier(PROSE_CRIT)
+        self.assertEqual(run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1,
+                             "--effective", "claude-haiku-4")[0], 2)  # recorded, and reported as a mismatch
+        code, _, err = run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1, "--effective", "unverified")
+        self.assertEqual(code, 2, err)
+        self.assertIn("a recorded model mismatch stays", err)
+        self.verdict_file(1, nonce=nonce, criteria=PROSE_CRIT)
+        self.assertEqual(self.end_verified()[0], 2)
+
+    # F3: a command that leaves a uniquely named output file must not loop the run forever
+    def test_a_uniquely_named_command_output_does_not_loop(self):
+        repo = self.git_repo()
+        self.chdir(repo)
+        cmd = (f"{PY} -c \"import calc,sys,time,pathlib; pathlib.Path(f'out-{{time.time_ns()}}.log').write_text('x'); "
+               "sys.exit(calc.add(2,2)!=4)\"")
+        crit = [{"id": "AC1", "text": "add works", "command": cmd}]
+        nonce = self.to_verifier(crit, repo=repo, changed=("calc.py",))
+        subprocess.run(cmd, shell=True, cwd=repo, check=True)  # the Verifier reruns the command, as its template says
+        self.verdict_file(1, nonce=nonce, criteria=crit)
+        self.assertEqual(self.next()["action"], "done", self.next())
+        # but a new source file is still a change
+        (repo / "extra.py").write_text("X = 1\n", encoding="utf-8")
+        self.assertEqual(self.next()["action"], "fix_invalid")
+
+    # M33: a classification never shrinks (docs-only -> code would drop the documentation category)
+    def test_classification_may_only_grow(self):
+        self.start(PROSE_CRIT)
+        self.assertEqual(run("classify", self.dir, "--files", "README.md")[0], 0)
+        before = json.loads((self.dir / "classification.json").read_text())["categories"]
+        code, _, err = run("classify", self.dir, "--files", "a.py")
+        after = json.loads((self.dir / "classification.json").read_text())["categories"]
+        self.assertTrue(code == 2 or set(before) <= set(after), (before, after, err))
+
+    # M10: every self-evaluation key is refused in a Worker report, `approved` included
+    def test_every_self_evaluation_key_is_refused(self):
+        packet = {"task_id": "T1", "attempt": 1, "criteria": [{"id": "AC1", "text": "t"}]}
+        base = {"task_id": "T1", "attempt": 1, "status": "done", "changed_files": [], "commands": []}
+        for key in ("verdict", "approved", "self_review", "skills_loaded", "loaded_skills", "capabilities_loaded"):
+            with self.subTest(key=key):
+                self.assertIn(f"Worker may not self-evaluate ({key})", cf.check_report(packet, {**base, key: True}))
+
+    # F6: a task id cannot be started again after it ended, nor ended twice with different outcomes
+    def test_an_ended_task_cannot_restart_or_end_again(self):
+        self.start(PROSE_CRIT)
+        self.assertEqual(run("end", "T1", "abandoned", "--runs", self.log)[0], 0)
+        code, _, err = run("end", "T1", "escalated", "--runs", self.log)
+        self.assertEqual(code, 2, err)
+        self.assertIn("already ended", err)
+        code, _, err = self.start(PROSE_CRIT)
+        self.assertEqual(code, 2, err)
+        self.assertIn("already ended", err)
+        self.assertGreaterEqual(cf.metrics(self.log)["retries_per_task"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -534,7 +534,8 @@ class CostTests(TmpDirCase):
         self.log = self.d / "runs.jsonl"
 
     def end(self, events):
-        self.log.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+        # the recorded run already ended; a task ends once, so the fixture's own end event is left out here
+        self.log.write_text("".join(json.dumps(e) + "\n" for e in events if e.get("event") != "end"), encoding="utf-8")
         code, out, _ = run("end", "cfdash-tui", "abandoned", "--runs", self.log)
         self.assertEqual(code, 0)
         return json.loads(out)

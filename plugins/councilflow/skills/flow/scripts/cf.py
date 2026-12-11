@@ -402,6 +402,14 @@ def _append_event(path, event: dict) -> bool:
 CF_EVENTS = ("start", "dispatch", "verdict", "end")  # lifecycle events only cf.py writes; `log` refuses them (plan task 2.1)
 
 
+def _ended(runs: Path, task: str) -> str | None:
+    """The outcome of the task's cf-written end event in the runs log, or None while it is open."""
+    if not Path(runs).is_file():
+        return None
+    ends = [e for e in _events(runs) if e.get("task_id") == task and e.get("event") == "end"]
+    return ends[0].get("outcome") or "unknown" if ends else None
+
+
 def _cf_event(d: Path, event: dict) -> None:
     """Append a lifecycle event for run directory d to its runs log (d.parent/runs.jsonl, where `cf.py start` put it)."""
     log = Path(d).parent / "runs.jsonl"
@@ -689,6 +697,10 @@ def evaluate_attempt(d: Path, k: int, base: dict) -> dict:
             return bad(p["report"], errors)
         if report["status"] == "blocked":
             return {"action": "blocked", "blocker": report["blocker"], "command": f"cf.py retry {p['packet']} {p['report']}"}
+        outgrown = _category_growth(d, k) + _worker_changed(d, k, bundle_too=False)
+        if outgrown:  # the Worker that ran was not chosen for this change: it counts as blocked, the way on is a retry
+            return {"action": "blocked", "blocker": "the change reaches categories the Worker was not chosen for",
+                    "command": f"cf.py retry {p['packet']} {p['report']}", "errors": outgrown}
         fail_source = None
         if any_command(packet):
             erased = [f"a command check recorded for attempt {k} (verdicts.jsonl, sha256 {e[:12]}) is missing: a command "
@@ -1499,7 +1511,19 @@ def _tree_diff(old: dict, new: dict | None, ignore=()) -> list[str]:
         return ["the repository can no longer be read"]
     out = [f"HEAD moved from {str(old.get('head'))[:12]} to {str(new.get('head'))[:12]}"] if old.get("head") != new["head"] else []
     skip = set(ignore or ())
-    return out + [f for f in _tree_files_moved(old, new) if f not in skip]
+    shapes = {_output_shape(f) for f in skip}
+    added = set((new.get("files") or {})) - set((old.get("files") or {}))
+    # a new file shaped like an output the check recorded (out-1712.log next to out-1699.log) is the commands writing a
+    # uniquely named file again when the Verifier reruns them; a new test or runner file never counts as one (reviewer B, F3)
+    return out + [f for f in _tree_files_moved(old, new) if f not in skip
+                  and not (f in added and not _is_test_file(f) and _output_shape(f) in shapes)]
+
+
+def _output_shape(f: str) -> tuple:
+    """A file's directory, extension and name with its digit runs (timestamps, counters, pids) removed."""
+    parent, _, name = f.rpartition("/")
+    stem, dot, ext = name.rpartition(".") if "." in name.lstrip(".") else (name, "", "")
+    return parent, re.sub(r"\d+", "#", stem), ext
 
 
 def _run_root(d: Path) -> str:
@@ -1605,7 +1629,7 @@ def issue_dispatch(run_dir) -> tuple[dict | None, list[str]]:
     n = act["attempt"]
     p = _paths(d, n)
     packet = _load(p["packet"])
-    grown = _category_growth(d, n)
+    grown = _category_growth(d, n) + _worker_changed(d, n)
     if grown:
         return None, grown
     root = _run_root(d)
@@ -1658,7 +1682,15 @@ def role_dispatch(run_dir, role: str) -> int:
         return _fail([f"cannot record a {role} dispatch now: next action is {act['action']}"] + list(act.get("errors", [])))
     event = {"event": "dispatch", "role": role, "attempt": act.get("attempt", 0)}
     if role == "worker":
+        if (d / "classification.json").is_file() and not (d / f"bundle-worker-a{act['attempt']}.json").is_file():
+            return _fail([f"no bundle-worker-a{act['attempt']}.json: run `cf.py resolve {d} --role worker` first, so the "
+                          "Worker is dispatched with the bundle chosen for this task"])
         event.update(_tier(_load(_paths(d, act["attempt"])["packet"]), "worker"))
+        # what the Worker was chosen for: a later re-classification or re-resolve cannot rewrite it (reviewer B, F1)
+        cls = _try(d / "classification.json") or {}
+        bundle = d / f"bundle-worker-a{act['attempt']}.json"
+        event["categories"] = sorted(cls.get("categories") or [])
+        event["bundle_sha256"] = file_sha(bundle) if bundle.is_file() else None
     _cf_event(d, event)
     print(json.dumps({"recorded": event}))
     return 0
@@ -1843,6 +1875,11 @@ def record_model(d: Path, role: str, attempt: int, effective: str, source: str, 
     rec = {"schema": "cf-model-1", "task_id": packet["task_id"], "role": role, "attempt": attempt, "intended": intended,
            "router_route": routed, "router_engine": (packet.get("route") or {}).get("engine"),
            "effective": effective or "unverified", "source": source, "status": status}
+    old = _load_or_empty(d / f"model-{role}-a{attempt}.json")
+    if old.get("status") == "mismatch" and (status != "mismatch" or old.get("effective") != rec["effective"]):
+        # once a role is seen on the wrong model, a later "unverified" or "match" claim cannot replace it (reviewer B, F2)
+        raise ValueError(f"a recorded model mismatch stays: the {role} of attempt {attempt} ran on {old.get('effective')}, "
+                         f"not {old.get('intended')}; that attempt cannot be verified (retry it on the intended model)")
     _write_json(d / f"model-{role}-a{attempt}.json", rec)
     return rec
 
@@ -1938,8 +1975,34 @@ def _category_growth(d: Path, n: int) -> list[str]:
         return []
     unseen = [f for f in files if f not in cls.get("files", [])]
     return [f"the Worker's report lists files the classification never saw ({', '.join(unseen[:10])}): with them the "
-            f"task is {'+'.join(new['categories'])}, not {'+'.join(cls['categories'])}; classify with these files, "
-            "resolve again and retry with a Worker of that category"]
+            f"task is {'+'.join(new['categories'])}, not {'+'.join(cls['categories'])}; classify with these files, then "
+            f"`cf.py retry {_paths(d, n)['packet']} {_paths(d, n)['report']}` so a Worker of that category does the work "
+            "as a new attempt"]
+
+
+def _worker_changed(d: Path, n: int, bundle_too: bool = True) -> list[str]:
+    """Attempt n's Worker was chosen from the classification and bundle recorded at its `cf.py dispatch --role worker`.
+    A classification that grew, or a Worker bundle re-resolved, after that dispatch does not describe the Worker that
+    ran, so the attempt cannot be verified: the way on is a new attempt (`cf.py retry` from the report)."""
+    log = Path(d).parent / "runs.jsonl"
+    if not log.is_file():
+        return []
+    evs = [e for e in _events(log) if e.get("task_id") == Path(d).name and e.get("source") == "cf"
+           and e.get("event") == "dispatch" and e.get("role") == "worker" and e.get("attempt") == n]
+    if not evs or not evs[-1].get("categories"):
+        return []  # no dispatch (reported elsewhere), none recorded before this rule, or no classification at the time
+    ev, out = evs[-1], []
+    cls = _try(d / "classification.json") or {}
+    was, now = set(ev["categories"]), set(cls.get("categories") or [])
+    if not now <= was | set(cfcaps.expand(sorted(was))) and not set(cfcaps.expand(sorted(now))) <= set(cfcaps.expand(sorted(was))):
+        out.append(f"the classification grew after the Worker of attempt {n} was dispatched "
+                   f"({'+'.join(sorted(was)) or 'none'} -> {'+'.join(sorted(now))})")
+    bundle = d / f"bundle-worker-a{n}.json"
+    if bundle_too and ev.get("bundle_sha256") and (file_sha(bundle) if bundle.is_file() else None) != ev["bundle_sha256"]:
+        out.append(f"{bundle.name} changed after the Worker of attempt {n} was dispatched")
+    return [f"{x}: the Worker that ran was not chosen for it, so attempt {n} cannot be verified; "
+            f"`cf.py retry {_paths(d, n)['packet']} {_paths(d, n)['report']}` starts a new attempt with a Worker of the "
+            "right category" for x in out]
 
 
 def _worker_dispatches(d: Path, n: int) -> list[str]:
@@ -1960,7 +2023,7 @@ def stage3_errors(d: Path, n: int, packet: dict, verdict: dict, registry=None) -
     """Completion requires the capability evidence too, as it stood at the Verifier dispatch, a cf-recorded Worker
     dispatch for every attempt and a classification that covers the reported files. Planner skipping removes the
     Planner bundle, nothing else."""
-    errors = _late_evidence(d, n) + _worker_dispatches(d, n) + _category_growth(d, n)
+    errors = _late_evidence(d, n) + _worker_dispatches(d, n) + _category_growth(d, n) + _worker_changed(d, n)
     try:
         reg = _registry(registry)
         cls = load_classification(d)
@@ -2137,7 +2200,7 @@ def metrics(path) -> dict:
         "completion_rate": round(len(done) / n, 3) if n else None,
         "first_pass_rate": round(len(first) / n, 3) if n else None,
         "verification_pass_rate": round(verdicts.count("PASS") / len(verdicts), 3) if verdicts else None,
-        "retries_per_task": round((len(verdicts) - n) / n, 3) if n else None,
+        "retries_per_task": round(sum(max(len(t["verdicts"]) - 1, 0) for t in tasks.values()) / n, 3) if n else None,
         "regression_tasks": sum(1 for t in tasks.values() if t["end"] and t["end"].get("regressions")),
         "seconds_per_verified_result": round(sum(t["end"].get("seconds", 0) for t in tasks.values() if t["end"]) / len(done), 1) if done else None,
         "tokens_per_verified_result": per_success("tokens"),
@@ -2402,6 +2465,9 @@ def main(argv=None) -> int:
                 return _fail(["task id must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}"])
             criteria = json.loads(Path(_opt(rest, "--criteria")).read_text(encoding="utf-8"))
             d = runs.parent / task
+            ended = _ended(runs, task)
+            if ended:  # the hooks and the dashboard read the task as closed: a restart would run unlogged (reviewer B, F6)
+                return _fail([f"task {task} already ended ({ended}); start the new run under a new task id"])
             ignore = runs.parent / ".gitignore"
             if runs.parent.parent.name == ".councilflow" and not ignore.exists():  # never "*" in any other directory
                 runs.parent.mkdir(parents=True, exist_ok=True)
@@ -2424,6 +2490,9 @@ def main(argv=None) -> int:
                 return _fail(["outcome must be verified|escalated|abandoned"])
             if not TASK_ID.fullmatch(rest[0]):
                 return _fail(["task id must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}"])
+            ended = _ended(runs, rest[0])
+            if ended and ended != outcome:
+                return _fail([f"task {rest[0]} already ended ({ended}); a task ends once"])
             evidence = None
             if outcome == "verified":
                 errors, evidence = verify_completion(runs.parent / rest[0], runs, _opt(rest, "--registry", None))
@@ -2440,7 +2509,9 @@ def main(argv=None) -> int:
                 event["seconds"] = out["seconds"] = round(time.time() - min(starts), 1)
             else:
                 out["warnings"].append("no start event for this task; seconds omitted")
-            if not _append_event(runs, event):
+            if ended:
+                out["skipped"] = "already ended with this outcome"
+            elif not _append_event(runs, event):
                 out["skipped"] = "duplicate event"
             if runs.exists():
                 out["cost"] = cost(runs, rest[0])
@@ -2496,9 +2567,13 @@ def main(argv=None) -> int:
                 second = _load(second_path)
                 if second_path.resolve() == p["report"].resolve():  # a blocked Worker report
                     errors = check_report(packet, second)
-                    if not errors and second["status"] != "blocked":
-                        errors = ["report is not blocked; retry needs a failed attempt or a blocked report"]
-                    failure, nxt = [{"blocker": second.get("blocker")}], "retry" if n < limit else "escalate"
+                    outgrown = _category_growth(d, n) + _worker_changed(d, n, bundle_too=False)
+                    if not errors and second["status"] != "blocked" and not outgrown:
+                        errors = ["report is not blocked; retry needs a failed attempt, a blocked report or a report "
+                                  "whose files outgrew the Worker's category"]
+                    blocker = second.get("blocker") if second.get("status") == "blocked" else (
+                        "the change reaches categories the Worker was not chosen for: " + "; ".join(outgrown))
+                    failure, nxt = [{"blocker": blocker}], "retry" if n < limit else "escalate"
                 elif second_path.resolve() == p["check"].resolve():
                     errors = ["a command check is not a retry source: the Verifier must confirm the failure first (cf.py next)"]
                 elif second_path.resolve() == p["verdict"].resolve():  # a FAIL verdict from the recorded Verifier dispatch

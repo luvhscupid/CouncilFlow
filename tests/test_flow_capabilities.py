@@ -590,7 +590,7 @@ class ModelEvidenceTests(CapCase):
     def test_match_mismatch_and_unverified_are_distinct(self):
         self.to_verifier()
         tier = jload(self.dir / "packet-a1.json")["worker"]["model"]
-        for eff, status in ((tier, "match"), ("opus" if tier == "sonnet" else "sonnet", "mismatch"), ("unverified", "unverified")):
+        for eff, status in (("unverified", "unverified"), (tier, "match"), ("opus" if tier == "sonnet" else "sonnet", "mismatch")):
             code, out, _ = run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", eff, "--source", "transcript:x")
             self.assertEqual((json.loads(out)["status"], code), (status, 2 if status == "mismatch" else 0))
 

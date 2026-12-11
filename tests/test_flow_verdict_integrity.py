@@ -53,10 +53,10 @@ class VerdictCase(Flow):
 
     def complete_second_attempt(self, criteria=CRITERIA):
         """After `retry`: the stage 3 steps for attempt 2, a nonce-bound PASS, then the dispatch nonce used."""
+        self.assertEqual(self.s3("resolve", self.dir, "--role", "worker")[0], 0)  # the bundle comes before the Worker
         self.report(2)
         self.assertEqual(run("check", self.dir)[0], 0)
         self.mutate()
-        self.assertEqual(self.s3("resolve", self.dir, "--role", "worker")[0], 0)
         self.assertEqual(run("model-evidence", self.dir, "--role", "worker", "--attempt", 2, "--effective", "unverified")[0], 0)
         self.assertEqual(self.s3("resolve", self.dir, "--role", "verifier")[0], 0)
         self.assertEqual(run("model-evidence", self.dir, "--role", "verifier", "--attempt", 2, "--effective", "unverified")[0], 0)

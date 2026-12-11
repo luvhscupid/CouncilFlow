@@ -115,6 +115,9 @@ class RunCase(unittest.TestCase):
         self.log = self.tmp / "runs.jsonl"
         self.dir = self.tmp / "T1"
         self.reg = make_env(self.tmp)
+        # the run's repository is the current directory: never let it be this checkout (reviewer B, F8)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.tmp)
 
     def start(self, criteria=CRITERIA, task="T1"):
         cfile = self.tmp / "criteria.json"
