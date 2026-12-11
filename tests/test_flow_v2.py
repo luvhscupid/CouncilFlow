@@ -592,16 +592,16 @@ class DoctorTests(TmpDirCase):
         for f in AGENTS.glob("flow-*.md"):
             (self.agents / f.name).write_text(f.read_text(encoding="utf-8"), encoding="utf-8")
 
-    def doctor(self, config=FLOW / "routes.json"):
-        return run("doctor", "--agents", self.agents, "--config", config)[0]
+    def doctor(self, config=FLOW / "routes.json"):  # the plugin files only; this machine is test_flow_install's
+        return run("doctor", "--static", "--agents", self.agents, "--config", config)[0]
 
     def inject(self, role, new):
         f = self.agents / f"flow-{role}.md"
         f.write_text(re.sub(r"^tools: ", new, f.read_text(encoding="utf-8"), count=1, flags=re.M), encoding="utf-8")
 
     def test_real_repo_passes(self):
-        self.assertTrue(all(r["ok"] for r in cf.doctor()))
-        self.assertEqual(run("doctor")[0], 0)
+        self.assertTrue(all(r["ok"] for r in cf.doctor(machine=False)))
+        self.assertEqual(run("doctor", "--static")[0], 0)
         self.assertEqual(self.doctor(), 0)
 
     def test_write_on_verifier_fails(self):

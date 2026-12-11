@@ -85,7 +85,7 @@ class RuntimeTests(unittest.TestCase):
             repo = Path(tmp) / "other-repo"
             repo.mkdir()
             cf = installed / "skills/flow/scripts/cf.py"
-            for args in (("doctor",), ("route", "small bug fix")):
+            for args in (("doctor", "--static"), ("route", "small bug fix")):
                 out = py(repo, cf, *args)
                 self.assertEqual(out.returncode, 0, out.stderr.decode(errors="replace"))
             self.assertFalse((installed / "skills/run").exists())

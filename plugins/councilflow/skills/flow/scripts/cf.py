@@ -27,7 +27,8 @@
   cf.py capabilities [--pin]                         show every registry capability's real state (--pin records this machine's
                                                      skill hashes in .councilflow/capabilities.lock.json)
   cf.py end TASK_ID OUTCOME --runs RUNS.jsonl        log the end; `verified` is refused unless the run directory proves completion
-  cf.py doctor [--agents DIR] [--config FILE]        setup health check
+  cf.py doctor [--static] [--memory-status FILE]     setup health check: plugin files, then this machine's mandatory
+                                                     capabilities and preflight probes (--static: plugin files only)
   cf.py route "<planner route tags>"                 Worker floor + Verifier tier (semantic router)
   cf.py check-packet PACKET [--original FIRST]       Lead -> Worker packet; retries keep criteria identical
   cf.py check-report PACKET REPORT                   Worker -> Verifier report
@@ -2120,7 +2121,48 @@ def cost(runs, task_id) -> dict:
     return {"by_role": by_role, "total_tokens": sum(r["tokens"] for r in by_role.values()), "warnings": warnings}
 
 
-def doctor(agents_dir: Path = HERE.parents[2] / "agents", config_path: Path = HERE.parent / "routes.json") -> list[dict]:
+def capability_rows(reg: dict, home: Path) -> list[dict]:
+    """Every registry capability's real state on this machine, as `cf.py capabilities` and `doctor` both report it."""
+    rows = []
+    for c in reg["capabilities"]:
+        if c.get("kind") == "skill":
+            r = cfcaps.check_skill(c, home)
+            rows.append({"id": c["id"], "state": r["state"], "mandatory": c["mandatory"], "errors": r["errors"]})
+        else:
+            rows.append({"id": c["id"], "state": c["status"], "mandatory": c["mandatory"], "kind": c.get("kind", c["type"])})
+    return rows
+
+
+def _machine_checks(add, registry=None, home=None, memory_status=None) -> None:
+    """doctor's checks of this machine (task 3.4): the mandatory capabilities `cf.py capabilities` reports and the
+    infrastructure probes `cf.py preflight` runs, so a machine without them is not reported healthy."""
+    try:
+        reg = cfcaps.load_registry(registry)
+    except Exception as exc:
+        add("mandatory capabilities resolve on this machine (cf.py capabilities)", False, f"{type(exc).__name__}: {exc}")
+        return
+    bad = [f"{r['id']}: {r['state']}" for r in capability_rows(reg, Path(home) if home else cfcaps.claude_home())
+           if r["mandatory"] and r["state"] != "resolved"]
+    add("mandatory capabilities resolve on this machine (cf.py capabilities)", not bad,
+        "; ".join(bad) + ("; pin installed skills with `cf.py capabilities --pin`" if any("unpinned" in b for b in bad) else ""))
+    ctx = {"repo_root": Path.cwd().resolve(), "memory_status": memory_status}
+    for c in reg["capabilities"]:
+        if c["type"] != "infrastructure" or not c["mandatory"]:
+            continue
+        rows, skipped = [], []
+        for p in c["probes"]:
+            if p.get("kind") == "memory_status_file" and not memory_status:
+                skipped.append(f"{p.get('name')}: per-run evidence, checked by `cf.py preflight` (or pass --memory-status)")
+                continue
+            rows.append(cfcaps.probe(p, ctx))
+        failed = [r for r in rows if r["required"] and not r["ok"]]
+        add(f"preflight probe: {c['id']}", not failed,
+            "; ".join([f"{r['name']}: {r['detail']}" for r in failed] + [f"not run: {x}" for x in skipped]))
+
+
+def doctor(agents_dir: Path = HERE.parents[2] / "agents", config_path: Path = HERE.parent / "routes.json",
+           machine: bool = True, registry=None, home=None, memory_status=None) -> list[dict]:
+    """Plugin files (agents, routes, registry) and, unless `machine` is False (`doctor --static`), this machine."""
     out = []
 
     def add(check, ok, detail=""):
@@ -2166,6 +2208,8 @@ def doctor(agents_dir: Path = HERE.parents[2] / "agents", config_path: Path = HE
         add(f"flow-{role} edit tools", tools is not None and (("Edit" in tools or "Write" in tools) == (role == "worker")),
             "no tools: line (inherits all tools)" if tools is None else "")
         add(f"flow-{role} has no Agent tool", tools is not None and "Agent" not in tools)
+    if machine:
+        _machine_checks(add, registry, home, memory_status)
     return out
 
 
@@ -2695,13 +2739,7 @@ def main(argv=None) -> int:
             if "--pin" in rest:  # this machine's lock, never the plugin's registry (task 3.1)
                 cfcaps.write_lock(reg, home)
                 reg = _registry(reg["_path"])
-            rows = []
-            for c in reg["capabilities"]:
-                if c.get("kind") == "skill":
-                    r = cfcaps.check_skill(c, home)
-                    rows.append({"id": c["id"], "state": r["state"], "mandatory": c["mandatory"], "errors": r["errors"]})
-                else:
-                    rows.append({"id": c["id"], "state": c["status"], "mandatory": c["mandatory"], "kind": c.get("kind", c["type"])})
+            rows = capability_rows(reg, home)
             print(json.dumps({"registry_sha256": reg["_sha256"], "capabilities": rows}, indent=2))
             return 0 if all(r["state"] in ("resolved",) for r in rows if r["mandatory"]) else 2
         if cmd == "gen-agents":
@@ -2718,7 +2756,8 @@ def main(argv=None) -> int:
             return 0
         if cmd == "doctor":
             kw = {k: Path(v) for k, v in (("agents_dir", _opt(rest, "--agents", "")), ("config_path", _opt(rest, "--config", ""))) if v}
-            results = doctor(**kw)
+            results = doctor(**kw, machine="--static" not in rest, registry=_opt(rest, "--registry", None),
+                             memory_status=_opt(rest, "--memory-status", None))
             print(json.dumps(results, indent=2))
             return 0 if all(r["ok"] for r in results) else 2
         if cmd == "metrics":
