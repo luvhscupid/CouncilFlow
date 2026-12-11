@@ -45,6 +45,7 @@ Exit 0 = valid, 2 = invalid (errors on stderr as JSON). Checks are structural; t
 """
 from __future__ import annotations
 
+import argparse
 import contextlib
 import copy
 import hashlib
@@ -2549,342 +2550,438 @@ def _fail(errors) -> int:
     return 2
 
 
+class _ArgError(ValueError):
+    """A command-line mistake, reported in cf.py's own JSON error format (exit 2), never argparse's usage text."""
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise _ArgError(f"{self.prog}: {message}")
+
+
+def _parser() -> argparse.ArgumentParser:
+    """One subcommand per cf.py command (plan 7.3). Options a command does not take are refused, not ignored."""
+    top = _Parser(prog="cf.py", add_help=False, allow_abbrev=False)
+    sub = top.add_subparsers(dest="cmd", parser_class=_Parser, metavar="COMMAND")
+    sub.required = True
+
+    def cmd(name, *positional, **options):
+        p = sub.add_parser(name, prog=f"cf.py {name}", allow_abbrev=False)
+        for x in positional:
+            p.add_argument(x)
+        for flag, spec in options.items():
+            p.add_argument("--" + flag.replace("_", "-"), **spec)
+        return p
+    opt, req, flag = {}, {"required": True}, {"action": "store_true"}
+    cmd("version")
+    cmd("route", engine={"default": "aurelio"}).add_argument("words", nargs="*")
+    cmd("check-packet", "packet", original=opt)
+    cmd("check-report", "packet", "report")
+    cmd("check-verdict", "packet", "verdict")
+    cmd("log", "runs", "event")
+    cmd("start", "task", runs=req, criteria=req, max_attempts={"default": str(MAX_ATTEMPTS)})
+    cmd("end", "task", "outcome", runs=req, registry=opt)
+    cmd("packet", "draft", dir=req, task_id=req, planner={"default": "ran"}, engine={"default": "aurelio"})
+    cmd("retry", "packet", "source", note={"default": ""})
+    cmd("dispatch", "run_dir", role={"default": "verifier"})
+    cmd("check", "run_dir", again=flag)
+    cmd("mutate", "run_dir", repo={"default": "."}, base={"default": "HEAD"}, again=flag)
+    cmd("next", "run_dir")
+    cmd("classify", "run_dir", files={"nargs": "*", "default": []}, declare={"nargs": "*", "default": []})
+    cmd("adhd", "run_dir", facts=req)
+    cmd("preflight", "run_dir", registry=opt, memory_status=opt, repo_root={"default": "."})
+    cmd("resolve", "run_dir", role=req, registry=opt, home=opt, agents=opt)
+    cmd("model-evidence", "run_dir", role=req, attempt={"required": True, "type": int}, effective=req, source={"default": ""})
+    cmd("save-json", "source", "dest")
+    cmd("capability-report", "run_dir", attempt={"type": int})
+    cmd("host-evidence", "run_dir", role=req, attempt={"type": int, "default": 0}, occurrence={"type": int, "default": 0},
+        debug_log=req)
+    cmd("capabilities", registry=opt, pin=flag)
+    cmd("gen-agents", agents=opt, registry=opt, check=flag)
+    cmd("doctor", agents=opt, config=opt, registry=opt, memory_status=opt, static=flag)
+    cmd("metrics", "runs")
+    cmd("lessons", runs=opt, dir=opt, out=opt, min_count={"type": int, "default": 2})
+    return top
+
+
+def _need_dir(path) -> list[str]:
+    return [] if Path(path).is_dir() else [f"{path} is not a directory"]
+
+
+def _cmd_version(a):
+    print(cfcaps.plugin_version())
+    return 0
+
+
+def _cmd_route(a):
+    print(json.dumps(route(" ".join(a.words), engine=a.engine)))
+    return 0
+
+
+def _cmd_check_packet(a):
+    orig = _load(a.original) if a.original else None
+    packet = _load(a.packet)
+    errors = check_packet(packet, orig)
+    if errors:
+        return _fail(errors)
+    chars = len(Path(a.packet).read_text(encoding="utf-8"))
+    print(json.dumps({"valid": True, "packet_chars": chars, "warnings": packet_warnings(packet, chars)}))
+    return 0
+
+
+def _cmd_check_report(a):
+    packet, report = _load(a.packet), _load(a.report)
+    errors = check_report(packet, report)
+    if errors:
+        return _fail(errors)
+    print(json.dumps({"valid": True, "warnings": report_warnings(packet, report)}))
+    return 0
+
+
+def _cmd_check_verdict(a):
+    run_dir = Path(a.packet).parent
+    n = max_attempts(_load(run_dir / "baseline.json")) if (run_dir / "baseline.json").is_file() else MAX_ATTEMPTS
+    errors, nxt = check_verdict(_load(a.packet), _load(a.verdict), n)
+    if errors:
+        return _fail(errors)
+    print(json.dumps({"valid": True, "next": nxt, "structural_only": True}))
+    return 0
+
+
+def _cmd_log(a):
+    event = json.loads(a.event)
+    if not isinstance(event, dict) or "task_id" not in event or "event" not in event:
+        return _fail(["event needs task_id and event"])
+    if event["event"] in CF_EVENTS or event.get("source") == "cf":
+        return _fail([f"{event['event']} events are written only by cf.py (start, dispatch, save-json, end) and "
+                      "carry \"source\": \"cf\"; log the Lead's own figures as a `usage` event: "
+                      '{"task_id","event":"usage","role","attempt","model","effort","tokens","seconds","repo_scans"}'])
+    if not _append_event(a.runs, event):
+        print(json.dumps({"skipped": "duplicate event"}))
+    return 0
+
+
+def _cmd_start(a):
+    runs, task = Path(a.runs), a.task
+    if not TASK_ID.fullmatch(task):
+        return _fail(["task id must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}"])
+    criteria = json.loads(Path(a.criteria).read_text(encoding="utf-8"))
+    d = runs.parent / task
+    ended = _ended(runs, task)
+    if ended:  # the hooks and the dashboard read the task as closed: a restart would run unlogged (reviewer B, F6)
+        return _fail([f"task {task} already ended ({ended}); start the new run under a new task id"])
+    ignore = runs.parent / ".gitignore"
+    if runs.parent.parent.name == ".councilflow" and not ignore.exists():  # never "*" in any other directory
+        runs.parent.mkdir(parents=True, exist_ok=True)
+        ignore.write_text("*\n", encoding="utf-8", newline="\n")
+    if not re.fullmatch(r"[1-9]|10", str(a.max_attempts)):
+        return _fail(["--max-attempts must be a whole number from 1 to 10"])
+    base, created = write_baseline(d, task, criteria, int(a.max_attempts))
+    snap = start_snapshot(Path.cwd())
+    if created and snap:
+        _write_json(d / "start-snapshot.json", snap)
+        store_start_files(snap, d)
+    warnings = []  # said up front, before any Worker is paid for (reviewer C, F5)
+    if any(_has_cmd(c) for c in base["criteria"]) and snap is None:
+        warnings.append("not a git repository: the mutation check cannot run here, so a command criterion can pass "
+                        "only as a regression guard; `git init` and commit the current state first")
+    elif any(_has_cmd(c) for c in base["criteria"]) and not snap.get("head"):
+        warnings.append("no commit yet: the mutation check needs a base commit; commit the current state first")
+    added = _append_event(runs, {"task_id": task, "event": "start", "criteria_sha256": base["criteria_sha256"],
+                                 "max_attempts": max_attempts(base), "source": "cf"})
+    print(json.dumps({"task_id": task, "dir": str(d), "runs": str(runs), "criteria_sha256": base["criteria_sha256"],
+                      "commands": [{"id": c["id"], "command": c["command"]} for c in base["criteria"] if _has_cmd(c)],
+                      "notice": START_NOTICE, **({"warnings": warnings} if warnings else {}),
+                      **({} if added else {"skipped": "start already logged"})}))
+    return 0
+
+
+def _cmd_end(a):
+    runs, outcome, task = Path(a.runs), a.outcome, a.task
+    if outcome not in ("verified", "escalated", "abandoned"):
+        return _fail(["outcome must be verified|escalated|abandoned"])
+    if not TASK_ID.fullmatch(task):
+        return _fail(["task id must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}"])
+    ended = _ended(runs, task)
+    if ended and ended != outcome:
+        return _fail([f"task {task} already ended ({ended}); a task ends once"])
+    evidence = None
+    if outcome == "verified":
+        errors, evidence = verify_completion(runs.parent / task, runs, a.registry)
+        if errors:
+            return _fail(["refusing `end verified`: completion is derived from the run directory, not from a claim"] + errors)
+    starts = [e["ts"] for e in _events(runs) if e.get("task_id") == task and e.get("event") == "start"] if runs.exists() else []
+    event = {"task_id": task, "event": "end", "outcome": outcome, "regressions": [], "source": "cf"}
+    if evidence:
+        event["evidence"] = evidence
+    out = {"task_id": task, "outcome": outcome, "warnings": []}
+    if evidence:
+        out.update({k: evidence[k] for k in ("verifier_dispatches", "rejected_verdicts", "mutation", "capability_summary")})
+    if starts:
+        event["seconds"] = out["seconds"] = round(time.time() - min(starts), 1)
+    else:
+        out["warnings"].append("no start event for this task; seconds omitted")
+    if ended:
+        out["skipped"] = "already ended with this outcome"
+    elif not _append_event(runs, event):
+        out["skipped"] = "duplicate event"
+    if runs.exists():
+        out["cost"] = cost(runs, task)
+        out["warnings"] += out["cost"]["warnings"]
+    print(json.dumps(out))
+    return 0
+
+
+def _cmd_packet(a):
+    draft, run_dir = _load(a.draft), Path(a.dir)
+    base = load_baseline(run_dir)
+    if (run_dir / "report-a1.json").exists():
+        return _fail(["attempt 1 already has a Worker report; a new packet-a1 would rewrite history"])
+    gate = a.planner
+    if gate not in ("ran", "skipped"):
+        return _fail(["--planner must be ran or skipped"])
+    packet, raised = build_packet(draft, a.task_id, a.engine)
+    errors = check_packet(packet, baseline=base)
+    if gate == "skipped" and not (all_commands(packet) and len(packet["files"]) <= 3):
+        errors.append("the Planner may be skipped only when every criterion has a command and the packet names at most 3 files")
+    if errors:
+        df = Path(a.draft)
+        if df.is_file() and df.resolve() == (run_dir / "draft.json").resolve():
+            # a rejected draft is kept as evidence, never edited; a fresh Planner draft may then be saved in its place
+            (run_dir / "rejected").mkdir(exist_ok=True)
+            df.replace(run_dir / "rejected" / f"draft-{int(time.time() * 1000)}.json")
+            errors.append("draft.json was moved to rejected/; re-dispatch the Planner with these errors, save its new draft and run packet again")
+        return _fail(errors)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    if isinstance(draft.get("adhd_result"), dict):
+        _write_json(run_dir / "adhd-result.json", draft["adhd_result"])
+    _write_json(run_dir / "planner-gate.json", {"schema": "cf-planner-gate-1", "task_id": base["task_id"], "skipped": gate == "skipped",
+                                                 "rule": "skip only when every criterion has a command and files <= 3",
+                                                 "all_commands": all_commands(packet), "files": len(packet["files"])})
+    text = json.dumps(packet, indent=2, ensure_ascii=False) + "\n"
+    (run_dir / "packet-a1.json").write_text(text, encoding="utf-8", newline="\n")
+    (run_dir / "risks.json").write_text(json.dumps(draft.get("risks", []), indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    print(json.dumps({"packet": str(run_dir / "packet-a1.json"), "risks": str(run_dir / "risks.json"),
+                      "worker": _tier(packet, "worker"), "verifier": _tier(packet, "verifier"), "packet_chars": len(text),
+                      "warnings": packet_warnings(packet, len(text)), "questions": draft.get("questions", []),
+                      "criteria_ids": [c["id"] for c in packet["criteria"]], "raised_to_floor": raised}))
+    return 0
+
+
+def _cmd_retry(a):
+    pf, packet = Path(a.packet), _load(a.packet)
+    d, second_path = pf.parent, Path(a.source)
+    base = load_baseline(d)
+    limit = max_attempts(base)
+    errors = check_packet(packet, baseline=base)
+    n = packet.get("attempt")
+    if not errors and (pf.name != f"packet-a{n}.json" or n != _latest(d)):
+        errors = ["retry must start from the latest packet-a<N>.json of the run directory"]
+    if not errors:
+        p = _paths(d, n)
+        second = _load(second_path)
+        if second_path.resolve() == p["report"].resolve():  # a blocked Worker report
+            errors = check_report(packet, second)
+            outgrown = _category_growth(d, n) + _worker_changed(d, n, bundle_too=False) + _worker_dispatches(d, n, first=n)
+            if not errors and second["status"] != "blocked" and not outgrown:
+                errors = ["report is not blocked; retry needs a failed attempt, a blocked report or a report "
+                          "with no dispatched Worker of the right category"]
+            blocker = second.get("blocker") if second.get("status") == "blocked" else (
+                "the report has no dispatched Worker of the right category: " + "; ".join(outgrown))
+            failure, nxt = [{"blocker": blocker}], "retry" if n < limit else "escalate"
+        elif second_path.resolve() == p["check"].resolve():
+            errors = ["a command check is not a retry source: the Verifier must confirm the failure first (cf.py next)"]
+        elif second_path.resolve() == p["verdict"].resolve():  # a FAIL verdict from the recorded Verifier dispatch
+            errors, nxt = check_independent_verdict(d, n, packet, second)
+            failure = second.get("corrections")
+            if nxt == "done":
+                errors = ["verdict is PASS; nothing to retry"]
+        else:
+            errors = [f"retry source must be {p['report'].name} (blocked) or {p['verdict'].name} of attempt {n}"]
+    if errors:
+        return _fail(errors)
+    if nxt == "escalate":
+        print(json.dumps({"next": "escalate"}))
+        return _fail([f"attempt {n} was the last of the {limit} attempts pinned at `cf.py start`; no retry: "
+                      f"end the task with `cf.py end {packet['task_id']} escalated`"])
+    new = copy.deepcopy(packet)
+    new.update(attempt=packet["attempt"] + 1, prior_failure=failure)
+    if a.note:
+        new["decisions"] = list(new["decisions"]) + [a.note]
+    errors = check_packet(new, original=packet, baseline=base)
+    if errors:
+        return _fail(errors)
+    out = pf.with_name(f"packet-a{new['attempt']}.json")
+    out.write_text(json.dumps(new, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    print(json.dumps({"packet": str(out), "attempt": new["attempt"], "worker": _tier(new, "worker"), "verifier": _tier(new, "verifier")}))
+    return 0
+
+
+def _cmd_dispatch(a):
+    if a.role != "verifier":
+        return role_dispatch(a.run_dir, a.role)
+    rec, errors = issue_dispatch(a.run_dir)
+    if errors:
+        return _fail(errors)
+    print(json.dumps({"dispatch_file": str(_paths(Path(a.run_dir), rec["attempt"])["dispatch"]), "attempt": rec["attempt"],
+                      "nonce": rec["nonce"], **({"locked_outcome": rec["locked_outcome"]} if "locked_outcome" in rec else {}),
+                      "instruction": "pass this nonce to the Verifier; it must echo it as `nonce` in its verdict"}))
+    return 0
+
+
+def _cmd_check(a):
+    return run_check(a.run_dir, a.again)
+
+
+def _cmd_mutate(a):
+    return run_mutation(a.run_dir, a.repo, a.base, a.again)
+
+
+def _cmd_next(a):
+    print(json.dumps(next_action(a.run_dir)))
+    return 0
+
+
+def _cmd_classify(a):
+    rec = classify_run(Path(a.run_dir), a.files, a.declare)
+    print(json.dumps({k: rec[k] for k in ("categories", "components", "signals")}))
+    return 0
+
+
+def _cmd_adhd(a):
+    rec = adhd_run(Path(a.run_dir), _load(a.facts))
+    print(json.dumps({"trigger": rec["trigger"], "reason": rec["reason"]}))
+    return 0
+
+
+def _cmd_preflight(a):
+    rec = preflight_run(Path(a.run_dir), a.registry, a.memory_status, a.repo_root)
+    print(json.dumps({"ok": rec["ok"], "blocked_by": rec["blocked_by"],
+                      "components": [{"id": r["id"], "applicable": r["applicable"], "ok": r.get("ok")} for r in rec["results"]]}))
+    return 0 if rec["ok"] else 2
+
+
+def _cmd_resolve(a):
+    if a.role not in cfcaps.ROLES:
+        return _fail([f"--role must be one of {cfcaps.ROLES}"])
+    rec = resolve_run(Path(a.run_dir), a.role, a.registry, a.home, a.agents)
+    print(json.dumps({"blocked": rec["blocked"], "blocked_by": rec["blocked_by"], "agent": rec["agent"],
+                      "preload_manifest": rec["preload_manifest"],
+                      "capabilities": [{"id": c["id"], "state": c["state"], "status": c["evidence"].get("status")} for c in rec["capabilities"]]}))
+    return 2 if rec["blocked"] else 0
+
+
+def _cmd_model_evidence(a):
+    d = Path(a.run_dir)
+    rec = record_model(d, a.role, a.attempt, a.effective, a.source, _load(_paths(d, a.attempt)["packet"]))
+    print(json.dumps(rec))
+    return 2 if rec["status"] == "mismatch" else 0
+
+
+def _cmd_save_json(a):
+    src, dest = Path(a.source), Path(a.dest)
+    if dest.exists():
+        return _fail([f"{dest} exists; role outputs are written once (an invalid verdict is replaced through `cf.py dispatch`)"])
+    text = src.read_text(encoding="utf-8")
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end < start:
+        return _fail(["no JSON object in the source text"])
+    raw = text[start:end + 1]
+    # transcription repair only: a lone backslash before a non-escape character becomes a literal backslash
+    fixed = re.sub(r'\\(["\\/bfnrtu]?)', lambda m: m.group(0) if m.group(1) else "\\\\", raw)
+    data = json.loads(fixed)
+    if not isinstance(data, dict):
+        return _fail(["the JSON must be an object"])
+    _write_json(dest, data)
+    if (m := re.fullmatch(r"verdict-a(\d+)\.json", dest.name)):  # every saved verdict goes in the ledger, FAIL or not
+        rec = _load_or_empty(dest.parent / f"dispatch-a{m.group(1)}.json")
+        _ledger_append(dest.parent, {"attempt": int(m.group(1)), "sha256": file_sha(dest), "verdict": _claimed(dest),
+                                     "dispatch_nonce_sha256": _sha(str(rec.get("nonce", "")).encode()),
+                                     "ts": round(time.time(), 3)})
+        _cf_event(dest.parent, {"event": "verdict", "attempt": int(m.group(1)), "verdict": _claimed(dest),
+                                "sha256": file_sha(dest)})
+    print(json.dumps({"saved": str(dest), "repaired_escapes": fixed != raw}))
+    return 0
+
+
+def _cmd_capability_report(a):
+    print(json.dumps(capability_report(Path(a.run_dir), a.attempt), indent=2))
+    return 0
+
+
+def _cmd_host_evidence(a):
+    rec = host_evidence(Path(a.run_dir), a.role, a.attempt, Path(a.debug_log).read_text(encoding="utf-8", errors="replace"),
+                        a.occurrence or None)
+    print(json.dumps({k: rec[k] for k in ("agent", "expected_preload", "preloaded_by_host", "missing", "unexpected", "effective_model", "preload_ok")}))
+    return 0 if rec["preload_ok"] else 2
+
+
+def _cmd_capabilities(a):
+    reg = _registry(a.registry)
+    home = cfcaps.claude_home()
+    if a.pin:  # this machine's lock, never the plugin's registry (task 3.1)
+        cfcaps.write_lock(reg, home)
+        reg = _registry(reg["_path"])
+    rows = capability_rows(reg, home)
+    print(json.dumps({"registry_sha256": reg["_sha256"], "capabilities": rows}, indent=2))
+    return 0 if all(r["state"] in READY for r in rows if r["mandatory"]) else 2
+
+
+def _cmd_gen_agents(a):
+    out_dir = Path(a.agents) if a.agents else cfcaps.AGENTS
+    texts = cfcaps.render_all(_registry(a.registry))
+    drift = [n for n, t in texts.items() if not (out_dir / n).is_file() or (out_dir / n).read_text(encoding="utf-8") != t]
+    if a.check:
+        print(json.dumps({"agents": len(texts), "drifted": drift}))
+        return 2 if drift else 0
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for n, t in texts.items():
+        (out_dir / n).write_text(t, encoding="utf-8", newline="\n")
+    print(json.dumps({"written": sorted(texts), "changed": drift}))
+    return 0
+
+
+def _cmd_doctor(a):
+    kw = {k: Path(v) for k, v in (("agents_dir", a.agents), ("config_path", a.config)) if v}
+    results = doctor(**kw, machine=not a.static, registry=a.registry, memory_status=a.memory_status)
+    print(json.dumps(results, indent=2))
+    return 0 if all(r["ok"] for r in results) else 2
+
+
+def _cmd_metrics(a):
+    print(json.dumps(metrics(a.runs), indent=2))
+    return 0
+
+
+def _cmd_lessons(a):
+    if a.min_count < 1:
+        return _fail(["usage: cf.py lessons [--runs RUNS.jsonl] [--dir RUNS_DIR] [--out FILE] [--min-count N>=1]"])
+    root = Path(a.dir or (Path(a.runs).parent if a.runs else ".councilflow/v2"))
+    text = json.dumps(lessons(a.runs or root / "runs.jsonl", root, a.min_count), indent=2, ensure_ascii=False) + "\n"
+    if a.out:
+        with open(a.out, "x", encoding="utf-8", newline="\n") as fh:  # never overwrites
+            fh.write(text)
+    sys.stdout.write(text)
+    return 0
+
+
+DIR_COMMANDS = ("dispatch", "check", "mutate", "next", "capability-report")  # RUNDIR must already exist
+
+
 def main(argv=None) -> int:
     a = list(sys.argv[1:] if argv is None else argv)
     if not a or a[0] in ("-h", "--help"):
         print(__doc__)
         return 0
-    cmd, rest = a[0], a[1:]
-    if "--max-attempts" in rest and cmd != "start":
+    if "--max-attempts" in a[1:] and a[0] != "start":
         return _fail(["--max-attempts is pinned once, at `cf.py start`; every later command reads it from baseline.json"])
     try:
-        if cmd == "version":
-            print(cfcaps.plugin_version())
-            return 0
-        if cmd == "route":
-            engine = _opt(rest, "--engine", "aurelio")
-            words = [w for i, w in enumerate(rest) if w != "--engine" and (i == 0 or rest[i - 1] != "--engine")]
-            print(json.dumps(route(" ".join(words), engine=engine)))
-            return 0
-        if cmd == "check-packet":
-            orig = _load(_opt(rest, "--original")) if "--original" in rest else None
-            packet = _load(rest[0])
-            errors = check_packet(packet, orig)
-            if errors:
-                return _fail(errors)
-            chars = len(Path(rest[0]).read_text(encoding="utf-8"))
-            print(json.dumps({"valid": True, "packet_chars": chars, "warnings": packet_warnings(packet, chars)}))
-            return 0
-        if cmd == "check-report":
-            packet, report = _load(rest[0]), _load(rest[1])
-            errors = check_report(packet, report)
-            if errors:
-                return _fail(errors)
-            print(json.dumps({"valid": True, "warnings": report_warnings(packet, report)}))
-            return 0
-        if cmd == "check-verdict":
-            run_dir = Path(rest[0]).parent
-            n = max_attempts(_load(run_dir / "baseline.json")) if (run_dir / "baseline.json").is_file() else MAX_ATTEMPTS
-            errors, nxt = check_verdict(_load(rest[0]), _load(rest[1]), n)
-            if errors:
-                return _fail(errors)
-            print(json.dumps({"valid": True, "next": nxt, "structural_only": True}))
-            return 0
-        if cmd == "log":
-            event = json.loads(rest[1])
-            if not isinstance(event, dict) or "task_id" not in event or "event" not in event:
-                return _fail(["event needs task_id and event"])
-            if event["event"] in CF_EVENTS or event.get("source") == "cf":
-                return _fail([f"{event['event']} events are written only by cf.py (start, dispatch, save-json, end) and "
-                              "carry \"source\": \"cf\"; log the Lead's own figures as a `usage` event: "
-                              '{"task_id","event":"usage","role","attempt","model","effort","tokens","seconds","repo_scans"}'])
-            if not _append_event(rest[0], event):
-                print(json.dumps({"skipped": "duplicate event"}))
-            return 0
-        if cmd == "start":
-            runs, task = Path(_opt(rest, "--runs")), rest[0]
-            if not TASK_ID.fullmatch(task):
-                return _fail(["task id must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}"])
-            criteria = json.loads(Path(_opt(rest, "--criteria")).read_text(encoding="utf-8"))
-            d = runs.parent / task
-            ended = _ended(runs, task)
-            if ended:  # the hooks and the dashboard read the task as closed: a restart would run unlogged (reviewer B, F6)
-                return _fail([f"task {task} already ended ({ended}); start the new run under a new task id"])
-            ignore = runs.parent / ".gitignore"
-            if runs.parent.parent.name == ".councilflow" and not ignore.exists():  # never "*" in any other directory
-                runs.parent.mkdir(parents=True, exist_ok=True)
-                ignore.write_text("*\n", encoding="utf-8", newline="\n")
-            raw = _opt(rest, "--max-attempts", str(MAX_ATTEMPTS))
-            if not re.fullmatch(r"[1-9]|10", str(raw)):
-                return _fail(["--max-attempts must be a whole number from 1 to 10"])
-            base, created = write_baseline(d, task, criteria, int(raw))
-            snap = start_snapshot(Path.cwd())
-            if created and snap:
-                _write_json(d / "start-snapshot.json", snap)
-                store_start_files(snap, d)
-            warnings = []  # said up front, before any Worker is paid for (reviewer C, F5)
-            if any(_has_cmd(c) for c in base["criteria"]) and snap is None:
-                warnings.append("not a git repository: the mutation check cannot run here, so a command criterion can pass "
-                                "only as a regression guard; `git init` and commit the current state first")
-            elif any(_has_cmd(c) for c in base["criteria"]) and not snap.get("head"):
-                warnings.append("no commit yet: the mutation check needs a base commit; commit the current state first")
-            added = _append_event(runs, {"task_id": task, "event": "start", "criteria_sha256": base["criteria_sha256"],
-                                         "max_attempts": max_attempts(base), "source": "cf"})
-            print(json.dumps({"task_id": task, "dir": str(d), "runs": str(runs), "criteria_sha256": base["criteria_sha256"],
-                              "commands": [{"id": c["id"], "command": c["command"]} for c in base["criteria"] if _has_cmd(c)],
-                              "notice": START_NOTICE, **({"warnings": warnings} if warnings else {}),
-                              **({} if added else {"skipped": "start already logged"})}))
-            return 0
-        if cmd == "end":
-            runs, outcome = Path(_opt(rest, "--runs")), rest[1]
-            if outcome not in ("verified", "escalated", "abandoned"):
-                return _fail(["outcome must be verified|escalated|abandoned"])
-            if not TASK_ID.fullmatch(rest[0]):
-                return _fail(["task id must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}"])
-            ended = _ended(runs, rest[0])
-            if ended and ended != outcome:
-                return _fail([f"task {rest[0]} already ended ({ended}); a task ends once"])
-            evidence = None
-            if outcome == "verified":
-                errors, evidence = verify_completion(runs.parent / rest[0], runs, _opt(rest, "--registry", None))
-                if errors:
-                    return _fail(["refusing `end verified`: completion is derived from the run directory, not from a claim"] + errors)
-            starts = [e["ts"] for e in _events(runs) if e.get("task_id") == rest[0] and e.get("event") == "start"] if runs.exists() else []
-            event = {"task_id": rest[0], "event": "end", "outcome": outcome, "regressions": [], "source": "cf"}
-            if evidence:
-                event["evidence"] = evidence
-            out = {"task_id": rest[0], "outcome": outcome, "warnings": []}
-            if evidence:
-                out.update({k: evidence[k] for k in ("verifier_dispatches", "rejected_verdicts", "mutation", "capability_summary")})
-            if starts:
-                event["seconds"] = out["seconds"] = round(time.time() - min(starts), 1)
-            else:
-                out["warnings"].append("no start event for this task; seconds omitted")
-            if ended:
-                out["skipped"] = "already ended with this outcome"
-            elif not _append_event(runs, event):
-                out["skipped"] = "duplicate event"
-            if runs.exists():
-                out["cost"] = cost(runs, rest[0])
-                out["warnings"] += out["cost"]["warnings"]
-            print(json.dumps(out))
-            return 0
-        if cmd == "packet":
-            draft, run_dir = _load(rest[0]), Path(_opt(rest, "--dir"))
-            base = load_baseline(run_dir)
-            if (run_dir / "report-a1.json").exists():
-                return _fail(["attempt 1 already has a Worker report; a new packet-a1 would rewrite history"])
-            gate = _opt(rest, "--planner", "ran")
-            if gate not in ("ran", "skipped"):
-                return _fail(["--planner must be ran or skipped"])
-            packet, raised = build_packet(draft, _opt(rest, "--task-id"), _opt(rest, "--engine", "aurelio"))
-            errors = check_packet(packet, baseline=base)
-            if gate == "skipped" and not (all_commands(packet) and len(packet["files"]) <= 3):
-                errors.append("the Planner may be skipped only when every criterion has a command and the packet names at most 3 files")
-            if errors:
-                df = Path(rest[0])
-                if df.is_file() and df.resolve() == (run_dir / "draft.json").resolve():
-                    # a rejected draft is kept as evidence, never edited; a fresh Planner draft may then be saved in its place
-                    (run_dir / "rejected").mkdir(exist_ok=True)
-                    df.replace(run_dir / "rejected" / f"draft-{int(time.time() * 1000)}.json")
-                    errors.append("draft.json was moved to rejected/; re-dispatch the Planner with these errors, save its new draft and run packet again")
-                return _fail(errors)
-            run_dir.mkdir(parents=True, exist_ok=True)
-            if isinstance(draft.get("adhd_result"), dict):
-                _write_json(run_dir / "adhd-result.json", draft["adhd_result"])
-            _write_json(run_dir / "planner-gate.json", {"schema": "cf-planner-gate-1", "task_id": base["task_id"], "skipped": gate == "skipped",
-                                                         "rule": "skip only when every criterion has a command and files <= 3",
-                                                         "all_commands": all_commands(packet), "files": len(packet["files"])})
-            text = json.dumps(packet, indent=2, ensure_ascii=False) + "\n"
-            run_dir.mkdir(parents=True, exist_ok=True)
-            (run_dir / "packet-a1.json").write_text(text, encoding="utf-8", newline="\n")
-            (run_dir / "risks.json").write_text(json.dumps(draft.get("risks", []), indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-            print(json.dumps({"packet": str(run_dir / "packet-a1.json"), "risks": str(run_dir / "risks.json"),
-                              "worker": _tier(packet, "worker"), "verifier": _tier(packet, "verifier"), "packet_chars": len(text),
-                              "warnings": packet_warnings(packet, len(text)), "questions": draft.get("questions", []),
-                              "criteria_ids": [c["id"] for c in packet["criteria"]], "raised_to_floor": raised}))
-            return 0
-        if cmd == "retry":
-            pf, packet = Path(rest[0]), _load(rest[0])
-            d, second_path = pf.parent, Path(rest[1])
-            base = load_baseline(d)
-            limit = max_attempts(base)
-            errors = check_packet(packet, baseline=base)
-            n = packet.get("attempt")
-            if not errors and (pf.name != f"packet-a{n}.json" or n != _latest(d)):
-                errors = ["retry must start from the latest packet-a<N>.json of the run directory"]
-            if not errors:
-                p = _paths(d, n)
-                second = _load(second_path)
-                if second_path.resolve() == p["report"].resolve():  # a blocked Worker report
-                    errors = check_report(packet, second)
-                    outgrown = _category_growth(d, n) + _worker_changed(d, n, bundle_too=False) + _worker_dispatches(d, n, first=n)
-                    if not errors and second["status"] != "blocked" and not outgrown:
-                        errors = ["report is not blocked; retry needs a failed attempt, a blocked report or a report "
-                                  "with no dispatched Worker of the right category"]
-                    blocker = second.get("blocker") if second.get("status") == "blocked" else (
-                        "the report has no dispatched Worker of the right category: " + "; ".join(outgrown))
-                    failure, nxt = [{"blocker": blocker}], "retry" if n < limit else "escalate"
-                elif second_path.resolve() == p["check"].resolve():
-                    errors = ["a command check is not a retry source: the Verifier must confirm the failure first (cf.py next)"]
-                elif second_path.resolve() == p["verdict"].resolve():  # a FAIL verdict from the recorded Verifier dispatch
-                    errors, nxt = check_independent_verdict(d, n, packet, second)
-                    failure = second.get("corrections")
-                    if nxt == "done":
-                        errors = ["verdict is PASS; nothing to retry"]
-                else:
-                    errors = [f"retry source must be {p['report'].name} (blocked) or {p['verdict'].name} of attempt {n}"]
-            if errors:
-                return _fail(errors)
-            if nxt == "escalate":
-                print(json.dumps({"next": "escalate"}))
-                return _fail([f"attempt {n} was the last of the {limit} attempts pinned at `cf.py start`; no retry: "
-                              f"end the task with `cf.py end {packet['task_id']} escalated`"])
-            new = copy.deepcopy(packet)
-            new.update(attempt=packet["attempt"] + 1, prior_failure=failure)
-            if _opt(rest, "--note", ""):
-                new["decisions"] = list(new["decisions"]) + [_opt(rest, "--note", "")]
-            errors = check_packet(new, original=packet, baseline=base)
-            if errors:
-                return _fail(errors)
-            out = pf.with_name(f"packet-a{new['attempt']}.json")
-            out.write_text(json.dumps(new, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-            print(json.dumps({"packet": str(out), "attempt": new["attempt"], "worker": _tier(new, "worker"), "verifier": _tier(new, "verifier")}))
-            return 0
-        if cmd == "dispatch":
-            if not Path(rest[0]).is_dir():
-                return _fail([f"{rest[0]} is not a directory"])
-            if _opt(rest, "--role", "verifier") != "verifier":
-                return role_dispatch(rest[0], _opt(rest, "--role", "verifier"))
-            rec, errors = issue_dispatch(rest[0])
-            if errors:
-                return _fail(errors)
-            print(json.dumps({"dispatch_file": str(_paths(Path(rest[0]), rec["attempt"])["dispatch"]), "attempt": rec["attempt"],
-                              "nonce": rec["nonce"], **({"locked_outcome": rec["locked_outcome"]} if "locked_outcome" in rec else {}),
-                              "instruction": "pass this nonce to the Verifier; it must echo it as `nonce` in its verdict"}))
-            return 0
-        if cmd == "check":
-            if not Path(rest[0]).is_dir():
-                return _fail([f"{rest[0]} is not a directory"])
-            return run_check(rest[0], "--again" in rest)
-        if cmd == "mutate":
-            if not Path(rest[0]).is_dir():
-                return _fail([f"{rest[0]} is not a directory"])
-            return run_mutation(rest[0], _opt(rest, "--repo", "."), _opt(rest, "--base", "HEAD"), "--again" in rest)
-        if cmd == "next":
-            if not Path(rest[0]).is_dir():
-                return _fail([f"{rest[0]} is not a directory"])
-            print(json.dumps(next_action(rest[0])))
-            return 0
-        if cmd == "classify":
-            rec = classify_run(Path(rest[0]), _multi(rest, "--files"), _multi(rest, "--declare"))
-            print(json.dumps({k: rec[k] for k in ("categories", "components", "signals")}))
-            return 0
-        if cmd == "adhd":
-            rec = adhd_run(Path(rest[0]), _load(_opt(rest, "--facts")))
-            print(json.dumps({"trigger": rec["trigger"], "reason": rec["reason"]}))
-            return 0
-        if cmd == "preflight":
-            rec = preflight_run(Path(rest[0]), _opt(rest, "--registry", None), _opt(rest, "--memory-status", None), _opt(rest, "--repo-root", "."))
-            print(json.dumps({"ok": rec["ok"], "blocked_by": rec["blocked_by"],
-                              "components": [{"id": r["id"], "applicable": r["applicable"], "ok": r.get("ok")} for r in rec["results"]]}))
-            return 0 if rec["ok"] else 2
-        if cmd == "resolve":
-            role = _opt(rest, "--role")
-            if role not in cfcaps.ROLES:
-                return _fail([f"--role must be one of {cfcaps.ROLES}"])
-            rec = resolve_run(Path(rest[0]), role, _opt(rest, "--registry", None), _opt(rest, "--home", None), _opt(rest, "--agents", None))
-            print(json.dumps({"blocked": rec["blocked"], "blocked_by": rec["blocked_by"], "agent": rec["agent"],
-                              "preload_manifest": rec["preload_manifest"],
-                              "capabilities": [{"id": c["id"], "state": c["state"], "status": c["evidence"].get("status")} for c in rec["capabilities"]]}))
-            return 2 if rec["blocked"] else 0
-        if cmd == "model-evidence":
-            d, role, attempt = Path(rest[0]), _opt(rest, "--role"), int(_opt(rest, "--attempt"))
-            rec = record_model(d, role, attempt, _opt(rest, "--effective"), _opt(rest, "--source", ""), _load(_paths(d, attempt)["packet"]))
-            print(json.dumps(rec))
-            return 2 if rec["status"] == "mismatch" else 0
-        if cmd == "save-json":
-            src, dest = Path(rest[0]), Path(rest[1])
-            if dest.exists():
-                return _fail([f"{dest} exists; role outputs are written once (an invalid verdict is replaced through `cf.py dispatch`)"])
-            text = src.read_text(encoding="utf-8")
-            start, end = text.find("{"), text.rfind("}")
-            if start < 0 or end < start:
-                return _fail(["no JSON object in the source text"])
-            raw = text[start:end + 1]
-            # transcription repair only: a lone backslash before a non-escape character becomes a literal backslash
-            fixed = re.sub(r'\\(["\\/bfnrtu]?)', lambda m: m.group(0) if m.group(1) else "\\\\", raw)
-            data = json.loads(fixed)
-            if not isinstance(data, dict):
-                return _fail(["the JSON must be an object"])
-            _write_json(dest, data)
-            if (m := re.fullmatch(r"verdict-a(\d+)\.json", dest.name)):  # every saved verdict goes in the ledger, FAIL or not
-                rec = _load_or_empty(dest.parent / f"dispatch-a{m.group(1)}.json")
-                _ledger_append(dest.parent, {"attempt": int(m.group(1)), "sha256": file_sha(dest), "verdict": _claimed(dest),
-                                             "dispatch_nonce_sha256": _sha(str(rec.get("nonce", "")).encode()),
-                                             "ts": round(time.time(), 3)})
-                _cf_event(dest.parent, {"event": "verdict", "attempt": int(m.group(1)), "verdict": _claimed(dest),
-                                        "sha256": file_sha(dest)})
-            print(json.dumps({"saved": str(dest), "repaired_escapes": fixed != raw}))
-            return 0
-        if cmd == "capability-report":
-            if not Path(rest[0]).is_dir():
-                return _fail([f"{rest[0]} is not a directory"])
-            att = _opt(rest, "--attempt", None)
-            print(json.dumps(capability_report(Path(rest[0]), None if att is None else int(att)), indent=2))
-            return 0
-        if cmd == "host-evidence":
-            d, role, attempt = Path(rest[0]), _opt(rest, "--role"), int(_opt(rest, "--attempt", 0))
-            occ = int(_opt(rest, "--occurrence", 0)) or None
-            rec = host_evidence(d, role, attempt, Path(_opt(rest, "--debug-log")).read_text(encoding="utf-8", errors="replace"), occ)
-            print(json.dumps({k: rec[k] for k in ("agent", "expected_preload", "preloaded_by_host", "missing", "unexpected", "effective_model", "preload_ok")}))
-            return 0 if rec["preload_ok"] else 2
-        if cmd == "capabilities":
-            reg = _registry(_opt(rest, "--registry", None))
-            home = cfcaps.claude_home()
-            if "--pin" in rest:  # this machine's lock, never the plugin's registry (task 3.1)
-                cfcaps.write_lock(reg, home)
-                reg = _registry(reg["_path"])
-            rows = capability_rows(reg, home)
-            print(json.dumps({"registry_sha256": reg["_sha256"], "capabilities": rows}, indent=2))
-            return 0 if all(r["state"] in READY for r in rows if r["mandatory"]) else 2
-        if cmd == "gen-agents":
-            out_dir = Path(_opt(rest, "--agents", ""))if "--agents" in rest else cfcaps.AGENTS
-            texts = cfcaps.render_all(_registry(_opt(rest, "--registry", None)))
-            drift = [n for n, t in texts.items() if not (out_dir / n).is_file() or (out_dir / n).read_text(encoding="utf-8") != t]
-            if "--check" in rest:
-                print(json.dumps({"agents": len(texts), "drifted": drift}))
-                return 2 if drift else 0
-            out_dir.mkdir(parents=True, exist_ok=True)
-            for n, t in texts.items():
-                (out_dir / n).write_text(t, encoding="utf-8", newline="\n")
-            print(json.dumps({"written": sorted(texts), "changed": drift}))
-            return 0
-        if cmd == "doctor":
-            kw = {k: Path(v) for k, v in (("agents_dir", _opt(rest, "--agents", "")), ("config_path", _opt(rest, "--config", ""))) if v}
-            results = doctor(**kw, machine="--static" not in rest, registry=_opt(rest, "--registry", None),
-                             memory_status=_opt(rest, "--memory-status", None))
-            print(json.dumps(results, indent=2))
-            return 0 if all(r["ok"] for r in results) else 2
-        if cmd == "metrics":
-            print(json.dumps(metrics(rest[0]), indent=2))
-            return 0
-        if cmd == "lessons":
-            opts = dict(zip(rest[::2], rest[1::2]))
-            if len(rest) % 2 or set(opts) - {"--runs", "--dir", "--out", "--min-count"} \
-                    or not opts.get("--min-count", "2").isdigit() or int(opts.get("--min-count", "2")) < 1:
-                return _fail(["usage: cf.py lessons [--runs RUNS.jsonl] [--dir RUNS_DIR] [--out FILE] [--min-count N>=1]"])
-            root = Path(opts.get("--dir") or (Path(opts["--runs"]).parent if "--runs" in opts else ".councilflow/v2"))
-            text = json.dumps(lessons(opts.get("--runs", root / "runs.jsonl"), root, int(opts.get("--min-count", "2"))),
-                              indent=2, ensure_ascii=False) + "\n"
-            if "--out" in opts:
-                with open(opts["--out"], "x", encoding="utf-8", newline="\n") as fh:  # never overwrites
-                    fh.write(text)
-            sys.stdout.write(text)
-            return 0
+        args = _parser().parse_args(a)
+        if args.cmd in DIR_COMMANDS and _need_dir(args.run_dir):
+            return _fail(_need_dir(args.run_dir))
+        return globals()["_cmd_" + args.cmd.replace("-", "_")](args)
     except (OSError, ValueError, KeyError, IndexError, json.JSONDecodeError) as exc:
         return _fail([str(exc)])
-    return _fail([f"unknown command {cmd}"])
 
 
 if __name__ == "__main__":

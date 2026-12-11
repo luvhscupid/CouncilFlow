@@ -168,3 +168,31 @@ class AllowRuleDoc(unittest.TestCase):
         self.assertIn('"allow": ["Bash(python -I ', text)
         self.assertIn("scripts/cf.py:*)", text)
         self.assertIn("criterion commands run without a prompt", text)
+
+
+class CommandLine(unittest.TestCase):
+    """Plan 7.3: cf.py parses its commands with argparse subcommands; a mistake is refused in cf.py's JSON error format."""
+
+    def cf(self, *args):
+        r = subprocess.run([sys.executable, "-I", CF_PATH, *map(str, args)], capture_output=True, text=True)
+        return r.returncode, r.stdout, r.stderr
+
+    def test_an_option_a_command_does_not_take_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, _, err = self.cf("next", tmp, "--bogus")
+        self.assertEqual(code, 2)
+        self.assertIn("unrecognized arguments: --bogus", json.loads(err)["errors"][0])
+
+    def test_a_missing_required_option_and_an_unknown_command_are_json_errors(self):
+        code, _, err = self.cf("start", "T1", "--criteria", "c.json")
+        self.assertEqual(code, 2)
+        self.assertIn("--runs", json.loads(err)["errors"][0])
+        code, _, err = self.cf("frobnicate")
+        self.assertEqual(code, 2)
+        self.assertIn("invalid choice", json.loads(err)["errors"][0])
+
+    def test_an_abbreviated_option_is_not_guessed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, _, err = self.cf("mutate", tmp, "--ba", "HEAD")
+        self.assertEqual(code, 2)
+        self.assertIn("--ba", json.loads(err)["errors"][0])
