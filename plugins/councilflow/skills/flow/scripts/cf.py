@@ -1,4 +1,6 @@
-"""CouncilFlow 2.1 helper: build packets, drive the run, check handoffs, log runs. Standard library only.
+"""CouncilFlow helper: build packets, drive the run, check handoffs, log runs. Standard library only.
+
+  cf.py version                                      the plugin version (plugin.json is its only source)
 
   cf.py start TASK_ID --runs RUNS.jsonl --criteria FILE [--max-attempts N]   pin the criteria and the attempt limit (default 3)
                                                      (baseline.json + hash in the log), create the run dir
@@ -2556,6 +2558,9 @@ def main(argv=None) -> int:
     if "--max-attempts" in rest and cmd != "start":
         return _fail(["--max-attempts is pinned once, at `cf.py start`; every later command reads it from baseline.json"])
     try:
+        if cmd == "version":
+            print(cfcaps.plugin_version())
+            return 0
         if cmd == "route":
             engine = _opt(rest, "--engine", "aurelio")
             words = [w for i, w in enumerate(rest) if w != "--engine" and (i == 0 or rest[i - 1] != "--engine")]

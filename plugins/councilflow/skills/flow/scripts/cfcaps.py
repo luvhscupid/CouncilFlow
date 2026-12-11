@@ -21,6 +21,12 @@ import time
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
+PLUGIN_JSON = HERE.parents[2] / ".claude-plugin" / "plugin.json"
+
+
+def plugin_version(path: Path | None = None) -> str:
+    """The plugin version: plugin.json is its only source (plan 7.4); cf.py, cfdash and the generated agents read it."""
+    return str(json.loads(Path(path or PLUGIN_JSON).read_text(encoding="utf-8"))["version"])
 REGISTRY = HERE.parent / "capabilities.json"
 AGENTS = HERE.parents[2] / "agents"
 CATEGORIES = ("backend", "frontend", "fullstack", "infrastructure", "documentation")
@@ -137,8 +143,8 @@ def load_registry(path=None, lock=None) -> dict:
         for f in ("observation", "application"):  # name an evidence source, or `unknown: <reason>`
             v = c.get(f)
             if not isinstance(v, str) or not v.strip() or re.fullmatch(r"unknown\W*", v.strip(), re.I):
-                errors.append(f"{cid}: {f} must name an evidence source or say `unknown: <reason>` (required since "
-                              "CouncilFlow 2.2; a registry written for 2.1 needs both fields on every entry, see RELEASE.md)")
+                errors.append(f"{cid}: {f} must name an evidence source or say `unknown: <reason>` "
+                              "(required since CouncilFlow 2.2; a registry written for 2.1 needs both fields on every entry, see RELEASE.md)")
     if errors:
         raise ValueError("; ".join(errors))
     # this machine's pins (task 3.1): the lock wins over a pin written into the registry by an older version, and its
@@ -591,7 +597,8 @@ BROWSER_STEP = ("0. **Rendered behaviour is part of your job for this task.** Op
 
 def render_agent(reg: dict, role: str, variant: str, templates: Path | None = None, force=()) -> tuple[str, str]:
     t = (templates or TEMPLATES) / f"{role}.md"
-    fm_text, body = re.match(r"---\n(.*?)\n---\n(.*)", t.read_text(encoding="utf-8"), re.S).groups()
+    text = t.read_text(encoding="utf-8").replace("{{VERSION}}", plugin_version())
+    fm_text, body = re.match(r"---\n(.*?)\n---\n(.*)", text, re.S).groups()
     adhd = role == "planner" and variant == "adhd"
     cats = [] if role == "planner" else [variant]
     bundle = required_bundle(reg, role, cats, "", {"adhd_trigger": adhd, "force": set(force)})

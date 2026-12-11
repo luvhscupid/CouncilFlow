@@ -123,3 +123,35 @@ class TestLayoutTests(unittest.TestCase):
         self.assertEqual(len(test_jobs), 1)
         self.assertIn("CF_SKIP_ZIP_CHECK: '1'", test_jobs[0])
         self.assertTrue(any("discover -s experiments/multi-agent-evolution" in j for j in jobs))
+
+
+class OneVersionTests(unittest.TestCase):
+    """Plan 7.4 (reviewer B, F9): plugin.json holds the only version string; cf.py, cfdash and the agent templates read it."""
+
+    def manifest_version(self):
+        return json.loads((ROOT / "plugins/councilflow/.claude-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
+
+    def test_cf_prints_the_manifest_version(self):
+        import subprocess
+        import sys
+        out = subprocess.run([sys.executable, "-I", str(ROOT / "plugins/councilflow/skills/flow/scripts/cf.py"), "version"],
+                             capture_output=True, text=True)
+        self.assertEqual((out.returncode, out.stdout.strip()), (0, self.manifest_version()), out.stderr)
+
+    def test_no_other_version_is_written_into_the_plugin(self):
+        want, stray = self.manifest_version(), []
+        for p in sorted((ROOT / "plugins/councilflow").rglob("*")):
+            if not p.is_file() or p.suffix not in (".md", ".py", ".json") or p.name == "plugin.json" or "__pycache__" in p.parts:
+                continue
+            for m in re.finditer(r"(since )?CouncilFlow v?(\d+\.\d+(?:\.\d+)?)", p.read_text(encoding="utf-8")):
+                if not m.group(1) and m.group(2) != want:
+                    stray.append(f"{p.relative_to(ROOT)}: {m.group(0)}")
+        self.assertEqual(stray, [])
+
+    def test_generated_agents_and_the_dashboard_carry_the_manifest_version(self):
+        want = self.manifest_version()
+        for name in ("flow-worker.md", "flow-verifier.md", "flow-planner.md"):
+            text = (ROOT / "plugins/councilflow/agents" / name).read_text(encoding="utf-8")
+            self.assertIn(f"CouncilFlow {want} ", text, name)
+        dash = (ROOT / "plugins/councilflow/skills/flow/scripts/cfdash.py").read_text(encoding="utf-8")
+        self.assertNotRegex(dash, r'"\d+\.\d+ · read-only')

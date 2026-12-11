@@ -1,4 +1,4 @@
-"""CouncilFlow 2.0 live dashboard: a read-only, animated terminal view of a run log.
+"""CouncilFlow live dashboard: a read-only, animated terminal view of a run log.
 
   cfdash.py LOG [--once] [--no-color] [--width N] [--height N] [--reduced-motion] [--follow]
 
@@ -31,6 +31,11 @@ import textwrap
 import threading
 import time
 import unicodedata
+
+try:  # plugin.json is the only version string (plan 7.4)
+    VERSION = json.loads((Path(__file__).resolve().parents[3] / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+except (OSError, ValueError, KeyError):
+    VERSION = "?"
 
 sys.dont_write_bytecode = True
 
@@ -492,7 +497,7 @@ def _header(cv, s, t):
     n = cv.text(1, 0, "COUNCILFLOW", COL["lead"], True)
     for i in range(n):
         cv.put(1 + i, 0, "COUNCILFLOW"[i], (shimmer(i, t), True))
-    cv.text(13, 0, "2.0 · read-only live view", COL["dim"])
+    cv.text(13, 0, f"{VERSION} · read-only live view", COL["dim"])
     g, txt, c = banner(s, t)
     cv.text(cv.w - len(txt) - 3, 0, f"{g} {txt}", c, True)
 
@@ -973,7 +978,7 @@ def run_live(args, color, reduced):
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="cfdash", description="Read-only live view of a CouncilFlow 2.0 run log.")
+    ap = argparse.ArgumentParser(prog="cfdash", description=f"Read-only live view of a CouncilFlow {VERSION} run log.")
     ap.add_argument("log")
     ap.add_argument("--once", action="store_true", help="print one frame and exit")
     ap.add_argument("--no-color", action="store_true")

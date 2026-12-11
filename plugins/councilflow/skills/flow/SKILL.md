@@ -1,6 +1,6 @@
 ---
 name: flow
-description: "CouncilFlow 2.0: Lead (this session) -> Planner -> Worker -> Verifier for a coding task, with fresh Workers, an independent Verifier and evidence-based retries. Invoke with /councilflow:flow <task>."
+description: "CouncilFlow: Lead (this session) -> Planner -> Worker -> Verifier for a coding task, with fresh Workers, an independent Verifier and evidence-based retries. Invoke with /councilflow:flow <task>."
 argument-hint: "<coding task>"
 disable-model-invocation: true
 model: sonnet
