@@ -12,7 +12,7 @@ effort: medium
 Task: **$ARGUMENTS** (if empty, ask the user for it and stop).
 Optional: for a vague request the user may first run `/councilflow:brief <request>`, and its criteria JSON can serve as the criteria file; no step or gate below changes.
 
-`CF` = `python -I "${CLAUDE_SKILL_DIR}/scripts/cf.py"`. Run files live in `.councilflow/v2/<task-id>/`; the log is `.councilflow/v2/runs.jsonl`. CF only checks, writes files and logs; it never dispatches. You alone talk to the user and dispatch every role with the Agent tool, each a fresh context. Four roles: Lead (you), Planner, Worker, Verifier. Flow: Lead -> Planner (when required) -> Worker -> Verifier -> Lead; on FAIL a fresh Worker retries. You decide nothing about mandatory capabilities: the registry (`capabilities.json`) and CF do, and a blocked step stays blocked.
+`CF` = `python -I "${CLAUDE_SKILL_DIR}/scripts/cf.py"`. Run files live in `.councilflow/v2/<task-id>/`; the log is `.councilflow/v2/runs.jsonl`. On a machine's first run, `CF doctor` shows what is missing; skills shown `unpinned` need the user's go-ahead before `CF capabilities --pin` (once per machine; it trusts the copies installed now). CF only checks, writes files and logs; it never dispatches. You alone talk to the user and dispatch every role with the Agent tool, each a fresh context. Four roles: Lead (you), Planner, Worker, Verifier. Flow: Lead -> Planner (when required) -> Worker -> Verifier -> Lead; on FAIL a fresh Worker retries. You decide nothing about mandatory capabilities: the registry (`capabilities.json`) and CF do, and a blocked step stays blocked.
 
 ## 1. Understand and pin (Lead, no subagent)
 - Find the real problem. Ask the user only when the goal, scope or success is unclear.

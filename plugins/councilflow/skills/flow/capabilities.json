@@ -1,6 +1,6 @@
 {
   "schema": "cf-capabilities-1",
-  "note": "Single source for CouncilFlow 2.x infrastructure and methodology capabilities. Agent files, dispatch checks, docs and tests derive from or validate against this file. A source URL is not availability: a skill counts only when `cf.py resolve` finds it, validates it and matches the hash this machine pinned in `.councilflow/capabilities.lock.json` (`cf.py capabilities --pin`; this file holds policy only and is never rewritten). Unresolved mandatory capabilities block the affected role; nothing is substituted.",
+  "note": "Single source for CouncilFlow 2.x infrastructure and methodology capabilities. Agent files, dispatch checks, docs and tests derive from or validate against this file. A source URL is not availability: a skill counts only when `cf.py resolve` finds it, validates it and matches the hash this machine pinned in `councilflow/capabilities.lock.json` under the Claude config directory (`cf.py capabilities --pin`; this file holds policy only and is never rewritten). Unresolved mandatory capabilities block the affected role; nothing is substituted.",
   "capabilities": [
     {
       "id": "headroom",

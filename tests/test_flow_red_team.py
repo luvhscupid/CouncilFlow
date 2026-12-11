@@ -319,8 +319,9 @@ class RedTeamFlow(Flow):
 
     def test_a_report_without_a_recorded_worker_dispatch_cannot_end_verified(self):
         crit = [{"id": "AC1", "text": "page shows the total"}, {"id": "AC2", "text": "README mentions it"}]
-        nonce = self.to_verifier(crit, worker=False)
-        self.verdict_file(1, nonce=nonce, criteria=crit)
+        with self.assertRaises(AssertionError) as caught:  # refused already at the Verifier dispatch (reviewer C, F3)
+            self.to_verifier(crit, worker=False)
+        self.assertIn("no Worker dispatch recorded for attempt 1", str(caught.exception))
         code, _, err = self.end_verified()
         self.assertEqual(code, 2, err)
         self.assertIn("no Worker dispatch recorded for attempt 1", err)
@@ -595,6 +596,82 @@ class CheckpointTwo(ExecCase):
         self.assertEqual(code, 2, err)
         self.assertIn("already ended", err)
         self.assertGreaterEqual(cf.metrics(self.log)["retries_per_task"], 0)
+
+
+class CheckpointThree(ExecCase):
+    """Dead ends and noise the blind rerun of reviewer C found after phase 3: each asserts the safe, recoverable outcome."""
+
+    def up_to_report(self, worker=True, model=True):
+        self.start(PROSE_CRIT)
+        run("classify", self.dir, "--files", "a.py")
+        self.adhd_facts(known_root_cause=True)
+        self.s3("preflight", self.dir)
+        self.s3("resolve", self.dir, "--role", "planner")
+        self.packet(PROSE_CRIT, "ran")
+        self.s3("resolve", self.dir, "--role", "worker")
+        self.report(1, worker=worker)
+        if model:
+            run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", "unverified")
+        self.s3("resolve", self.dir, "--role", "verifier")
+        run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1, "--effective", "unverified")
+
+    def finish(self, n):
+        code, out, err = run("dispatch", self.dir)
+        self.assertEqual(code, 0, err)
+        self.verdict_file(n, nonce=json.loads(out)["nonce"], criteria=PROSE_CRIT)
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 0, err)
+
+    # F3: a report with no recorded Worker dispatch is caught before the Verifier is paid for, and a retry recovers
+    def test_a_missing_worker_dispatch_is_caught_before_the_verifier_and_retried(self):
+        self.up_to_report(worker=False)
+        code, _, err = run("dispatch", self.dir)
+        self.assertEqual(code, 2, err)
+        self.assertIn("no Worker dispatch recorded for attempt 1", err)
+        act = self.next()
+        self.assertEqual(act["action"], "blocked", act)
+        self.assertEqual(run("retry", self.dir / "packet-a1.json", self.dir / "report-a1.json")[0], 0)
+        self.s3("resolve", self.dir, "--role", "worker")
+        self.report(2)
+        run("model-evidence", self.dir, "--role", "worker", "--attempt", 2, "--effective", "unverified")
+        self.s3("resolve", self.dir, "--role", "verifier")
+        run("model-evidence", self.dir, "--role", "verifier", "--attempt", 2, "--effective", "unverified")
+        self.finish(2)
+
+    # F3: the Worker's model evidence missing at the Verifier dispatch is refused there, while it can still be recorded
+    def test_missing_worker_model_evidence_is_refused_at_dispatch_and_can_still_be_recorded(self):
+        self.up_to_report(model=False)
+        code, _, err = run("dispatch", self.dir)
+        self.assertEqual(code, 2, err)
+        self.assertIn("model-worker-a1.json", err)
+        run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", "unverified")
+        self.finish(1)
+
+    # F11: run files and bytecode are not the Worker's unreported changes
+    def test_unreported_changes_leave_out_run_files_and_bytecode(self):
+        repo = self.git_repo()
+        self.chdir(repo)
+        (repo / "__pycache__").mkdir()
+        (repo / "__pycache__" / "calc.cpython-313.pyc").write_bytes(b"x")
+        (repo / ".councilflow").mkdir()
+        (repo / ".councilflow" / ".gitignore").write_text("x\n", encoding="utf-8")
+        (repo / "notes.txt").write_text("user wip\n", encoding="utf-8")
+        crit = [ADD]
+        self.to_verifier(crit, repo=repo, changed=("calc.py",))
+        got = json.loads((self.dir / "mutation-a1.json").read_text(encoding="utf-8"))["unreported_changes"]
+        self.assertEqual(got, ["notes.txt"])
+
+    # F5: start says up front when the mutation check will not be able to run
+    def test_start_warns_outside_git_and_before_the_first_commit(self):
+        self.chdir(self.tmp)
+        out = json.loads(self.start([ADD])[1])
+        self.assertTrue(any("not a git repository" in w for w in out.get("warnings", [])), out)
+        repo = (self.tmp / "fresh").resolve()
+        repo.mkdir()
+        git(repo, "init", "-q")
+        self.chdir(repo)
+        out = json.loads(self.start([ADD], task="T2")[1])
+        self.assertTrue(any("no commit yet" in w for w in out.get("warnings", [])), out)
 
 
 if __name__ == "__main__":

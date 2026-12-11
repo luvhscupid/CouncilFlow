@@ -1,6 +1,6 @@
 """Phase 3 of the three-reviewer pass: CouncilFlow installs and checks honestly on a machine that is not the owner's.
 
-3.1 the registry is policy only and a machine's skill pins live in .councilflow/capabilities.lock.json.
+3.1 the registry is policy only and a machine's skill pins live in <Claude config dir>/councilflow/capabilities.lock.json.
 3.4 doctor runs the same capability and preflight checks a run would, so a clean HOME is not reported healthy.
 3.5 a compatible (newer) package version passes, a `pip install --user` copy is found under `python -I`, and Headroom is
     judged by its MCP connection, not by pip metadata.
@@ -68,13 +68,28 @@ class PolicyAndLock(InstallCase):
         skill = self.user_skill("adhd")
         code, out, err = self.cf("capabilities", "--pin", "--registry", reg)
         self.assertEqual(reg.read_bytes(), before, "capabilities --pin rewrote the registry")
-        lock = json.loads((self.repo / ".councilflow" / "capabilities.lock.json").read_text(encoding="utf-8"))
+        lock = json.loads((self.home / "councilflow" / "capabilities.lock.json").read_text(encoding="utf-8"))
         self.assertEqual(lock["skills"]["adhd"]["sha256"], hashlib.sha256(skill.read_bytes()).hexdigest())
         _, rows = self.states("--registry", reg)
         self.assertEqual(rows["adhd"]["state"], "resolved")
         skill.write_text(skill.read_text(encoding="utf-8") + "edited\n", encoding="utf-8")
         _, rows = self.states("--registry", reg)
         self.assertEqual(rows["adhd"]["state"], "drifted")  # the lock still catches a change after pinning
+
+    def test_one_pin_holds_for_every_repository_on_the_machine(self):
+        self.user_skill("adhd")
+        self.cf("capabilities", "--pin")
+        other = self.tmp / "other-repo"
+        other.mkdir()
+        code, out, _ = self.cf("capabilities", cwd=other)
+        rows = {r["id"]: r for r in json.loads(out)["capabilities"]}
+        self.assertEqual(rows["adhd"]["state"], "resolved")
+        self.assertFalse((self.repo / ".councilflow").exists(), "pinning wrote into the repository")
+
+    def test_infrastructure_is_reported_as_registered_not_as_resolved(self):
+        _, rows = self.states()
+        self.assertEqual(rows["headroom"]["state"], "registered")
+        self.assertIn("doctor", rows["headroom"]["note"])
 
 
 
@@ -86,6 +101,7 @@ class HonestDoctor(InstallCase):
         skills = rows["mandatory capabilities resolve on this machine (cf.py capabilities)"]
         self.assertFalse(skills["ok"])
         self.assertIn("react: missing", skills["detail"])
+        self.assertIn("ponytail-ultra: missing (source: https://", skills["detail"])  # where to get it
         self.assertTrue(any(c.startswith("preflight probe: ") for c in rows), sorted(rows))
 
     def test_doctor_and_capabilities_agree(self):

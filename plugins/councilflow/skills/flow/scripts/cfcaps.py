@@ -64,10 +64,11 @@ LOCK_NAME = "capabilities.lock.json"
 
 
 def lock_path() -> Path:
-    """This machine's skill pins: `.councilflow/capabilities.lock.json` in the repository CouncilFlow runs in (the current
-    directory), or CF_CAPABILITIES_LOCK. The registry shipped with the plugin is policy only and is never rewritten."""
+    """This machine's skill pins: `councilflow/capabilities.lock.json` in the Claude config directory (the skills it pins
+    live there too, so one pin serves every repository), or CF_CAPABILITIES_LOCK. The registry shipped with the plugin is
+    policy only and is never rewritten."""
     env = os.environ.get("CF_CAPABILITIES_LOCK")
-    return Path(env) if env else Path.cwd() / ".councilflow" / LOCK_NAME
+    return Path(env) if env else claude_home() / "councilflow" / LOCK_NAME
 
 
 def load_lock(path=None) -> tuple[dict, bytes]:
@@ -93,9 +94,6 @@ def write_lock(reg: dict, home: Path, path=None) -> dict:
                 skills[c["id"]] = {"sha256": _sha(loc.read_bytes()), "path": str(loc)}
     data = {"schema": "cf-capabilities-lock-1", "skills": skills}
     p.parent.mkdir(parents=True, exist_ok=True)
-    ignore = p.parent / ".gitignore"
-    if p.parent.name == ".councilflow" and not ignore.exists():  # a machine's pins stay out of the repository
-        ignore.write_text(LOCK_NAME + "\n", encoding="utf-8", newline="\n")
     p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
     return data
 

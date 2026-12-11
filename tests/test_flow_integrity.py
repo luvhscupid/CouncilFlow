@@ -16,6 +16,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+# the tests never read this machine's skill pins (task 3.1: they live in the Claude config directory)
+os.environ["CF_CAPABILITIES_LOCK"] = str(Path(tempfile.gettempdir()) / "cf-tests-no-capabilities-lock.json")
 CF_PATH = os.environ.get("CF_UNDER_TEST") or str(ROOT / "plugins/councilflow/skills/flow/scripts/cf.py")
 spec = importlib.util.spec_from_file_location("cf_under_test", CF_PATH)
 cf = importlib.util.module_from_spec(spec)
@@ -403,7 +405,9 @@ class CompletionGateTests(Flow):
         nonce = self.to_verifier()
         self.verdict_file(1, "FAIL", nonce=nonce)
         self.assertEqual(run("retry", self.dir / "packet-a1.json", self.dir / "verdict-a1.json")[0], 0)
+        self.s3("resolve", self.dir, "--role", "worker")
         self.report(2)
+        run("model-evidence", self.dir, "--role", "worker", "--attempt", 2, "--effective", "unverified")
         run("check", self.dir)
         self.mutate()
         old = json.loads((self.dir / "verdict-a1.json").read_text(encoding="utf-8"))

@@ -25,7 +25,7 @@
   cf.py capability-report RUNDIR [--attempt N]       read-only: per role and capability, separate CONFIGURED / PRELOADED / OBSERVED / APPLIED evidence with its source
   cf.py save-json SRC DEST                          save a role's JSON answer verbatim (repairs lone backslashes only); never overwrites
   cf.py capabilities [--pin]                         show every registry capability's real state (--pin records this machine's
-                                                     skill hashes in .councilflow/capabilities.lock.json)
+                                                     skill hashes in <Claude config>/councilflow/capabilities.lock.json)
   cf.py end TASK_ID OUTCOME --runs RUNS.jsonl        log the end; `verified` is refused unless the run directory proves completion
   cf.py doctor [--static] [--memory-status FILE]     setup health check: plugin files, then this machine's mandatory
                                                      capabilities and preflight probes (--static: plugin files only)
@@ -699,9 +699,10 @@ def evaluate_attempt(d: Path, k: int, base: dict) -> dict:
             return bad(p["report"], errors)
         if report["status"] == "blocked":
             return {"action": "blocked", "blocker": report["blocker"], "command": f"cf.py retry {p['packet']} {p['report']}"}
-        outgrown = _category_growth(d, k) + _worker_changed(d, k, bundle_too=False)
-        if outgrown:  # the Worker that ran was not chosen for this change: it counts as blocked, the way on is a retry
-            return {"action": "blocked", "blocker": "the change reaches categories the Worker was not chosen for",
+        outgrown = _category_growth(d, k) + _worker_changed(d, k, bundle_too=False) + _worker_dispatches(d, k, first=k)
+        if outgrown:  # no Worker, or not one chosen for this change: it counts as blocked before a Verifier is paid for;
+            # the way on is a retry (reviewer B F1, reviewer C F3)
+            return {"action": "blocked", "blocker": "the report has no dispatched Worker of the right category",
                     "command": f"cf.py retry {p['packet']} {p['report']}", "errors": outgrown}
         fail_source = None
         if any_command(packet):
@@ -1287,7 +1288,8 @@ def _unreported(root: Path, base: str, old: dict) -> list[str]:
     tracked = _git(root, "diff", "--name-only", "--relative", "-z", base, "--")
     untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
     names = {n for r in (tracked, untracked) if r.returncode == 0
-             for n in r.stdout.decode("utf-8", "replace").split("\0") if n}
+             for n in r.stdout.decode("utf-8", "replace").split("\0") if n
+             and n.split("/")[0] != ".councilflow" and "__pycache__" not in n.split("/")}  # run files and bytecode
     return sorted(names - set(old))[:50]
 
 
@@ -1632,6 +1634,10 @@ def issue_dispatch(run_dir) -> tuple[dict | None, list[str]]:
     p = _paths(d, n)
     packet = _load(p["packet"])
     grown = _category_growth(d, n) + _worker_changed(d, n)
+    if (d / "classification.json").is_file() and not (d / f"model-worker-a{n}.json").is_file():
+        # recorded after the Verifier it would be late evidence for good (task 2.4), so it is asked for here (reviewer C, F3)
+        grown.append(f"no model-worker-a{n}.json: record the Worker's model first (`cf.py model-evidence {d} --role worker "
+                     f"--attempt {n} --effective <model or unverified>`, or `cf.py host-evidence`), then dispatch")
     if grown:
         return None, grown
     root = _run_root(d)
@@ -2007,8 +2013,9 @@ def _worker_changed(d: Path, n: int, bundle_too: bool = True) -> list[str]:
             "right category" for x in out]
 
 
-def _worker_dispatches(d: Path, n: int) -> list[str]:
-    """Attempts 1..n each need a Worker dispatch that cf.py recorded (`cf.py dispatch --role worker`), in runs started by
+def _worker_dispatches(d: Path, n: int, first: int = 1) -> list[str]:
+    """Attempts first..n (completion checks the verified attempt; an earlier one without a Worker counts as blocked and
+    was retried) each need a Worker dispatch that cf.py recorded (`cf.py dispatch --role worker`), in runs started by
     a cf.py that writes its own start event; older runs are not held to it."""
     log = Path(d).parent / "runs.jsonl"
     if not log.is_file():
@@ -2018,14 +2025,14 @@ def _worker_dispatches(d: Path, n: int) -> list[str]:
         return []
     have = {e.get("attempt") for e in evs if e.get("event") == "dispatch" and e.get("role") == "worker"}
     return [f"no Worker dispatch recorded for attempt {k} (`cf.py dispatch --role worker` before the Worker runs): "
-            "a report without a dispatched Worker cannot complete a task" for k in range(1, n + 1) if k not in have]
+            "a report without a dispatched Worker cannot complete a task" for k in range(first, n + 1) if k not in have]
 
 
 def stage3_errors(d: Path, n: int, packet: dict, verdict: dict, registry=None) -> list[str]:
     """Completion requires the capability evidence too, as it stood at the Verifier dispatch, a cf-recorded Worker
     dispatch for every attempt and a classification that covers the reported files. Planner skipping removes the
     Planner bundle, nothing else."""
-    errors = _late_evidence(d, n) + _worker_dispatches(d, n) + _category_growth(d, n) + _worker_changed(d, n)
+    errors = _late_evidence(d, n) + _worker_dispatches(d, n, first=n) + _category_growth(d, n) + _worker_changed(d, n)
     try:
         reg = _registry(registry)
         cls = load_classification(d)
@@ -2128,9 +2135,16 @@ def capability_rows(reg: dict, home: Path) -> list[dict]:
         if c.get("kind") == "skill":
             r = cfcaps.check_skill(c, home)
             rows.append({"id": c["id"], "state": r["state"], "mandatory": c["mandatory"], "errors": r["errors"]})
+        elif c["type"] == "infrastructure":  # only probes show a service is there (reviewer C, F10)
+            rows.append({"id": c["id"], "state": "registered" if c["status"] == "resolved" else c["status"],
+                         "mandatory": c["mandatory"], "kind": c.get("kind", c["type"]),
+                         "note": "listed in the registry; `cf.py doctor` and `cf.py preflight` probe whether it is running"})
         else:
             rows.append({"id": c["id"], "state": c["status"], "mandatory": c["mandatory"], "kind": c.get("kind", c["type"])})
     return rows
+
+
+READY = ("resolved", "registered")
 
 
 def _machine_checks(add, registry=None, home=None, memory_status=None) -> None:
@@ -2141,8 +2155,10 @@ def _machine_checks(add, registry=None, home=None, memory_status=None) -> None:
     except Exception as exc:
         add("mandatory capabilities resolve on this machine (cf.py capabilities)", False, f"{type(exc).__name__}: {exc}")
         return
-    bad = [f"{r['id']}: {r['state']}" for r in capability_rows(reg, Path(home) if home else cfcaps.claude_home())
-           if r["mandatory"] and r["state"] != "resolved"]
+    src = {c["id"]: c.get("source") for c in reg["capabilities"]}
+    bad = [f"{r['id']}: {r['state']}" + (f" (source: {src[r['id']]})" if r["state"] == "missing" and src.get(r["id"]) else "")
+           for r in capability_rows(reg, Path(home) if home else cfcaps.claude_home())
+           if r["mandatory"] and r["state"] not in READY]
     add("mandatory capabilities resolve on this machine (cf.py capabilities)", not bad,
         "; ".join(bad) + ("; pin installed skills with `cf.py capabilities --pin`" if any("unpinned" in b for b in bad) else ""))
     ctx = {"repo_root": Path.cwd().resolve(), "memory_status": memory_status}
@@ -2521,13 +2537,21 @@ def main(argv=None) -> int:
             if not re.fullmatch(r"[1-9]|10", str(raw)):
                 return _fail(["--max-attempts must be a whole number from 1 to 10"])
             base, created = write_baseline(d, task, criteria, int(raw))
-            if created and (snap := start_snapshot(Path.cwd())):
+            snap = start_snapshot(Path.cwd())
+            if created and snap:
                 _write_json(d / "start-snapshot.json", snap)
+            warnings = []  # said up front, before any Worker is paid for (reviewer C, F5)
+            if any(_has_cmd(c) for c in base["criteria"]) and snap is None:
+                warnings.append("not a git repository: the mutation check cannot run here, so a command criterion can pass "
+                                "only as a regression guard; `git init` and commit the current state first")
+            elif any(_has_cmd(c) for c in base["criteria"]) and not snap.get("head"):
+                warnings.append("no commit yet: the mutation check needs a base commit; commit the current state first")
             added = _append_event(runs, {"task_id": task, "event": "start", "criteria_sha256": base["criteria_sha256"],
                                          "max_attempts": max_attempts(base), "source": "cf"})
             print(json.dumps({"task_id": task, "dir": str(d), "runs": str(runs), "criteria_sha256": base["criteria_sha256"],
                               "commands": [{"id": c["id"], "command": c["command"]} for c in base["criteria"] if _has_cmd(c)],
-                              "notice": START_NOTICE, **({} if added else {"skipped": "start already logged"})}))
+                              "notice": START_NOTICE, **({"warnings": warnings} if warnings else {}),
+                              **({} if added else {"skipped": "start already logged"})}))
             return 0
         if cmd == "end":
             runs, outcome = Path(_opt(rest, "--runs")), rest[1]
@@ -2612,12 +2636,12 @@ def main(argv=None) -> int:
                 second = _load(second_path)
                 if second_path.resolve() == p["report"].resolve():  # a blocked Worker report
                     errors = check_report(packet, second)
-                    outgrown = _category_growth(d, n) + _worker_changed(d, n, bundle_too=False)
+                    outgrown = _category_growth(d, n) + _worker_changed(d, n, bundle_too=False) + _worker_dispatches(d, n, first=n)
                     if not errors and second["status"] != "blocked" and not outgrown:
                         errors = ["report is not blocked; retry needs a failed attempt, a blocked report or a report "
-                                  "whose files outgrew the Worker's category"]
+                                  "with no dispatched Worker of the right category"]
                     blocker = second.get("blocker") if second.get("status") == "blocked" else (
-                        "the change reaches categories the Worker was not chosen for: " + "; ".join(outgrown))
+                        "the report has no dispatched Worker of the right category: " + "; ".join(outgrown))
                     failure, nxt = [{"blocker": blocker}], "retry" if n < limit else "escalate"
                 elif second_path.resolve() == p["check"].resolve():
                     errors = ["a command check is not a retry source: the Verifier must confirm the failure first (cf.py next)"]
@@ -2741,7 +2765,7 @@ def main(argv=None) -> int:
                 reg = _registry(reg["_path"])
             rows = capability_rows(reg, home)
             print(json.dumps({"registry_sha256": reg["_sha256"], "capabilities": rows}, indent=2))
-            return 0 if all(r["state"] in ("resolved",) for r in rows if r["mandatory"]) else 2
+            return 0 if all(r["state"] in READY for r in rows if r["mandatory"]) else 2
         if cmd == "gen-agents":
             out_dir = Path(_opt(rest, "--agents", ""))if "--agents" in rest else cfcaps.AGENTS
             texts = cfcaps.render_all(_registry(_opt(rest, "--registry", None)))
