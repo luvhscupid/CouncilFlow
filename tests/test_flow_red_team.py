@@ -152,7 +152,6 @@ class RedTeam(ExecCase):
         self.assertEqual(self.end_verified()[0], 2)
 
     # new (task 1.3): breaking a file the Worker did NOT report, after the Verifier was dispatched, must refuse too
-    @unittest.expectedFailure
     def test_unreported_file_changed_after_dispatch_is_refused(self):
         repo = self.repo_with({"calc.py": "def add(a, b):\n    return a - b\n", "util.py": "X = 1\n"},
                               {"calc.py": "def add(a, b):\n    return a + b\n"})
@@ -164,6 +163,19 @@ class RedTeam(ExecCase):
         (repo / "util.py").write_text("raise SystemExit('broken')\n", encoding="utf-8")
         code, _, err = self.end_verified()
         self.assertEqual(code, 2, err)
+
+    def test_run_files_and_bytecode_written_after_dispatch_do_not_block(self):
+        repo = self.git_repo()
+        self.chdir(repo)
+        nonce = self.to_verifier([ADD], changed=["calc.py"], repo=repo)
+        self.verdict_file(1, nonce=nonce, criteria=[ADD])
+        (repo / ".councilflow" / "v2").mkdir(parents=True)
+        (repo / ".councilflow" / "v2" / "runs.jsonl").write_text("{}\n", encoding="utf-8")
+        (repo / "__pycache__").mkdir(exist_ok=True)
+        (repo / "__pycache__" / "calc.cpython-3.pyc").write_bytes(b"x")
+        code, out, err = self.end_verified()
+        self.assertEqual(code, 0, err)
+        self.assertTrue(json.loads(self.log.read_text().splitlines()[-1])["evidence"]["tree_sha256"])
 
     # P5 (reverse): a correct fix to a file that already held the user's uncommitted work can pass honestly
     @unittest.expectedFailure

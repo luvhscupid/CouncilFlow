@@ -564,6 +564,11 @@ def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_
         if changed:
             errors.append(f"source files changed after the Verifier was dispatched: {', '.join(changed)}; "
                           "restore them, or run `cf.py dispatch` and verify again")
+        elif isinstance(rec.get("tree"), dict):
+            moved = _tree_diff(rec["tree"], _tree_state(rec.get("root", ".")))
+            if moved:
+                errors.append(f"the working tree changed after the Verifier was dispatched: {', '.join(moved[:10])}; "
+                              "restore it, or run `cf.py dispatch` and verify again")
     if not isinstance(verdict, dict) or not hmac.compare_digest(str(verdict.get("nonce", "")), str(rec.get("nonce") or secrets.token_hex(16))):
         old = [_load_or_empty(f).get("nonce") for f in _rejected(d, n, "dispatch")]
         stale = isinstance(verdict, dict) and str(verdict.get("nonce", "")) in [o for o in old if isinstance(o, str) and o]
@@ -896,6 +901,7 @@ def verify_completion(d: Path, runs: Path | None = None, max_attempts: int = 3, 
                 "check_sha256": file_sha(p["check"]) if p["check"].is_file() else None,
                 "mutation_sha256": file_sha(p["mutation"]) if p["mutation"].is_file() else None,
                 "mutation": mutation_summary(_load(p["mutation"]), _load(p["verdict"]), _load(p["packet"])) if p["mutation"].is_file() else None,
+                "tree_sha256": _sha(json.dumps(_load(p["dispatch"]).get("tree"), sort_keys=True).encode()),
                 "verifier_dispatches": len(_rejected(d, n, "dispatch")) + 1,
                 "rejected_verdicts": [{"file": f.name, "verdict": _claimed(f)} for f in _rejected(d, n, "verdict")],
                 "registry_sha256": _load(d / "preflight.json")["registry_sha256"],
@@ -1375,6 +1381,38 @@ def _tree_hashes(root, names) -> dict:
     return {f: file_sha(Path(root) / f) if (Path(root) / f).is_file() else None for f in names}
 
 
+def _tree_state(root) -> dict | None:
+    """The whole working tree as git sees it: the HEAD commit plus a sha256 (None if deleted) of every file that differs
+    from HEAD or is untracked and not ignored, except run files (.councilflow/) and __pycache__. Two equal states mean
+    nothing a later `end verified` could rely on has changed. None outside a git repository."""
+    try:
+        if _git(Path(root), "rev-parse", "--show-toplevel").returncode != 0:
+            return None
+        head = _git(Path(root), "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+        st = _git(Path(root), "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames")
+    except OSError:
+        return None
+    if st.returncode != 0:
+        return None
+    names = []
+    for entry in st.stdout.decode("utf-8", "replace").split("\0"):
+        name = entry[3:] if len(entry) > 3 else ""
+        parts = name.split("/")
+        if name and parts[0] != ".councilflow" and "__pycache__" not in parts:
+            names.append(name)
+    return {"head": head.stdout.decode().strip() if head.returncode == 0 else None,
+            "files": _tree_hashes(root, sorted(set(names)))}
+
+
+def _tree_diff(old: dict, new: dict | None) -> list[str]:
+    """What differs between two _tree_state results, for an error message."""
+    if new is None:
+        return ["the repository can no longer be read"]
+    out = [f"HEAD moved from {str(old.get('head'))[:12]} to {str(new.get('head'))[:12]}"] if old.get("head") != new["head"] else []
+    a, b = old.get("files") or {}, new["files"]
+    return out + sorted(f for f in set(a) | set(b) if a.get(f, "<clean>") != b.get(f, "<clean>"))
+
+
 def _load_or_empty(path) -> dict:
     try:
         data = _load(path)
@@ -1431,6 +1469,7 @@ def issue_dispatch(run_dir, max_attempts: int = 3) -> tuple[dict | None, list[st
            "issued_ts": round(time.time(), 3)}
     rec["root"] = str((_try(d / "start-snapshot.json") or {}).get("root") or Path.cwd().resolve())
     rec["files_sha256"] = _tree_hashes(rec["root"], _reported_files(d, n))
+    rec["tree"] = _tree_state(rec["root"])  # the whole tree, so an unreported edit after dispatch is caught too (task 1.3)
     if claimed == "FAIL" or old.get("locked_outcome") == "FAIL" or any(_claimed(f) == "FAIL" for f in _rejected(d, n, "verdict")):
         rec["locked_outcome"] = "FAIL"
     with open(p["dispatch"], "x", encoding="utf-8", newline="\n") as fh:

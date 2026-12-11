@@ -58,7 +58,7 @@ Scope statements, all owner decisions: 2.x is native to Claude Code. Codex suppo
 - the planner gate (plus a current Planner bundle if it ran, and an ADHD result if it fired);
 - non-blocked Worker and Verifier bundles for the final attempt;
 - model evidence with no mismatch;
-- the files listed by any attempt's report unchanged since the Verifier dispatch (`files_sha256` in the dispatch record). Edits to files no report lists are not detected. If they changed, `next` returns `fix_invalid`: restore them, or run `cf.py dispatch` and verify again.
+- the files listed by any attempt's report unchanged since the Verifier dispatch (`files_sha256` in the dispatch record), and the whole working tree unchanged too (`tree` in the dispatch record: the HEAD commit plus a sha256 of every file `git status` lists as changed or untracked, except `.councilflow/` and `__pycache__`; its hash is `tree_sha256` in the end evidence). An edit to a file no report lists, a new untracked file or a moved HEAD after dispatch is refused. Outside a git repository only the reported files are compared. If they changed, `next` returns `fix_invalid`: restore them, or run `cf.py dispatch` and verify again.
 
 `log` cannot write `start` or `end` events. Appends to `runs.jsonl` take a lock; a malformed line is skipped with a warning on stderr. `cf.py start` writes `.councilflow/v2/.gitignore` so run files stay out of the repository.
 
