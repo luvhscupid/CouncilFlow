@@ -158,3 +158,13 @@ class EasierInstallChecks(InstallCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AllowRuleDoc(unittest.TestCase):
+    """Plan 6.3 (reviewer C, F6): an allow rule for cf.py is documented with the unsandboxed-command warning."""
+
+    def test_support_page_documents_the_allow_rule_and_its_risk(self):
+        text = (Path(__file__).resolve().parents[1] / "docs/technical/support.md").read_text(encoding="utf-8")
+        self.assertIn('"allow": ["Bash(python -I ', text)
+        self.assertIn("scripts/cf.py:*)", text)
+        self.assertIn("criterion commands run without a prompt", text)

@@ -48,6 +48,32 @@ with the committed zip and sidecar. `tests/test_claude_plugin.py` copies the plu
 directory and runs `cf.py` from there. The earlier plugin documentation also listed
 `claude plugin validate plugins/councilflow` as a check; this release did not rerun it.
 
+## Fewer permission prompts (optional)
+
+Every `cf.py` call is a Bash command, so Claude Code asks before each one unless a rule allows it.
+To allow them, add a rule with the full path of the installed `cf.py` to your own settings
+(`.claude/settings.local.json` in the repository, or `~/.claude/settings.json` for every project).
+`${CLAUDE_SKILL_DIR}` is not expanded there, so write the real path, the one Claude Code shows in
+the permission prompt for a `cf.py` call:
+
+```json
+{
+  "permissions": {
+    "allow": ["Bash(python -I C:/Users/you/plugins/councilflow/skills/flow/scripts/cf.py:*)"]
+  }
+}
+```
+
+The rule matches that path with any arguments, and only as the start of the command: a command
+that chains something after it still asks.
+
+**Know what the rule allows.** `cf.py check` and `cf.py mutate` run the `command` of
+each criterion through the shell, unsandboxed, with your permissions (see the
+[execution model](execution-model.md)). With this rule those criterion commands run without a prompt,
+so the only review they get is yours when you write or accept the criteria in `cf.py start`. Add the
+rule only where you read every criterion command before a run, and leave it out in repositories
+whose criteria others write.
+
 ## Upgrade
 
 From an earlier 2.x install to 2.2.0:
