@@ -60,7 +60,47 @@ def parse_frontmatter(text: str) -> dict:
 
 
 # ---- registry
-def load_registry(path=None) -> dict:
+LOCK_NAME = "capabilities.lock.json"
+
+
+def lock_path() -> Path:
+    """This machine's skill pins: `.councilflow/capabilities.lock.json` in the repository CouncilFlow runs in (the current
+    directory), or CF_CAPABILITIES_LOCK. The registry shipped with the plugin is policy only and is never rewritten."""
+    env = os.environ.get("CF_CAPABILITIES_LOCK")
+    return Path(env) if env else Path.cwd() / ".councilflow" / LOCK_NAME
+
+
+def load_lock(path=None) -> tuple[dict, bytes]:
+    p = Path(path) if path else lock_path()
+    try:
+        raw = p.read_bytes()
+    except OSError:
+        return {}, b""
+    data = json.loads(raw.decode("utf-8"))
+    if not isinstance(data, dict) or data.get("schema") != "cf-capabilities-lock-1" or not isinstance(data.get("skills"), dict):
+        raise ValueError(f"{p}: a capabilities lock needs schema cf-capabilities-lock-1 and a skills mapping")
+    return data, raw
+
+
+def write_lock(reg: dict, home: Path, path=None) -> dict:
+    """`cf.py capabilities --pin`: record the sha256 of every resolvable skill's SKILL.md on this machine."""
+    p = Path(path) if path else lock_path()
+    skills = {}
+    for c in reg["capabilities"]:
+        if c.get("kind") == "skill" and c.get("status") == "resolved":
+            loc = locate_skill(c["location"], home)
+            if loc and loc.is_file():
+                skills[c["id"]] = {"sha256": _sha(loc.read_bytes()), "path": str(loc)}
+    data = {"schema": "cf-capabilities-lock-1", "skills": skills}
+    p.parent.mkdir(parents=True, exist_ok=True)
+    ignore = p.parent / ".gitignore"
+    if p.parent.name == ".councilflow" and not ignore.exists():  # a machine's pins stay out of the repository
+        ignore.write_text(LOCK_NAME + "\n", encoding="utf-8", newline="\n")
+    p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return data
+
+
+def load_registry(path=None, lock=None) -> dict:
     p = Path(path) if path else REGISTRY
     raw = p.read_bytes()
     reg = json.loads(raw.decode("utf-8"))
@@ -103,7 +143,14 @@ def load_registry(path=None) -> dict:
                               "CouncilFlow 2.2; a registry written for 2.1 needs both fields on every entry, see RELEASE.md)")
     if errors:
         raise ValueError("; ".join(errors))
-    reg["_sha256"], reg["_path"] = _sha(raw), str(p)
+    # this machine's pins (task 3.1): the lock wins over a pin written into the registry by an older version, and its
+    # bytes are part of the registry hash, so pinning again makes earlier preflights and bundles stale as before
+    lk, lraw = load_lock(lock)
+    for c in caps:
+        if c.get("kind") == "skill" and c["id"] in lk.get("skills", {}):
+            c["pinned_sha256"] = lk["skills"][c["id"]].get("sha256")
+    reg["_sha256"], reg["_path"] = _sha(raw + (b"\0" + lraw if lraw else b"")), str(p)
+    reg["_lock"] = str(Path(lock) if lock else lock_path()) if lraw else None
     return reg
 
 
@@ -176,7 +223,8 @@ def check_skill(cap: dict, home: Path | None = None) -> dict:
         return out
     pin = cap.get("pinned_sha256")
     if not pin:
-        out.update(state="unpinned", errors=["no pinned_sha256 in the registry; pin it deliberately with `cf.py capabilities --pin`"])
+        out.update(state="unpinned", errors=[f"no pinned_sha256 for {cap['id']} on this machine: check this SKILL.md, then pin it "
+                                             f"deliberately with `cf.py capabilities --pin` ({lock_path()})"])
         return out
     if pin != out["sha256"]:
         out.update(state="drifted", errors=[f"SKILL.md changed since it was pinned ({pin[:12]} != {out['sha256'][:12]})"])

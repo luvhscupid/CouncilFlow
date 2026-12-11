@@ -24,7 +24,8 @@
   cf.py host-evidence RUNDIR --role R --attempt N --debug-log FILE [--occurrence K]   what the host's debug log says was preloaded and which model ran
   cf.py capability-report RUNDIR [--attempt N]       read-only: per role and capability, separate CONFIGURED / PRELOADED / OBSERVED / APPLIED evidence with its source
   cf.py save-json SRC DEST                          save a role's JSON answer verbatim (repairs lone backslashes only); never overwrites
-  cf.py capabilities [--pin]                         show every registry capability's real state (--pin re-pins skill hashes)
+  cf.py capabilities [--pin]                         show every registry capability's real state (--pin records this machine's
+                                                     skill hashes in .councilflow/capabilities.lock.json)
   cf.py end TASK_ID OUTCOME --runs RUNS.jsonl        log the end; `verified` is refused unless the run directory proves completion
   cf.py doctor [--agents DIR] [--config FILE]        setup health check
   cf.py route "<planner route tags>"                 Worker floor + Verifier tier (semantic router)
@@ -2691,14 +2692,8 @@ def main(argv=None) -> int:
         if cmd == "capabilities":
             reg = _registry(_opt(rest, "--registry", None))
             home = cfcaps.claude_home()
-            if "--pin" in rest:
-                data = json.loads(Path(reg["_path"]).read_text(encoding="utf-8"))
-                for c in data["capabilities"]:
-                    if c.get("kind") == "skill" and c["status"] == "resolved":
-                        loc = cfcaps.locate_skill(c["location"], home)
-                        if loc and loc.is_file():
-                            c["pinned_sha256"] = file_sha(loc)
-                _write_json(Path(reg["_path"]), data)
+            if "--pin" in rest:  # this machine's lock, never the plugin's registry (task 3.1)
+                cfcaps.write_lock(reg, home)
                 reg = _registry(reg["_path"])
             rows = []
             for c in reg["capabilities"]:

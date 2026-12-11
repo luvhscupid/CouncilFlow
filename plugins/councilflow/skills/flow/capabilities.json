@@ -1,6 +1,6 @@
 {
   "schema": "cf-capabilities-1",
-  "note": "Single source for CouncilFlow 2.x infrastructure and methodology capabilities. Agent files, dispatch checks, docs and tests derive from or validate against this file. A source URL is not availability: a skill counts only when `cf.py resolve` finds it, validates it and matches its pinned hash. Unresolved mandatory capabilities block the affected role; nothing is substituted.",
+  "note": "Single source for CouncilFlow 2.x infrastructure and methodology capabilities. Agent files, dispatch checks, docs and tests derive from or validate against this file. A source URL is not availability: a skill counts only when `cf.py resolve` finds it, validates it and matches the hash this machine pinned in `.councilflow/capabilities.lock.json` (`cf.py capabilities --pin`; this file holds policy only and is never rewritten). Unresolved mandatory capabilities block the affected role; nothing is substituted.",
   "capabilities": [
     {
       "id": "headroom",
@@ -140,7 +140,6 @@
         "skill": "ponytail"
       },
       "preload_name": "ponytail:ponytail",
-      "pinned_sha256": "f18008471528f0adde90a560d053f85935eed5cee26c447b7177ad24472bcf32",
       "roles": [
         "worker"
       ],
@@ -179,7 +178,6 @@
         "skill": "karpathy-guidelines"
       },
       "preload_name": "andrej-karpathy-skills:karpathy-guidelines",
-      "pinned_sha256": "e2553e9b66299fbca399804d6c44dfa44b2384b979ca5bf8b933b4916bb3141b",
       "installed": "plugin andrej-karpathy-skills@karpathy-skills 1.0.0, commit 2c606141936f1eeef17fa3043a72095b4765b9c2 (installed 2026-12-01 with owner approval)"
     },
     {
@@ -219,7 +217,6 @@
         "name": "adhd"
       },
       "preload_name": "adhd",
-      "pinned_sha256": "a8b44fbdfd9ae55cdad7b827a14ddf2f55a015d46377f6903815d4173917d151",
       "roles": [
         "planner"
       ],
@@ -244,7 +241,6 @@
         "name": "frontend-design"
       },
       "preload_name": "frontend-design",
-      "pinned_sha256": "e59a7839ca3b631947dbd6320fad7ee966f14d2e6556d3e0afd9a1b072be50f1",
       "roles": [
         "worker"
       ],
@@ -269,7 +265,6 @@
         "name": "impeccable"
       },
       "preload_name": "impeccable",
-      "pinned_sha256": "267b3f74f7b056dd3d47133e635dfe700c35ee7988fe75e0706ae1946ee168a4",
       "roles": [
         "worker",
         "verifier"
@@ -294,7 +289,6 @@
         "name": "ui-ux-pro-max"
       },
       "preload_name": "ui-ux-pro-max",
-      "pinned_sha256": "816af983e1b65c93e593cc8ab728f7e2c37221eb8eda5a6085d9eb14710aadd2",
       "roles": [
         "worker"
       ],
@@ -318,7 +312,6 @@
         "name": "web-design-guidelines"
       },
       "preload_name": "web-design-guidelines",
-      "pinned_sha256": "f4647ca866a3accf763777f83e7682954f0187cd6bea7eea0399796652414e8f",
       "roles": [
         "verifier"
       ],
@@ -342,7 +335,6 @@
         "name": "website-stack"
       },
       "preload_name": "website-stack",
-      "pinned_sha256": "a495c11537b3659f5933274e027204734f0dcaa85fb90eb35efb5bc0b41f0d4d",
       "roles": [
         "worker"
       ],
@@ -376,7 +368,6 @@
         "name": "tailwind"
       },
       "preload_name": "tailwind",
-      "pinned_sha256": "7c772585f930341a53a13545b58c072d60017f4882391aa5461f482e3824b9e8",
       "variant": "tailwind"
     },
     {
@@ -394,7 +385,6 @@
         "name": "react"
       },
       "preload_name": "react",
-      "pinned_sha256": "d4746062d6ffca15ca0eb13f937730176dc0aa15a844d3ce4f4ebbe839fd444f",
       "roles": [
         "worker"
       ],
@@ -423,7 +413,6 @@
         "skill": "antislop"
       },
       "preload_name": "antislop:antislop",
-      "pinned_sha256": "4b34211bd7b4445a3f9908cd13e03e61486ec29a7b3ead45e4c043591ce2e36a",
       "roles": [
         "worker",
         "verifier"
@@ -452,7 +441,6 @@
         "skill": "antislop-code"
       },
       "preload_name": "antislop:antislop-code",
-      "pinned_sha256": "86bc6f4827ce0703e03a31997c0056abc0e2e10bc2411b6eabbf3b6ce58ec03d",
       "roles": [
         "worker"
       ],
@@ -479,7 +467,6 @@
         "skill": "antislop-ui"
       },
       "preload_name": "antislop:antislop-ui",
-      "pinned_sha256": "829ef7d21122c213f9284e60cdc2534c5099ce39db4a323f9a3d910c521e58f8",
       "roles": [
         "worker",
         "verifier"
@@ -505,7 +492,6 @@
         "skill": "antislop-human"
       },
       "preload_name": "antislop:antislop-human",
-      "pinned_sha256": "71f91039c03c09a85afebcb2ea3f5109b83d80f5f60306c49a0e03f32d11cc1a",
       "roles": [
         "worker",
         "verifier"
@@ -532,7 +518,6 @@
         "skill": "antislop-layoutmobile"
       },
       "preload_name": "antislop:antislop-layoutmobile",
-      "pinned_sha256": "c16b72b857033831b53b91f36b24d7d47a0ef33bed5906025559aa7ca20cc3ab",
       "roles": [
         "worker",
         "verifier"
@@ -558,7 +543,6 @@
         "skill": "antislop-copywriting"
       },
       "preload_name": "antislop:antislop-copywriting",
-      "pinned_sha256": "bd7e5d6ea6779ab87ab3c06373f0120af0da53903b7ebb2f0f95c4e66fb70a95",
       "roles": [
         "worker",
         "verifier"
@@ -589,7 +573,6 @@
         "keywords": "pixel|screenshot comparison|visual diff|pixel-perfect"
       },
       "limitations": "Present since antislop 4.0.1 (updated 2026-12-01 with owner approval). Applies only to pixel-level tasks, through the -pixel agent variant.",
-      "pinned_sha256": "2acd8630258ea85245ea29ff84e1f9e056ae7a10905b52121e07db537f1d81a1",
       "location": {
         "kind": "plugin_skill",
         "plugin": "antislop@anti-slop",

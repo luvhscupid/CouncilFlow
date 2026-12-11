@@ -311,7 +311,7 @@ class BundleTests(CapCase):
         self.ready()
         self.packet_only()
         self.reg_edit(lambda r: [c.update(pinned_sha256=None) for c in r["capabilities"] if c["id"] == "m-base"])
-        self.assertIn("no pinned_sha256", " ".join(self.blocked("worker")))
+        self.assertIn("no pinned_sha256 for m-base", " ".join(self.blocked("worker")))
 
     def test_wrong_path_and_listed_but_unavailable(self):
         self.ready()
