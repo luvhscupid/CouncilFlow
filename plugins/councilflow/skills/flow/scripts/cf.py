@@ -1605,6 +1605,9 @@ def issue_dispatch(run_dir) -> tuple[dict | None, list[str]]:
     n = act["attempt"]
     p = _paths(d, n)
     packet = _load(p["packet"])
+    grown = _category_growth(d, n)
+    if grown:
+        return None, grown
     root = _run_root(d)
     tree = _tree_state(root)
     ignore = list(_load_or_empty(p["check"]).get("outputs") or []) if any_command(packet) else []
@@ -1922,10 +1925,42 @@ def _late_evidence(d: Path, n: int) -> list[str]:
             "verified with it" for x in out]
 
 
+def _category_growth(d: Path, n: int) -> list[str]:
+    """The categories of the files the Worker reported (attempts 1..n) must already be in classification.json: the
+    bundles and the Verifier were chosen from it, so a frontend change under a backend classification is refused."""
+    try:
+        cls, base = load_classification(d), load_baseline(d)
+    except (OSError, ValueError):
+        return []  # a missing or invalid classification is reported on its own
+    files = _reported_files(d, n)
+    new = cfcaps.classify(base["criteria"], sorted(set(cls.get("files", [])) | set(files)), cls.get("declared", []))
+    if set(cfcaps.expand(new["categories"])) | set(new["categories"]) <= set(cfcaps.expand(cls["categories"])) | set(cls["categories"]):
+        return []
+    unseen = [f for f in files if f not in cls.get("files", [])]
+    return [f"the Worker's report lists files the classification never saw ({', '.join(unseen[:10])}): with them the "
+            f"task is {'+'.join(new['categories'])}, not {'+'.join(cls['categories'])}; classify with these files, "
+            "resolve again and retry with a Worker of that category"]
+
+
+def _worker_dispatches(d: Path, n: int) -> list[str]:
+    """Attempts 1..n each need a Worker dispatch that cf.py recorded (`cf.py dispatch --role worker`), in runs started by
+    a cf.py that writes its own start event; older runs are not held to it."""
+    log = Path(d).parent / "runs.jsonl"
+    if not log.is_file():
+        return []
+    evs = [e for e in _events(log) if e.get("task_id") == Path(d).name and e.get("source") == "cf"]
+    if not any(e.get("event") == "start" for e in evs):
+        return []
+    have = {e.get("attempt") for e in evs if e.get("event") == "dispatch" and e.get("role") == "worker"}
+    return [f"no Worker dispatch recorded for attempt {k} (`cf.py dispatch --role worker` before the Worker runs): "
+            "a report without a dispatched Worker cannot complete a task" for k in range(1, n + 1) if k not in have]
+
+
 def stage3_errors(d: Path, n: int, packet: dict, verdict: dict, registry=None) -> list[str]:
-    """Completion requires the capability evidence too, as it stood at the Verifier dispatch. Planner skipping removes
-    the Planner bundle, nothing else."""
-    errors = _late_evidence(d, n)
+    """Completion requires the capability evidence too, as it stood at the Verifier dispatch, a cf-recorded Worker
+    dispatch for every attempt and a classification that covers the reported files. Planner skipping removes the
+    Planner bundle, nothing else."""
+    errors = _late_evidence(d, n) + _worker_dispatches(d, n) + _category_growth(d, n)
     try:
         reg = _registry(registry)
         cls = load_classification(d)

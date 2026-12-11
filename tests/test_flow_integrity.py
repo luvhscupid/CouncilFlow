@@ -148,7 +148,10 @@ class RunCase(unittest.TestCase):
         jdump(self.tmp / "facts.json", facts)
         return run("adhd", self.dir, "--facts", self.tmp / "facts.json")
 
-    def report(self, n, **extra):
+    def report(self, n, worker=True, **extra):
+        """The Worker's answer; `worker=False` leaves out `cf.py dispatch --role worker`, as a Lead writing it would."""
+        if worker:
+            run("dispatch", self.dir, "--role", "worker")
         jdump(self.dir / f"report-a{n}.json", {"task_id": "T1", "attempt": n, "status": "done",
                                                "changed_files": ["a.py"], "commands": [], **extra})
 
@@ -230,7 +233,7 @@ class Flow(RunCase):
         self.assertEqual(code, 0, err)
         return data
 
-    def to_verifier(self, criteria=CRITERIA, planner="ran", stage3=True, changed=("a.py",), repo=None):
+    def to_verifier(self, criteria=CRITERIA, planner="ran", stage3=True, changed=("a.py",), repo=None, worker=True):
         """start -> classify -> adhd -> preflight -> (planner bundle) -> packet -> worker bundle -> report ->
         (check) -> (mutate) -> verifier bundle -> dispatch, all through the real commands; returns the nonce."""
         self.start(criteria)
@@ -243,7 +246,7 @@ class Flow(RunCase):
         self.assertEqual(self.packet(criteria, planner)[0], 0)
         if stage3:
             self.assertEqual(self.s3("resolve", self.dir, "--role", "worker")[0], 0)
-        self.report(1, changed_files=list(changed))
+        self.report(1, worker=worker, changed_files=list(changed))
         if stage3:
             self.assertEqual(run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", "unverified")[0], 0)
         if any("command" in c for c in criteria):

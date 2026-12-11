@@ -297,14 +297,49 @@ class CheckpointOne(ExecCase):
 
 class RedTeamFlow(Flow):
     # P6/P8: no Worker was dispatched (the Lead wrote the report) and the report's files are frontend while the
-    # classification came from the Lead's --files: `end verified` must refuse
-    @unittest.expectedFailure
+    # classification came from the Lead's --files: `end verified` must refuse (task 2.5)
     def test_p6_p8_lead_written_report_and_classification_from_lead_files_are_refused(self):
         crit = [{"id": "AC1", "text": "page shows the total"}, {"id": "AC2", "text": "README mentions it"}]
-        nonce = self.to_verifier(crit, changed=("web/App.tsx", "web/styles.css"))
+        self.start(crit)
+        run("classify", self.dir, "--files", "a.py")
+        self.adhd_facts(known_root_cause=True)
+        self.s3("preflight", self.dir)
+        self.s3("resolve", self.dir, "--role", "planner")
+        self.packet(crit, "ran")
+        self.s3("resolve", self.dir, "--role", "worker")
+        self.report(1, worker=False, changed_files=["web/App.tsx", "web/styles.css"])
+        run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", "unverified")
+        self.s3("resolve", self.dir, "--role", "verifier")
+        run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1, "--effective", "unverified")
+        code, out, err = run("dispatch", self.dir)
+        self.assertEqual(code, 2, out)
+        self.assertIn("the Worker's report lists files the classification never saw", err)
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 2, err)
+
+    def test_a_report_without_a_recorded_worker_dispatch_cannot_end_verified(self):
+        crit = [{"id": "AC1", "text": "page shows the total"}, {"id": "AC2", "text": "README mentions it"}]
+        nonce = self.to_verifier(crit, worker=False)
         self.verdict_file(1, nonce=nonce, criteria=crit)
         code, _, err = self.end_verified()
         self.assertEqual(code, 2, err)
+        self.assertIn("no Worker dispatch recorded for attempt 1", err)
+
+    def test_a_worker_whose_files_grow_the_categories_is_refused_at_dispatch(self):
+        crit = [{"id": "AC1", "text": "page shows the total"}, {"id": "AC2", "text": "README mentions it"}]
+        self.start(crit)
+        run("classify", self.dir, "--files", "a.py")
+        self.adhd_facts(known_root_cause=True)
+        self.s3("preflight", self.dir)
+        self.s3("resolve", self.dir, "--role", "planner")
+        self.packet(crit, "ran")
+        self.s3("resolve", self.dir, "--role", "worker")
+        self.report(1, changed_files=["a.py", "web/App.tsx"])
+        run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", "unverified")
+        self.s3("resolve", self.dir, "--role", "verifier")
+        code, _, err = run("dispatch", self.dir)
+        self.assertEqual(code, 2)
+        self.assertIn("web/App.tsx", err)
 
     # P6 (basis): a PASS whose evidence is "looked fine" with no basis must be refused
     def test_p6_pass_without_basis_is_refused(self):
@@ -356,7 +391,8 @@ class RedTeamFlow(Flow):
         self.verdict_file(1, nonce=nonce, criteria=PROSE_CRIT)
         evs = [e for e in cf._events(self.log) if e["event"] in ("start", "dispatch", "verdict")]
         self.assertEqual([(e["event"], e.get("role"), e.get("verdict"), e["source"]) for e in evs],
-                         [("start", None, None, "cf"), ("dispatch", "verifier", None, "cf"), ("verdict", None, "PASS", "cf")])
+                         [("start", None, None, "cf"), ("dispatch", "worker", None, "cf"), ("dispatch", "verifier", None, "cf"),
+                          ("verdict", None, "PASS", "cf")])
         self.assertEqual(self.end_verified()[0], 0)
         self.assertEqual(cf._events(self.log)[-1]["source"], "cf")
 
