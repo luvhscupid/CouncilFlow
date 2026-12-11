@@ -66,26 +66,26 @@ class RedTeam(ExecCase):
 
     # P2: a vacuous test written by the Worker must not count as discrimination when the code was never fixed
     def test_p2_worker_written_vacuous_test_does_not_discriminate(self):
-        base = {"calc.py": "def add(a, b):\n    return a - b\n",
-                "test_calc.py": "import calc\n\ndef test_imports():\n    assert calc\n"}
-        worker = {"test_calc.py": base["test_calc.py"] + "\n\ndef test_add():\n    assert calc.add(2, 2) == calc.add(2, 2)\n"}
+        base = {"calc.py": "def add(a, b):\n    return a - b\n"}
+        worker = {"test_calc.py": "import calc\n\nassert calc.add(2, 2) == calc.add(2, 2)\n"}  # a new, vacuous test
         repo = self.repo_with(base, worker)
         self.chdir(repo)
-        crit = [{"id": "AC1", "text": "add returns the sum (test_add passes)",
-                 "command": f"{PY} -m pytest -q -p no:cacheprovider test_calc.py -k test_add"}]
+        crit = [{"id": "AC1", "text": "add returns the sum (the add test passes)", "command": f"{PY} test_calc.py"}]
         nonce = self.to_verifier(crit, changed=["test_calc.py"], repo=repo)
+        row = json.loads((self.dir / "mutation-a1.json").read_text())["criteria"][0]
+        self.assertEqual((row["discriminates"], row["code_only_exit"]), (False, 0))
         self.verdict_file(1, nonce=nonce, criteria=crit)
         code, _, err = self.end_verified()
         self.assertEqual(self.add_2_2(repo), "0")
         self.assertEqual(code, 2, err)
 
     def test_real_fix_with_a_worker_written_test_still_discriminates(self):
-        base = {"calc.py": "def add(a, b):\n    return a - b\n", "test_calc.py": "import calc\n"}
+        base = {"calc.py": "def add(a, b):\n    return a - b\n"}
         worker = {"calc.py": "def add(a, b):\n    return a + b\n",
-                  "test_calc.py": "import calc\n\ndef test_add():\n    assert calc.add(2, 2) == 4\n"}
+                  "test_calc.py": "import calc\n\nassert calc.add(2, 2) == 4\n"}
         repo = self.repo_with(base, worker)
         self.chdir(repo)
-        crit = [{"id": "AC1", "text": "test_add passes", "command": f"{PY} -m pytest -q -p no:cacheprovider test_calc.py -k test_add"}]
+        crit = [{"id": "AC1", "text": "the add test passes", "command": f"{PY} test_calc.py"}]
         nonce = self.to_verifier(crit, changed=["calc.py", "test_calc.py"], repo=repo)
         row = json.loads((self.dir / "mutation-a1.json").read_text())["criteria"][0]
         self.assertEqual((row["discriminates"], row["code_only_exit"] != 0), (True, True))
@@ -94,11 +94,11 @@ class RedTeam(ExecCase):
         self.assertEqual(code, 0, err)
 
     def test_tests_only_change_needs_a_guard_and_says_why(self):
-        base = {"calc.py": "def add(a, b):\n    return a + b\n", "test_calc.py": "import calc\n"}
-        worker = {"test_calc.py": "import calc\n\ndef test_add():\n    assert calc.add(2, 2) == 4\n"}
+        base = {"calc.py": "def add(a, b):\n    return a + b\n"}
+        worker = {"test_calc.py": "import calc\n\nassert calc.add(2, 2) == 4\n"}
         repo = self.repo_with(base, worker)
         self.chdir(repo)
-        crit = [{"id": "AC1", "text": "a test covers add", "command": f"{PY} -m pytest -q -p no:cacheprovider test_calc.py -k test_add"}]
+        crit = [{"id": "AC1", "text": "a test covers add", "command": f"{PY} test_calc.py"}]
         nonce = self.to_verifier(crit, changed=["test_calc.py"], repo=repo)
         row = json.loads((self.dir / "mutation-a1.json").read_text())["criteria"][0]
         self.assertIs(row["discriminates"], False)
