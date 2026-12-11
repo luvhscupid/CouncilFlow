@@ -169,7 +169,7 @@ class ModuleLayoutTests(unittest.TestCase):
     """Plan 7.3: cf.py is split into layered modules. A module imports, at module level, only cf modules below it, so
     the layers stay a stack; a call upward is a function-local import."""
 
-    ORDER = ["cfmutation", "cfcaps", "cfcore", "cfexec"]  # lowest first; cf.py (the command line) sits on top of all of them
+    ORDER = ["cfmutation", "cfcaps", "cfcore", "cfexec", "cfevidence"]  # lowest first; cf.py (the command line) sits on top of all of them
 
     def module_imports(self, name):
         import ast
