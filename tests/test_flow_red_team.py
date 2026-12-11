@@ -11,7 +11,7 @@ import sys
 import unittest
 
 from test_flow_exec_safety import ADD, IMPORTS, PY, ExecCase
-from test_flow_integrity import Flow, cf, jdump, run
+from test_flow_integrity import PROSE, Flow, cf, jdump, run
 
 PROSE2 = {"id": "AC2", "text": "README mentions add()"}
 PROSE_CRIT = [{"id": "AC1", "text": "page shows the total"}, {"id": "AC2", "text": "README mentions it"}]
@@ -699,3 +699,45 @@ class CheckpointThree(ExecCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SurvivingMutants(Flow):
+    """Plan 7.1 (reviewer B, F7): one test for each gate a hand-made mutant could switch off without a test failing."""
+
+    def test_end_rechecks_the_planner_size_gate(self):
+        # planner-gate.json rewritten to "skipped" (and the Planner bundle removed) before the Verifier is dispatched,
+        # for a prose task the size gate never allowed: only the end-time re-check of the gate refuses it
+        made = self.packet
+
+        def packet_then_fake_a_skip(criteria=PROSE, planner="ran"):
+            out = made(criteria, planner)
+            gate = self.dir / "planner-gate.json"
+            jdump(gate, dict(json.loads(gate.read_text(encoding="utf-8")), skipped=True))
+            (self.dir / "bundle-planner.json").unlink()
+            return out
+        self.packet = packet_then_fake_a_skip
+        nonce = self.to_verifier(PROSE)
+        self.verdict_file(1, nonce=nonce, criteria=PROSE)
+        code, _, err = self.end_verified()
+        self.assertEqual(code, 2, err)
+        self.assertIn("the Planner was skipped but the size gate", err)
+
+    def test_next_refuses_a_packet_that_declares_another_attempt(self):
+        self.packet(PROSE)
+        p = self.dir / "packet-a1.json"
+        jdump(p, dict(json.loads(p.read_text(encoding="utf-8")), attempt=2, prior_failure=[{"criterion": "AC1", "fix": "x"}]))
+        act = self.next()
+        self.assertEqual(act["action"], "fix_invalid")
+        self.assertIn("packet-a1.json declares attempt 2", act["errors"])
+
+    def test_next_refuses_a_retry_packet_without_prior_failure(self):
+        nonce = self.to_verifier(PROSE)
+        self.verdict_file(1, "FAIL", nonce=nonce, criteria=PROSE)
+        self.assertEqual(run("retry", self.dir / "packet-a1.json", self.dir / "verdict-a1.json")[0], 0)
+        p = self.dir / "packet-a2.json"
+        data = json.loads(p.read_text(encoding="utf-8"))
+        del data["prior_failure"]
+        jdump(p, data)
+        act = self.next()
+        self.assertEqual(act["action"], "fix_invalid")
+        self.assertIn("retry packet must carry prior_failure (the failure report)", act["errors"])
