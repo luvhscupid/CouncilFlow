@@ -45,6 +45,27 @@ def lines(events, w=100, h=40, color="none", t=0.0, reduced=False, now=T0 + 40):
     return d.compose(d.reduce_events(events), now, t, w, h, color, reduced)
 
 
+class CfSourceTests(unittest.TestCase):
+    """A run whose start cf.py wrote takes stage state only from cf.py's own events (plan task 2.1)."""
+    CF_START = ev("start", 0, source="cf")
+
+    def test_a_lead_logged_pass_is_claimed_and_moves_nothing(self):
+        s = d.reduce_events([self.CF_START, PASS])
+        self.assertEqual((s.verdicts, s.progress), ([], 0))
+        self.assertTrue(any("claimed verdict" in (t or "") for *_, t in s.feed))
+
+    def test_cf_events_drive_the_stages_and_usage_only_adds_figures(self):
+        evs = [self.CF_START, ev("dispatch", 10, role="worker", attempt=1, source="cf", model="sonnet", effort="high"),
+               ev("usage", 15, role="worker", attempt=1, tokens=500, seconds=12)]
+        s = d.reduce_events(evs)
+        self.assertEqual((s.active, s.tokens_total, s.dispatches["worker"]["tokens"]), ("worker", 500, 500))
+        before = s.progress
+        s = d.reduce_events(evs + [ev("dispatch", 20, role="verifier", attempt=1, source="cf"),
+                                   ev("verdict", 30, verdict="PASS", attempt=1, source="cf")])
+        self.assertEqual((s.verdicts, s.active), ([("PASS", 1)], "lead"))
+        self.assertGreater(s.progress, before)
+
+
 class StateTests(unittest.TestCase):
     def test_empty_and_malformed_never_raise(self):
         for evs in ([], [None, 3, "x", {}, {"task_id": "T", "event": 5}, {"task_id": "T", "event": "dispatch", "role": "bogus"}]):

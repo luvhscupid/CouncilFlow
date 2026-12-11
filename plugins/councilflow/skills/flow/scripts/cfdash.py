@@ -2,7 +2,9 @@
 
   cfdash.py LOG [--once] [--no-color] [--width N] [--height N] [--reduced-motion] [--follow]
 
-LOG is the JSONL written by `cf.py log` (normally .councilflow/v2/runs.jsonl). It follows the latest
+LOG is the JSONL written by cf.py (normally .councilflow/v2/runs.jsonl). In a run whose start event cf.py wrote, stage
+state comes only from events cf.py wrote itself ("source": "cf"); any other dispatch or verdict line is shown as
+claimed, and the Lead's `usage` figures (tokens, seconds) are shown but never move a stage. It follows the latest
 task_id. Only values present in the log are shown as facts. The active role and the progress figure are
 derived from the event order and labelled `inferred`; anything the log does not carry reads `not logged`.
 This file opens files for reading only and never touches the run directory. Standard library only.
@@ -99,23 +101,58 @@ def reduce_events(events, packet_objective=None) -> State:
     tid = ok[-1]["task_id"]
     st.task_id = clean(tid)
     done: set = set()
-    for e in (e for e in ok if e["task_id"] == tid):
+    mine = [e for e in ok if e["task_id"] == tid]
+    # A run started by this version has a cf-written start event: its stage state then comes only from events cf.py
+    # wrote ("source": "cf"); a dispatch or verdict anyone else logged is shown as claimed and changes nothing.
+    # Logs written before cf.py wrote these events (no source on start) keep the old reading.
+    cf_only = any(e["event"] == "start" and e.get("source") == "cf" for e in mine)
+    for e in mine:
         kind, ts = e["event"], _num(e.get("ts"))
         text = None
-        if kind == "start":
+        if cf_only and kind in ("dispatch", "verdict") and e.get("source") != "cf":
+            role, tone = "lead", "warn"
+            text = f"claimed {kind} " + " ".join(clean(str(e.get(k))) for k in ("role", "verdict", "attempt") if e.get(k) is not None)
+            kind = "claimed"
+        if kind == "claimed":
+            pass
+        elif kind == "usage" and e.get("role") in ROLES:
+            # the Lead's own figures (tokens, seconds, model): shown, never a stage
+            role = e["role"]
+            d = dict(st.dispatches.get(role) or {})
+            for k in ("model", "effort"):
+                if e.get(k) is not None:
+                    d[k] = clean(e[k])
+            for k in ("seconds", "tokens"):
+                if _num(e.get(k)) is not None:
+                    d[k] = _num(e.get(k))
+            st.dispatches[role] = d
+            if _num(e.get("tokens")) is not None:
+                st.tokens_total = (st.tokens_total or 0) + int(_num(e.get("tokens")))
+            tone = "info"
+            text = "usage (claimed) " + " ".join(b for b in (
+                f"{int(_num(e.get('tokens')))} tok" if _num(e.get("tokens")) is not None else None,
+                f"{_num(e.get('seconds')):g}s" if _num(e.get("seconds")) is not None else None) if b)
+        elif kind == "start":
             st.start_ts = ts if st.start_ts is None else st.start_ts
             st.active, role, tone, text = "planner", "lead", "info", "task started"
         elif kind == "dispatch" and e.get("role") in ROLES:
             role = e["role"]
             d = {k: (clean(e[k]) if k in ("model", "effort") and e.get(k) is not None else _num(e.get(k)))
                  for k in ("model", "effort", "seconds", "tokens")}
-            st.dispatches[role] = d
+            st.dispatches[role] = {**(st.dispatches.get(role) or {}), **{k: v for k, v in d.items() if v is not None}} \
+                if cf_only else d
+            d = {k: d.get(k) for k in ("model", "effort", "seconds", "tokens")}
             if d["tokens"] is not None:
                 st.tokens_total = (st.tokens_total or 0) + int(d["tokens"])
-            if role in _DISPATCH_STAGE:
-                done.add(_DISPATCH_STAGE[role])
-            if st.outcome is None and role in _NEXT_ACTIVE:
-                st.active = _NEXT_ACTIVE[role]
+            if cf_only:  # cf.py writes the event when the role is dispatched: it is running, the stage before it is done
+                done.update({"worker": {"plan"}, "verifier": {"plan", "work"}}.get(role, set()))
+                if st.outcome is None:
+                    st.active = role
+            else:  # a Lead-logged dispatch came after the role finished
+                if role in _DISPATCH_STAGE:
+                    done.add(_DISPATCH_STAGE[role])
+                if st.outcome is None and role in _NEXT_ACTIVE:
+                    st.active = _NEXT_ACTIVE[role]
             tone = "info"
             bits = [f"{d['model']}/{d['effort']}" if d["model"] and d["effort"] else (d["model"] or d["effort"]),
                     f"{d['seconds']:g}s" if d["seconds"] is not None else None,
@@ -125,7 +162,7 @@ def reduce_events(events, packet_objective=None) -> State:
             v, role = str(e["verdict"]).upper(), "verifier"
             st.verdicts.append((v, e["attempt"] if isinstance(e.get("attempt"), int) else st.attempt))
             if v == "PASS":
-                done.add("verdict")
+                done.update({"verify", "verdict"} if cf_only else {"verdict"})
                 st.active, tone = "lead", "ok"          # lead is reporting
             else:
                 # A FAIL re-opens work+verify: progress is plan + what the CURRENT attempt completes, so it can step back.

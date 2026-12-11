@@ -360,10 +360,10 @@ class RunLogTests(TmpDirCase):
         return self.log.read_text(encoding="utf-8").splitlines()
 
     def test_log_skips_exact_duplicate_ignoring_ts(self):
-        self.assertEqual(run("log", self.log, '{"task_id":"A","event":"verdict","attempt":1,"verdict":"FAIL"}')[0], 0)
-        code, out, _ = run("log", self.log, '{"task_id":"A","event":"verdict","attempt":1,"verdict":"FAIL","ts":5}')
+        self.assertEqual(run("log", self.log, '{"task_id":"A","event":"usage","role":"worker","attempt":1,"tokens":5}')[0], 0)
+        code, out, _ = run("log", self.log, '{"task_id":"A","event":"usage","role":"worker","attempt":1,"tokens":5,"ts":5}')
         self.assertEqual((code, len(self.lines()), "duplicate" in out), (0, 1, True))
-        run("log", self.log, '{"task_id":"A","event":"verdict","attempt":2,"verdict":"FAIL"}')
+        run("log", self.log, '{"task_id":"A","event":"usage","role":"worker","attempt":2,"tokens":5}')
         self.assertEqual(len(self.lines()), 2)
 
     def test_start_and_end_compute_seconds(self):

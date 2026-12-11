@@ -394,6 +394,16 @@ def _append_event(path, event: dict) -> bool:
     return True
 
 
+CF_EVENTS = ("start", "dispatch", "verdict", "end")  # lifecycle events only cf.py writes; `log` refuses them (plan task 2.1)
+
+
+def _cf_event(d: Path, event: dict) -> None:
+    """Append a lifecycle event for run directory d to its runs log (d.parent/runs.jsonl, where `cf.py start` put it)."""
+    log = Path(d).parent / "runs.jsonl"
+    if log.is_file():
+        _append_event(log, {"task_id": Path(d).name, **event, "source": "cf"})
+
+
 def _norm(p) -> str:
     p = str(p).replace("\\", "/")
     while p.startswith("./"):
@@ -1605,7 +1615,27 @@ def issue_dispatch(run_dir, max_attempts: int = 3) -> tuple[dict | None, list[st
         rec["locked_outcome"] = "FAIL"
     with open(p["dispatch"], "x", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps(rec, indent=2) + "\n")
+    _cf_event(d, {"event": "dispatch", "role": "verifier", "attempt": n, "nonce_sha256": _sha(rec["nonce"].encode()),
+                  **{k: v for k, v in _tier(packet, "verifier").items() if k in ("model", "effort")}})
     return rec, []
+
+
+def role_dispatch(run_dir, role: str) -> int:
+    """`cf.py dispatch DIR --role planner|worker`: record in the runs log, with "source": "cf", that the Lead is about to
+    dispatch that role, so the dashboard and `end` read the dispatch from cf.py and not from the Lead's own log line."""
+    d = Path(run_dir)
+    act = next_action(d)
+    want = {"planner": "plan", "worker": "dispatch_worker"}.get(role)
+    if want is None:
+        return _fail(["--role must be planner, worker or verifier"])
+    if act["action"] != want:
+        return _fail([f"cannot record a {role} dispatch now: next action is {act['action']}"] + list(act.get("errors", [])))
+    event = {"event": "dispatch", "role": role, "attempt": act.get("attempt", 0)}
+    if role == "worker":
+        event.update(_tier(_load(_paths(d, act["attempt"])["packet"]), "worker"))
+    _cf_event(d, event)
+    print(json.dumps({"recorded": event}))
+    return 0
 
 
 # ---- Stage 3: classification, preflight, bundles, evidence (rules live in cfcaps and capabilities.json)
@@ -1914,12 +1944,24 @@ def stage3_errors(d: Path, n: int, packet: dict, verdict: dict, registry=None) -
     return errors
 
 
+def _usage(e: dict) -> bool:
+    """An event that carries the Lead's own figures: a `usage` event, or a dispatch logged by the Lead before cf.py
+    wrote dispatch events (no "source")."""
+    return e.get("event") == "usage" or (e.get("event") == "dispatch" and e.get("source") != "cf")
+
+
 def cost(runs, task_id) -> dict:
+    """Token and time figures per role. They are the Lead's own claims (`usage` events), never measured by cf.py."""
     seen: set = set()
     by_role = {r: {"tokens": 0, "seconds": 0} for r in ("planner", "worker", "verifier")}
     warnings = []
-    for e in _events(runs):
-        if e.get("task_id") != task_id or e.get("event") != "dispatch" or _key(e) in seen:
+    events = [e for e in _events(runs) if e.get("task_id") == task_id]
+    claimed = {(e.get("role"), e.get("attempt")) for e in events if _usage(e)}
+    for e in events:
+        if e.get("event") == "dispatch" and e.get("source") == "cf" and (e.get("role"), e.get("attempt")) not in claimed:
+            warnings.append(f"dispatch role={e.get('role')} attempt={e.get('attempt')} has no usage event; excluded from totals")
+    for e in events:
+        if not _usage(e) or _key(e) in seen:
             continue
         seen.add(_key(e))
         r = by_role.setdefault(e.get("role"), {"tokens": 0, "seconds": 0})
@@ -1990,7 +2032,7 @@ def metrics(path) -> dict:
         kind = e.get("event")
         if kind == "verdict":
             t["verdicts"].append(e["verdict"])
-        elif kind == "dispatch" and _key(e) not in seen:  # a re-logged dispatch is not a second one
+        elif _usage(e) and _key(e) not in seen:  # a re-logged dispatch is not a second one
             seen.add(_key(e))
             t["dispatches"].append(e)
         elif kind == "end":
@@ -2105,7 +2147,7 @@ def lessons(runs, root, min_count: int = 2) -> dict:
             where = f"{rel(runs)}:{i}"
             if e.get("event") == "end" and e.get("outcome") == "escalated":
                 escalated.setdefault(str(e.get("task_id")), where)
-            elif e.get("event") == "dispatch" and _key(e) not in seen:
+            elif _usage(e) and _key(e) not in seen:
                 seen.add(_key(e))
                 t = e.get("tokens")
                 if not (isinstance(t, (int, float)) and not isinstance(t, bool) and t > 0):
@@ -2263,8 +2305,10 @@ def main(argv=None) -> int:
             event = json.loads(rest[1])
             if not isinstance(event, dict) or "task_id" not in event or "event" not in event:
                 return _fail(["event needs task_id and event"])
-            if event["event"] in ("start", "end"):
-                return _fail(["start and end events are written only by `cf.py start` and `cf.py end`"])
+            if event["event"] in CF_EVENTS or event.get("source") == "cf":
+                return _fail([f"{event['event']} events are written only by cf.py (start, dispatch, save-json, end) and "
+                              "carry \"source\": \"cf\"; log the Lead's own figures as a `usage` event: "
+                              '{"task_id","event":"usage","role","attempt","model","effort","tokens","seconds","repo_scans"}'])
             if not _append_event(rest[0], event):
                 print(json.dumps({"skipped": "duplicate event"}))
             return 0
@@ -2281,7 +2325,8 @@ def main(argv=None) -> int:
             base, created = write_baseline(d, task, criteria)
             if created and (snap := start_snapshot(Path.cwd())):
                 _write_json(d / "start-snapshot.json", snap)
-            added = _append_event(runs, {"task_id": task, "event": "start", "criteria_sha256": base["criteria_sha256"]})
+            added = _append_event(runs, {"task_id": task, "event": "start", "criteria_sha256": base["criteria_sha256"],
+                                         "source": "cf"})
             print(json.dumps({"task_id": task, "dir": str(d), "runs": str(runs), "criteria_sha256": base["criteria_sha256"],
                               "commands": [{"id": c["id"], "command": c["command"]} for c in base["criteria"] if _has_cmd(c)],
                               "notice": START_NOTICE, **({} if added else {"skipped": "start already logged"})}))
@@ -2299,7 +2344,7 @@ def main(argv=None) -> int:
                 if errors:
                     return _fail(["refusing `end verified`: completion is derived from the run directory, not from a claim"] + errors)
             starts = [e["ts"] for e in _events(runs) if e.get("task_id") == rest[0] and e.get("event") == "start"] if runs.exists() else []
-            event = {"task_id": rest[0], "event": "end", "outcome": outcome, "regressions": []}
+            event = {"task_id": rest[0], "event": "end", "outcome": outcome, "regressions": [], "source": "cf"}
             if evidence:
                 event["evidence"] = evidence
             out = {"task_id": rest[0], "outcome": outcome, "warnings": []}
@@ -2396,6 +2441,8 @@ def main(argv=None) -> int:
         if cmd == "dispatch":
             if not Path(rest[0]).is_dir():
                 return _fail([f"{rest[0]} is not a directory"])
+            if _opt(rest, "--role", "verifier") != "verifier":
+                return role_dispatch(rest[0], _opt(rest, "--role", "verifier"))
             rec, errors = issue_dispatch(rest[0], int(_opt(rest, "--max-attempts", 3)))
             if errors:
                 return _fail(errors)
@@ -2463,6 +2510,8 @@ def main(argv=None) -> int:
                 _ledger_append(dest.parent, {"attempt": int(m.group(1)), "sha256": file_sha(dest), "verdict": _claimed(dest),
                                              "dispatch_nonce_sha256": _sha(str(rec.get("nonce", "")).encode()),
                                              "ts": round(time.time(), 3)})
+                _cf_event(dest.parent, {"event": "verdict", "attempt": int(m.group(1)), "verdict": _claimed(dest),
+                                        "sha256": file_sha(dest)})
             print(json.dumps({"saved": str(dest), "repaired_escapes": fixed != raw}))
             return 0
         if cmd == "capability-report":

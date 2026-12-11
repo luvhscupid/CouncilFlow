@@ -427,12 +427,14 @@ class CompletionGateTests(Flow):
         jdump(self.dir / "packet-a3.json", p)
         self.assertIn("contiguous", " ".join(self.next()["errors"]))
 
-    def test_log_cannot_forge_start_or_end(self):
+    def test_log_cannot_forge_lifecycle_events(self):
         self.start()
-        for ev in ("start", "end"):
+        for ev in ("start", "end", "dispatch", "verdict"):
             code, _, err = run("log", self.log, json.dumps({"task_id": "T1", "event": ev, "outcome": "verified"}))
             self.assertEqual(code, 2)
-            self.assertIn("only by `cf.py start` and `cf.py end`", err)
+            self.assertIn("written only by cf.py", err)
+        code, _, err = run("log", self.log, json.dumps({"task_id": "T1", "event": "usage", "source": "cf"}))
+        self.assertEqual(code, 2)
 
     def test_task_id_cannot_escape_the_runs_directory(self):
         for bad in ("../x", "a/b", "", ".hidden"):

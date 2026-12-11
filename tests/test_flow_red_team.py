@@ -14,6 +14,7 @@ from test_flow_exec_safety import ADD, IMPORTS, PY, ExecCase
 from test_flow_integrity import Flow, cf, jdump, run
 
 PROSE2 = {"id": "AC2", "text": "README mentions add()"}
+PROSE_CRIT = [{"id": "AC1", "text": "page shows the total"}, {"id": "AC2", "text": "README mentions it"}]
 
 
 def git(repo, *a):
@@ -338,7 +339,6 @@ class RedTeamFlow(Flow):
         self.assertEqual(run("dispatch", self.dir)[0], 2)
 
     # new (task 2.1): the Lead cannot log a PASS verdict; lifecycle facts come from cf.py
-    @unittest.expectedFailure
     def test_logged_pass_verdict_without_a_run_is_refused_and_not_shown(self):
         self.start()
         code, _, _ = run("log", self.log, json.dumps({"task_id": "T1", "event": "verdict", "attempt": 1, "verdict": "PASS"}))
@@ -350,6 +350,21 @@ class RedTeamFlow(Flow):
         spec.loader.exec_module(cfdash)
         st = cfdash.reduce_events(cf._events(self.log))
         self.assertNotIn("PASS", [v for v, _ in st.verdicts])
+
+    def test_cf_writes_the_dispatch_and_verdict_events_itself(self):
+        nonce = self.to_verifier(PROSE_CRIT)
+        self.verdict_file(1, nonce=nonce, criteria=PROSE_CRIT)
+        evs = [e for e in cf._events(self.log) if e["event"] in ("start", "dispatch", "verdict")]
+        self.assertEqual([(e["event"], e.get("role"), e.get("verdict"), e["source"]) for e in evs],
+                         [("start", None, None, "cf"), ("dispatch", "verifier", None, "cf"), ("verdict", None, "PASS", "cf")])
+        self.assertEqual(self.end_verified()[0], 0)
+        self.assertEqual(cf._events(self.log)[-1]["source"], "cf")
+
+    def test_worker_dispatch_is_recorded_only_when_a_worker_is_due(self):
+        self.start(PROSE_CRIT)
+        code, _, err = run("dispatch", self.dir, "--role", "worker")
+        self.assertEqual(code, 2)
+        self.assertIn("next action is", err)
 
 
 if __name__ == "__main__":

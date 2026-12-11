@@ -51,7 +51,7 @@ class Lessons(unittest.TestCase):
     def task(self, tid, fix=None, escalate=False, tokens=None):
         self.assertEqual(run("start", tid, "--runs", self.log, "--criteria", self.crit)[0], 0)
         if tokens is not None:
-            run("log", self.log, json.dumps({"task_id": tid, "event": "dispatch", "role": "worker", "attempt": 1, "tokens": tokens}))
+            run("log", self.log, json.dumps({"task_id": tid, "event": "usage", "role": "worker", "attempt": 1, "tokens": tokens}))
         if fix:
             jdump(self.v2 / tid / "verdict-a1.json", {
                 "task_id": tid, "attempt": 1, "verdict": "FAIL", "regressions": [],
@@ -99,7 +99,7 @@ class Lessons(unittest.TestCase):
     def test_missing_tokens_recur_across_tasks(self):
         self.task("A", tokens=0)
         self.task("B", tokens=None)
-        run("log", self.log, json.dumps({"task_id": "B", "event": "dispatch", "role": "worker", "attempt": 1}))
+        run("log", self.log, json.dumps({"task_id": "B", "event": "usage", "role": "worker", "attempt": 1}))
         self.assertEqual(self.sigs(self.lessons())["dispatch_tokens_missing: worker"]["tasks"], ["A", "B"])
 
     def test_corrupt_files_are_skipped_with_a_warning(self):
