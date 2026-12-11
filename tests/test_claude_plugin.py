@@ -163,3 +163,29 @@ class PackageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ModuleLayoutTests(unittest.TestCase):
+    """Plan 7.3: cf.py is split into layered modules. A module imports, at module level, only cf modules below it, so
+    the layers stay a stack; a call upward is a function-local import."""
+
+    ORDER = ["cfmutation", "cfcaps", "cfcore"]  # lowest first; cf.py (the command line) sits on top of all of them
+
+    def module_imports(self, name):
+        import ast
+        tree = ast.parse((PLUGIN / "skills/flow/scripts" / f"{name}.py").read_text(encoding="utf-8"))
+        out = set()
+        for node in tree.body:  # module level only
+            if isinstance(node, ast.Import):
+                out |= {a.name for a in node.names}
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                out.add(node.module)
+        return {m for m in out if m.startswith("cf")}
+
+    def test_each_module_imports_only_lower_layers(self):
+        for i, name in enumerate(self.ORDER):
+            with self.subTest(module=name):
+                self.assertLessEqual(self.module_imports(name), set(self.ORDER[:i]))
+
+    def test_cf_imports_every_layer(self):
+        self.assertLessEqual(set(self.ORDER) - {"cfmutation"}, self.module_imports("cf"))
