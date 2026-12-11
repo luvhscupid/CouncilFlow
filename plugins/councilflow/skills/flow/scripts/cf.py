@@ -1,9 +1,10 @@
 """CouncilFlow 2.1 helper: build packets, drive the run, check handoffs, log runs. Standard library only.
 
-  cf.py start TASK_ID --runs RUNS.jsonl --criteria FILE   pin the criteria (baseline.json + hash in the log), create the run dir
+  cf.py start TASK_ID --runs RUNS.jsonl --criteria FILE [--max-attempts N]   pin the criteria and the attempt limit (default 3)
+                                                     (baseline.json + hash in the log), create the run dir
   cf.py packet DRAFT --task-id ID --dir RUNDIR       Planner draft -> RUNDIR/packet-a1.json (+ risks.json)
-  cf.py next RUNDIR [--max-attempts N]               read-only: the one next action for the Lead
-  cf.py retry PACKET VERDICT_OR_REPORT [--max-attempts N] [--note TEXT]   write packet-a<N+1>.json
+  cf.py next RUNDIR                                  the one next action for the Lead
+  cf.py retry PACKET VERDICT_OR_REPORT [--note TEXT]   write packet-a<N+1>.json (refused past the pinned limit)
   cf.py check RUNDIR                                 run every criterion `command` on the real tree (mixed packets too), write
                                                      check-a<N>.json (a command check, NOT a verdict); a FAIL blocks every PASS
   cf.py mutate RUNDIR [--repo ROOT] [--base REF]     run each criterion `command` on a copy (control), then again with the changed files
@@ -29,7 +30,7 @@
   cf.py route "<planner route tags>"                 Worker floor + Verifier tier (semantic router)
   cf.py check-packet PACKET [--original FIRST]       Lead -> Worker packet; retries keep criteria identical
   cf.py check-report PACKET REPORT                   Worker -> Verifier report
-  cf.py check-verdict PACKET VERDICT [--max-attempts N]   Verifier -> Lead; prints next: done|retry|escalate
+  cf.py check-verdict PACKET VERDICT                 Verifier -> Lead; prints next: done|retry|escalate
   cf.py log RUNS.jsonl '<event json>'                append one run event (exact duplicates are skipped)
   cf.py metrics RUNS.jsonl                           cost/time per verified result and pass rates
   cf.py lessons [--runs RUNS.jsonl] [--dir RUNS_DIR] [--out FILE] [--min-count N]   optional, read-only: recurring failure
@@ -252,8 +253,12 @@ def _text(v) -> bool:
     return isinstance(v, str) and bool(v.strip())
 
 
-def check_verdict(packet: dict, verdict: dict, max_attempts: int = 3) -> tuple[list[str], str]:
-    """Structural check only: it cannot tell who wrote the verdict. See check_independent_verdict for the gate."""
+MAX_ATTEMPTS = 3  # the default; a run pins its own at `cf.py start --max-attempts N` (plan task 2.2)
+
+
+def check_verdict(packet: dict, verdict: dict, limit: int = MAX_ATTEMPTS) -> tuple[list[str], str]:
+    """Structural check only: it cannot tell who wrote the verdict. See check_independent_verdict for the gate, which
+    passes the limit pinned in the run's baseline.json; `limit` here defaults to 3 only for standalone checks."""
     if not isinstance(verdict, dict):
         return ["verdict must be a JSON object"], "invalid"
     errors = []
@@ -315,7 +320,7 @@ def check_verdict(packet: dict, verdict: dict, max_attempts: int = 3) -> tuple[l
         return errors, "invalid"
     if v == "PASS":
         return [], "done"
-    return [], "retry" if packet.get("attempt", 1) < max_attempts else "escalate"
+    return [], "retry" if packet.get("attempt", 1) < limit else "escalate"
 
 
 def _opt(rest, name, *default):
@@ -462,15 +467,24 @@ def _paths(d: Path, n: int) -> dict:
 # ---- baseline: the criteria pinned at `start`
 # shortcut: baseline.json and the hash in the runs log sit in files any process with write access can edit together;
 # upgrade to a signature or a store outside the agents' write reach if that threat matters.
-def write_baseline(d: Path, task_id: str, criteria) -> tuple[dict, bool]:
+def max_attempts(base: dict) -> int:
+    """The attempt limit pinned in baseline.json at start (3 for a baseline written before the pin existed)."""
+    n = base.get("max_attempts", MAX_ATTEMPTS)
+    return n if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 10 else MAX_ATTEMPTS
+
+
+def write_baseline(d: Path, task_id: str, criteria, attempts: int = MAX_ATTEMPTS) -> tuple[dict, bool]:
     pinned = pin_criteria(criteria)
     base = {"schema": "cf-baseline-1", "task_id": task_id, "criteria": pinned,
-            "criteria_sha256": _sha(canonical_criteria(pinned))}
+            "criteria_sha256": _sha(canonical_criteria(pinned)), "max_attempts": attempts}
     f = d / "baseline.json"
     if f.exists():
-        if _load(f) != base:
+        old = _load(f)
+        if {k: v for k, v in old.items() if k != "max_attempts"} != {k: v for k, v in base.items() if k != "max_attempts"}:
             raise ValueError("baseline already pinned with different criteria; criteria are fixed for the task")
-        return base, False
+        if max_attempts(old) != attempts:
+            raise ValueError(f"baseline already pinned with max_attempts {max_attempts(old)}; the limit is fixed at start")
+        return old, False
     d.mkdir(parents=True, exist_ok=True)
     with open(f, "x", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps(base, indent=2, ensure_ascii=False) + "\n")
@@ -495,6 +509,10 @@ def load_baseline(d: Path, log: Path | None = None) -> dict:
             raise ValueError("the runs log has no pinned start event for this task")
         if any(p != base["criteria_sha256"] for p in pins):
             raise ValueError("baseline.json does not match the criteria hash the runs log recorded at start")
+        limits = [e["max_attempts"] for e in _events(log) if e.get("task_id") == base["task_id"]
+                  and e.get("event") == "start" and "max_attempts" in e]
+        if any(m != max_attempts(base) for m in limits):
+            raise ValueError("baseline.json does not match the max_attempts the runs log recorded at start")
     return base
 
 
@@ -541,14 +559,14 @@ def validate_mutation(d: Path, n: int, packet: dict) -> list[str]:
     return mutation_evidence(d, n, packet).errors
 
 
-def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_attempts: int = 3) -> tuple[list[str], str]:
+def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict) -> tuple[list[str], str]:
     """check_verdict plus provenance: the verdict must answer this attempt's recorded Verifier dispatch.
 
     This proves the verdict is bound to the exact packet/report/check files and was produced by a holder of the
     dispatch nonce. It does not prove an independent model wrote it (the nonce is readable by anyone who can read
     the run directory); see docs/councilflow-2.0.md, Trust boundaries.
     """
-    errors, nxt = check_verdict(packet, verdict, max_attempts)
+    errors, nxt = check_verdict(packet, verdict, max_attempts(load_baseline(d)))
     paths = _paths(d, n)
     rec0 = _load_or_empty(paths["dispatch"])
     if rec0.get("verdict_schema") == VERDICT_SCHEMA and isinstance(verdict, dict) and isinstance(verdict.get("criteria"), list):
@@ -642,7 +660,7 @@ def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict, max_
     return errors, ("invalid" if errors else nxt)
 
 
-def evaluate_attempt(d: Path, k: int, base: dict, max_attempts: int) -> dict:
+def evaluate_attempt(d: Path, k: int, base: dict) -> dict:
     """The Lead's next action for attempt k, derived only from the files in the run directory."""
     p = _paths(d, k)
     cur = p["packet"]
@@ -705,13 +723,13 @@ def evaluate_attempt(d: Path, k: int, base: dict, max_attempts: int) -> dict:
                         "mutation": str(p["mutation"]) if any_command(packet) else None, **_tier(packet, "verifier")}
             cur = p["verdict"]
             _note_fail(d, k)
-            errors, nxt = check_independent_verdict(d, k, packet, _load(p["verdict"]), max_attempts)
+            errors, nxt = check_independent_verdict(d, k, packet, _load(p["verdict"]))
             if errors:
                 return bad(p["verdict"], errors)
             if nxt == "done":
                 return {"action": "done", "attempt": k}
             fail_source = p["verdict"]
-        nxt = "retry" if k < max_attempts else "escalate"
+        nxt = "retry" if k < max_attempts(base) else "escalate"
         if nxt == "retry":
             return {"action": "retry", "packet": str(p["packet"]), "verdict": str(fail_source),
                     "command": f"cf.py retry {p['packet']} {fail_source}"}
@@ -720,7 +738,7 @@ def evaluate_attempt(d: Path, k: int, base: dict, max_attempts: int) -> dict:
         return bad(cur, [str(exc)])
 
 
-def next_action(run_dir, max_attempts: int = 3) -> dict:
+def next_action(run_dir) -> dict:
     """Derive the Lead's single next action from the files in run_dir. Its only write: a verdict file that claims FAIL
     and is not yet in verdicts.jsonl is recorded there, so it cannot be deleted unseen."""
     d = Path(run_dir)
@@ -736,13 +754,16 @@ def next_action(run_dir, max_attempts: int = 3) -> dict:
             return {"action": "fix_invalid", "file": str(_paths(d, k)["packet"]),
                     "errors": [f"attempts must be contiguous: packet-a{k}.json is missing but packet-a{n}.json exists"]}
     for k in range(1, n):
-        act = evaluate_attempt(d, k, base, max_attempts)
+        act = evaluate_attempt(d, k, base)
         if act["action"] == "fix_invalid":
             return act
         if act["action"] not in ("retry", "blocked"):
             return {"action": "fix_invalid", "file": str(_paths(d, n)["packet"]),
                     "errors": [f"packet-a{n}.json exists but attempt {k} was never failed (state: {act['action']})"]}
-    return evaluate_attempt(d, n, base, max_attempts)
+    if n > max_attempts(base):
+        return {"action": "fix_invalid", "file": str(_paths(d, n)["packet"]),
+                "errors": [f"packet-a{n}.json is past the {max_attempts(base)} attempts pinned at `cf.py start`"]}
+    return evaluate_attempt(d, n, base)
 
 
 # ---- capability evidence: four separate states per role and capability, read from files that already exist
@@ -907,14 +928,14 @@ def capability_summary(report: dict) -> dict:
     return out
 
 
-def verify_completion(d: Path, runs: Path | None = None, max_attempts: int = 3, registry=None) -> tuple[list[str], dict]:
+def verify_completion(d: Path, runs: Path | None = None, registry=None) -> tuple[list[str], dict]:
     """Everything `end verified` requires, derived from the run directory alone. Returns (errors, evidence)."""
     d = Path(d)
     try:
         load_baseline(d, runs)
     except (OSError, ValueError) as exc:
         return [str(exc)], {}
-    act = next_action(d, max_attempts)
+    act = next_action(d)
     if act["action"] != "done":
         return [f"the run is not complete: next action is {act['action']}"] + list(act.get("errors", [])), {}
     n = act["attempt"]
@@ -1569,16 +1590,16 @@ def _set_aside(d: Path, src: Path, kind: str, n: int) -> Path:
     return dest
 
 
-def issue_dispatch(run_dir, max_attempts: int = 3) -> tuple[dict | None, list[str]]:
+def issue_dispatch(run_dir) -> tuple[dict | None, list[str]]:
     d = Path(run_dir)
-    act = next_action(d, max_attempts)
+    act = next_action(d)
     n = _latest(d)
     claimed = None
     if act["action"] == "fix_invalid" and n and act.get("file") == str(_paths(d, n)["verdict"]):
         # an invalid verdict is kept as evidence and re-dispatched; a valid FAIL or PASS can never be re-rolled
         claimed = _claimed(_paths(d, n)["verdict"])
         _set_aside(d, _paths(d, n)["verdict"], "verdict", n)
-        act = next_action(d, max_attempts)
+        act = next_action(d)
     if act["action"] != "dispatch_verifier":
         return None, [f"cannot record a Verifier dispatch now: next action is {act['action']}"] + list(act.get("errors", []))
     n = act["attempt"]
@@ -2272,6 +2293,8 @@ def main(argv=None) -> int:
         print(__doc__)
         return 0
     cmd, rest = a[0], a[1:]
+    if "--max-attempts" in rest and cmd != "start":
+        return _fail(["--max-attempts is pinned once, at `cf.py start`; every later command reads it from baseline.json"])
     try:
         if cmd == "route":
             engine = _opt(rest, "--engine", "aurelio")
@@ -2295,7 +2318,8 @@ def main(argv=None) -> int:
             print(json.dumps({"valid": True, "warnings": report_warnings(packet, report)}))
             return 0
         if cmd == "check-verdict":
-            n = int(_opt(rest, "--max-attempts", 3))
+            run_dir = Path(rest[0]).parent
+            n = max_attempts(_load(run_dir / "baseline.json")) if (run_dir / "baseline.json").is_file() else MAX_ATTEMPTS
             errors, nxt = check_verdict(_load(rest[0]), _load(rest[1]), n)
             if errors:
                 return _fail(errors)
@@ -2322,11 +2346,14 @@ def main(argv=None) -> int:
             if runs.parent.parent.name == ".councilflow" and not ignore.exists():  # never "*" in any other directory
                 runs.parent.mkdir(parents=True, exist_ok=True)
                 ignore.write_text("*\n", encoding="utf-8", newline="\n")
-            base, created = write_baseline(d, task, criteria)
+            raw = _opt(rest, "--max-attempts", str(MAX_ATTEMPTS))
+            if not re.fullmatch(r"[1-9]|10", str(raw)):
+                return _fail(["--max-attempts must be a whole number from 1 to 10"])
+            base, created = write_baseline(d, task, criteria, int(raw))
             if created and (snap := start_snapshot(Path.cwd())):
                 _write_json(d / "start-snapshot.json", snap)
             added = _append_event(runs, {"task_id": task, "event": "start", "criteria_sha256": base["criteria_sha256"],
-                                         "source": "cf"})
+                                         "max_attempts": max_attempts(base), "source": "cf"})
             print(json.dumps({"task_id": task, "dir": str(d), "runs": str(runs), "criteria_sha256": base["criteria_sha256"],
                               "commands": [{"id": c["id"], "command": c["command"]} for c in base["criteria"] if _has_cmd(c)],
                               "notice": START_NOTICE, **({} if added else {"skipped": "start already logged"})}))
@@ -2339,8 +2366,7 @@ def main(argv=None) -> int:
                 return _fail(["task id must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}"])
             evidence = None
             if outcome == "verified":
-                errors, evidence = verify_completion(runs.parent / rest[0], runs, int(_opt(rest, "--max-attempts", 3)),
-                                                     _opt(rest, "--registry", None))
+                errors, evidence = verify_completion(runs.parent / rest[0], runs, _opt(rest, "--registry", None))
                 if errors:
                     return _fail(["refusing `end verified`: completion is derived from the run directory, not from a claim"] + errors)
             starts = [e["ts"] for e in _events(runs) if e.get("task_id") == rest[0] and e.get("event") == "start"] if runs.exists() else []
@@ -2399,8 +2425,8 @@ def main(argv=None) -> int:
         if cmd == "retry":
             pf, packet = Path(rest[0]), _load(rest[0])
             d, second_path = pf.parent, Path(rest[1])
-            limit = int(_opt(rest, "--max-attempts", 3))
             base = load_baseline(d)
+            limit = max_attempts(base)
             errors = check_packet(packet, baseline=base)
             n = packet.get("attempt")
             if not errors and (pf.name != f"packet-a{n}.json" or n != _latest(d)):
@@ -2416,7 +2442,7 @@ def main(argv=None) -> int:
                 elif second_path.resolve() == p["check"].resolve():
                     errors = ["a command check is not a retry source: the Verifier must confirm the failure first (cf.py next)"]
                 elif second_path.resolve() == p["verdict"].resolve():  # a FAIL verdict from the recorded Verifier dispatch
-                    errors, nxt = check_independent_verdict(d, n, packet, second, limit)
+                    errors, nxt = check_independent_verdict(d, n, packet, second)
                     failure = second.get("corrections")
                     if nxt == "done":
                         errors = ["verdict is PASS; nothing to retry"]
@@ -2426,7 +2452,8 @@ def main(argv=None) -> int:
                 return _fail(errors)
             if nxt == "escalate":
                 print(json.dumps({"next": "escalate"}))
-                return 2
+                return _fail([f"attempt {n} was the last of the {limit} attempts pinned at `cf.py start`; no retry: "
+                              f"end the task with `cf.py end {packet['task_id']} escalated`"])
             new = copy.deepcopy(packet)
             new.update(attempt=packet["attempt"] + 1, prior_failure=failure)
             if _opt(rest, "--note", ""):
@@ -2443,7 +2470,7 @@ def main(argv=None) -> int:
                 return _fail([f"{rest[0]} is not a directory"])
             if _opt(rest, "--role", "verifier") != "verifier":
                 return role_dispatch(rest[0], _opt(rest, "--role", "verifier"))
-            rec, errors = issue_dispatch(rest[0], int(_opt(rest, "--max-attempts", 3)))
+            rec, errors = issue_dispatch(rest[0])
             if errors:
                 return _fail(errors)
             print(json.dumps({"dispatch_file": str(_paths(Path(rest[0]), rec["attempt"])["dispatch"]), "attempt": rec["attempt"],
@@ -2461,7 +2488,7 @@ def main(argv=None) -> int:
         if cmd == "next":
             if not Path(rest[0]).is_dir():
                 return _fail([f"{rest[0]} is not a directory"])
-            print(json.dumps(next_action(rest[0], int(_opt(rest, "--max-attempts", 3)))))
+            print(json.dumps(next_action(rest[0])))
             return 0
         if cmd == "classify":
             rec = classify_run(Path(rest[0]), _multi(rest, "--files"), _multi(rest, "--declare"))

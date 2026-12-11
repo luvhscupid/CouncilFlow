@@ -367,5 +367,61 @@ class RedTeamFlow(Flow):
         self.assertIn("next action is", err)
 
 
+
+class MaxAttempts(Flow):
+    """Task 2.2 (maintainer probe probe_maxattempts.py): the attempt limit is pinned once, at start."""
+
+    def start(self, criteria=None, task="T1", attempts=None):
+        from test_flow_integrity import CRITERIA
+        crit = self.tmp / "criteria.json"
+        jdump(crit, criteria or CRITERIA)
+        extra = ["--max-attempts", attempts] if attempts is not None else []
+        code, out, err = run("start", task, "--runs", self.log, "--criteria", crit, *extra)
+        self.assertEqual(code, 0, err)
+        return json.loads(out)
+
+    def attempt(self, n):
+        self.assertEqual(self.s3("resolve", self.dir, "--role", "worker")[0], 0)
+        self.report(n)
+        run("model-evidence", self.dir, "--role", "worker", "--attempt", n, "--effective", "unverified")
+        self.assertEqual(run("check", self.dir)[0], 0)
+        self.mutate()
+        self.s3("resolve", self.dir, "--role", "verifier")
+        code, out, err = run("dispatch", self.dir)
+        self.assertEqual(code, 0, err)
+        return json.loads(out)["nonce"]
+
+    def test_a_run_started_with_four_attempts_reaches_the_fourth_and_stops_there(self):
+        orig = self.start
+        self.start = lambda criteria=None, task="T1": orig(criteria, task, attempts=4)
+        nonce = self.to_verifier()
+        for n in (1, 2, 3):
+            if n > 1:
+                nonce = self.attempt(n)
+            self.verdict_file(n, "FAIL", nonce=nonce)
+            code, _, err = run("retry", self.dir / f"packet-a{n}.json", self.dir / f"verdict-a{n}.json")
+            self.assertEqual(code, 0, err)
+        self.assertEqual(self.next()["action"], "dispatch_worker")
+        nonce = self.attempt(4)
+        self.verdict_file(4, "FAIL", nonce=nonce)
+        self.assertEqual(self.next()["action"], "escalate")
+        code, _, err = run("retry", self.dir / "packet-a4.json", self.dir / "verdict-a4.json")
+        self.assertEqual(code, 2)
+        self.assertIn("last of the 4 attempts pinned at `cf.py start`", err)
+
+    def test_the_flag_is_refused_after_start_and_the_pin_cannot_change(self):
+        self.start(attempts=2)
+        for args in (("next", self.dir), ("dispatch", self.dir), ("retry", "x", "y")):
+            code, _, err = run(*args, "--max-attempts", 9)
+            self.assertEqual(code, 2)
+            self.assertIn("pinned once, at `cf.py start`", err)
+        code, _, err = run("start", "T1", "--runs", self.log, "--criteria", self.tmp / "criteria.json", "--max-attempts", 5)
+        self.assertEqual(code, 2)
+        base = json.loads((self.dir / "baseline.json").read_text())
+        base["max_attempts"] = 9
+        jdump(self.dir / "baseline.json", base)
+        self.assertIn("max_attempts the runs log recorded", " ".join(self.next()["errors"]))
+
+
 if __name__ == "__main__":
     unittest.main()
