@@ -365,16 +365,16 @@ class BundleTests(CapCase):
         self.assertEqual(self.end_verified()[0], 0)
         for role in ("worker", "verifier"):
             f = self.dir / f"bundle-{role}-a1.json"
-            keep = f.read_text(encoding="utf-8")
+            keep = f.read_bytes()  # bytes: the dispatch record pins its sha256, and write_text would add \r on Windows
             f.unlink()
             code, _, err = self.end_verified()
             self.assertEqual(code, 2)
             self.assertIn(f"no bundle-{role}-a1.json", err)
-            f.write_text(keep, encoding="utf-8")
+            f.write_bytes(keep)
             b = jload(f)
             jdump(f, dict(b, blocked=True))
             self.assertEqual(self.end_verified()[0], 2)
-            f.write_text(keep, encoding="utf-8")
+            f.write_bytes(keep)
         self.assertEqual(self.end_verified()[0], 0)
 
     def test_planner_skip_is_refused_unless_the_size_gate_holds(self):
