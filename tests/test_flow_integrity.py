@@ -206,7 +206,8 @@ class ReproductionTests(RunCase):
 class Flow(RunCase):
     """Drive a real run through the cf.py commands only; hand-written files appear only where a test attacks them."""
 
-    def verdict_file(self, n, v="PASS", nonce=None, criteria=CRITERIA, meaningful=True, assess=True, **extra):
+    def verdict_file(self, n, v="PASS", nonce=None, criteria=CRITERIA, meaningful=True, assess=True, edit=None, **extra):
+        """Save a Verifier answer through `cf.py save-json`; `edit(data)` changes it first (a FAIL is never rewritten later)."""
         data = self.hand_verdict(n, v, criteria, **extra)
         data["nonce"] = nonce
         if assess:
@@ -218,7 +219,15 @@ class Flow(RunCase):
                 for a in data["command_assessments"]:
                     a.update(regression_guard=True, reason="no git repository, so the mutation check could not run; "
                                                            "the command guards the criterion")
-        jdump(self.dir / f"verdict-a{n}.json", data)
+        if edit:
+            edit(data)
+        dest = self.dir / f"verdict-a{n}.json"
+        if dest.exists():  # hand_verdict wrote it; the Lead's real path is save-json, which records it in the ledger
+            dest.unlink()
+        src = self.tmp / f"verifier-answer-a{n}.txt"
+        jdump(src, data)
+        code, _, err = run("save-json", src, dest)
+        self.assertEqual(code, 0, err)
         return data
 
     def to_verifier(self, criteria=CRITERIA, planner="ran", stage3=True, changed=("a.py",), repo=None):
@@ -596,10 +605,10 @@ class CommandOnlyGateTests(Flow):
 
     def test_verifier_rejecting_meaningless_evidence_yields_a_retry_not_completion(self):
         nonce = self.to_verifier(self.MEANINGLESS)
-        data = self.verdict_file(1, "FAIL", nonce=nonce, criteria=self.MEANINGLESS, meaningful=False)
-        for r in data["criteria"]:
-            r["result"] = "unverified"
-        jdump(self.dir / "verdict-a1.json", data)
+        def unverified(data):
+            for r in data["criteria"]:
+                r["result"] = "unverified"
+        self.verdict_file(1, "FAIL", nonce=nonce, criteria=self.MEANINGLESS, meaningful=False, edit=unverified)
         self.assertEqual(self.next()["action"], "retry")
         self.assertEqual(self.end_verified()[0], 2)
 

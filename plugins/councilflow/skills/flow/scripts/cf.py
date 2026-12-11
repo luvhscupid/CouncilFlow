@@ -672,6 +672,10 @@ def evaluate_attempt(d: Path, k: int, base: dict, max_attempts: int) -> dict:
             if errors:
                 return bad(p["mutation"], errors)
         if fail_source is None:
+            erased = _erased_fails(d, k)
+            if erased:
+                return bad(p["verdict"], [f"a FAIL verdict saved for attempt {k} (verdicts.jsonl, sha256 {erased[0][:12]}) is "
+                                          "missing: a FAIL cannot be deleted or overwritten; restore it, then retry"])
             if not p["verdict"].exists():
                 risks = d / "risks.json"
                 return {"action": "dispatch_verifier", "attempt": k, "packet": str(p["packet"]), "report": str(p["report"]),
@@ -1422,9 +1426,44 @@ def _load_or_empty(path) -> dict:
 
 
 def _claimed(path):
-    """The `verdict` value a role file claims, or None; never raises (an unparseable file claims nothing)."""
+    """The `verdict` value a role file claims, stripped and upper-cased (so "fail " counts as FAIL), or None; never raises
+    (an unparseable file claims nothing)."""
     v = _load_or_empty(path).get("verdict")
-    return v if isinstance(v, str) else None
+    return v.strip().upper() if isinstance(v, str) else None
+
+
+LEDGER = "verdicts.jsonl"  # append-only record of every verdict file `cf.py save-json` wrote (plan task 1.4)
+
+
+def _ledger_append(d: Path, entry: dict) -> None:
+    f = Path(d) / LEDGER
+    with _locked(f):
+        with open(f, "a", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(entry, sort_keys=True) + "\n")
+
+
+def _ledger(d: Path) -> list[dict]:
+    try:
+        lines = (Path(d) / LEDGER).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and isinstance(e.get("attempt"), int) and isinstance(e.get("sha256"), str):
+            out.append(e)
+    return out
+
+
+def _erased_fails(d: Path, n: int) -> list[str]:
+    """FAIL verdicts the ledger recorded for attempt n whose file is neither verdict-a<n>.json nor kept in rejected/."""
+    p = _paths(d, n)["verdict"]
+    kept = {file_sha(f) for f in [p, *_rejected(d, n, "verdict")] if f.is_file()}
+    return [e["sha256"] for e in _ledger(d) if e["attempt"] == n and str(e.get("verdict", "")).strip().upper() == "FAIL"
+            and e["sha256"] not in kept]
 
 
 def _rejected(d: Path, n: int, kind: str) -> list[Path]:
@@ -2327,6 +2366,11 @@ def main(argv=None) -> int:
             if not isinstance(data, dict):
                 return _fail(["the JSON must be an object"])
             _write_json(dest, data)
+            if (m := re.fullmatch(r"verdict-a(\d+)\.json", dest.name)):  # every saved verdict goes in the ledger, FAIL or not
+                rec = _load_or_empty(dest.parent / f"dispatch-a{m.group(1)}.json")
+                _ledger_append(dest.parent, {"attempt": int(m.group(1)), "sha256": file_sha(dest), "verdict": _claimed(dest),
+                                             "dispatch_nonce_sha256": _sha(str(rec.get("nonce", "")).encode()),
+                                             "ts": round(time.time(), 3)})
             print(json.dumps({"saved": str(dest), "repaired_escapes": fixed != raw}))
             return 0
         if cmd == "capability-report":

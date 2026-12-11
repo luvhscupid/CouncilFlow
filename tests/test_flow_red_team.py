@@ -118,22 +118,22 @@ class RedTeam(ExecCase):
         self.assertEqual([f for f in no if cf._is_test_file(f)], [])
 
     # P3: a valid FAIL cannot be re-rolled into a PASS by deleting the verdict file
-    @unittest.expectedFailure
     def test_p3_deleted_fail_verdict_cannot_be_rerolled(self):
         nonce = self.to_verifier()
         self.verdict_file(1, "FAIL", nonce=nonce)
         (self.dir / "verdict-a1.json").unlink()
+        act = self.next()
+        self.assertEqual(act["action"], "fix_invalid")
+        self.assertIn("a FAIL cannot be deleted or overwritten", " ".join(act["errors"]))
+        self.assertEqual(run("dispatch", self.dir)[0], 2)  # no fresh dispatch can paper over it
         self.verdict_file(1, "PASS", nonce=nonce)
         code, _, err = self.end_verified()
         self.assertEqual(code, 2, err)
 
     # P3b: an invalid verdict that spells fail in lowercase still locks the attempt to FAIL
-    @unittest.expectedFailure
     def test_p3b_lowercase_fail_locks_the_attempt(self):
         nonce = self.to_verifier()
-        v = self.verdict_file(1, "FAIL", nonce=nonce)
-        v["verdict"] = "fail"
-        jdump(self.dir / "verdict-a1.json", v)
+        self.verdict_file(1, "FAIL", nonce=nonce, edit=lambda v: v.update(verdict="fail"))  # invalid: not upper case
         code, out, err = run("dispatch", self.dir)
         self.assertEqual(code, 0, err)
         self.verdict_file(1, "PASS", nonce=json.loads(out)["nonce"])
