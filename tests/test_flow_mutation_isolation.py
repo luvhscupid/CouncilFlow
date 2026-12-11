@@ -59,7 +59,7 @@ class FreshCopyTests(ExecCase):
             return str(made[-1])
         crit = [ADD, {"id": "F1", "text": "fails", "command": f"{PY} -c \"import sys; sys.exit(3)\""},
                 {"id": "S1", "text": "hangs", "command": f"{PY} -c \"import time; time.sleep(30)\""}]
-        with mock.patch.object(cf.tempfile, "mkdtemp", side_effect=spy), mock.patch.object(cf, "EXEC_TIMEOUT", 3):
+        with mock.patch.object(cf.tempfile, "mkdtemp", side_effect=spy), mock.patch.object(cf.cfexec, "EXEC_TIMEOUT", 3):
             res = cf.mutation_probe(self.git_repo(), "HEAD", ["calc.py"], crit)
         self.assertEqual([r["discriminates"] for r in res["criteria"]], [True, None, None])
         self.assertEqual(len(made), 4)  # AC1 control + reverted, F1 control, S1 control

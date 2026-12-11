@@ -33,7 +33,7 @@ class InconclusiveGateTests(ExecCase):
         repo = self.git_repo()
         self.chdir(repo)
         crit = [ADD, HANGS_AFTER_REVERT]
-        with mock.patch.object(cf, "EXEC_TIMEOUT", 5):
+        with mock.patch.object(cf.cfexec, "EXEC_TIMEOUT", 5):
             nonce = self.to_verifier(crit, changed=["calc.py"], repo=repo)
         row = self.mutation()["AC3"]
         self.assertEqual((row["control_exit"], row["baseline_exit"], row["discriminates"], row["needs_guard"]), (0, None, None, True))

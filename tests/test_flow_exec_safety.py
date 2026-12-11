@@ -108,7 +108,7 @@ class LifecycleTests(ExecCase):
         self.assertEqual(self.packet(crit)[0], 0)
         self.report(1)
         start = time.monotonic()
-        with mock.patch.object(cf, "EXEC_TIMEOUT", 5):
+        with mock.patch.object(cf.cfexec, "EXEC_TIMEOUT", 5):
             code, out, err = run("check", self.dir)
         self.assertEqual(code, 0, err)
         self.assertLess(time.monotonic() - start, 40)
@@ -121,7 +121,7 @@ class LifecycleTests(ExecCase):
     def test_lifecycle_mutation_timeout_kills_the_process_tree_and_never_discriminates(self):
         repo = self.git_repo()
         cmd, pidfile = self.controller()
-        with mock.patch.object(cf, "EXEC_TIMEOUT", 5):
+        with mock.patch.object(cf.cfexec, "EXEC_TIMEOUT", 5):
             res = cf.mutation_probe(repo, "HEAD", ["calc.py"], [{"id": "AC9", "text": "hangs", "command": cmd}])
         self.assertEqual(res["status"], "ran")
         row = res["criteria"][0]
@@ -297,7 +297,7 @@ class MutationExecTests(ExecCase):
 
     def test_copy_failures_are_inconclusive_rows_that_need_a_guard(self):
         repo = self.git_repo()
-        real = cf._copy_into
+        real = cf.cfexec._copy_into
         for fail_on, where in ((1, "control copy"), (2, "reverted copy")):
             calls = []
 
@@ -306,7 +306,7 @@ class MutationExecTests(ExecCase):
                 if len(calls) == fail_on:
                     raise OSError("disk full")
                 return real(*a, **kw)
-            with mock.patch.object(cf, "_copy_into", side_effect=flaky):
+            with mock.patch.object(cf.cfexec, "_copy_into", side_effect=flaky):
                 res = cf.mutation_probe(repo, "HEAD", ["calc.py"], [ADD])
             row = res["criteria"][0]
             self.assertEqual((res["status"], row["discriminates"], row["needs_guard"]), ("ran", None, True), where)
@@ -315,7 +315,7 @@ class MutationExecTests(ExecCase):
 
     def test_mutation_exception_is_error_and_needs_a_guard(self):
         repo = self.git_repo()
-        with mock.patch.object(cf, "_probe_copy", side_effect=OSError("disk full")):
+        with mock.patch.object(cf.cfexec, "_probe_copy", side_effect=OSError("disk full")):
             res = cf.mutation_probe(repo, "HEAD", ["calc.py"], [ADD])
         self.assertEqual((res["status"], res["criteria"]), ("error", []))
         self.assertIn("OSError", res["reason"])
@@ -324,7 +324,7 @@ class MutationExecTests(ExecCase):
         self.assertEqual(self.packet(crit)[0], 0)
         self.report(1, changed_files=["calc.py"])
         self.assertEqual(run("check", self.dir)[0], 0)
-        with mock.patch.object(cf, "_probe_copy", side_effect=OSError("disk full")):
+        with mock.patch.object(cf.cfexec, "_probe_copy", side_effect=OSError("disk full")):
             code, out, err = run("mutate", self.dir, "--repo", repo)
         self.assertEqual(code, 0, err)
         self.assertEqual((json.loads(out)["status"], json.loads(out)["summary"]["outcome"]), ("error", "error"))
@@ -369,7 +369,7 @@ class MutationExecTests(ExecCase):
                 {"id": "W1", "text": "t", "command": f"{PY} -c \"open('written.txt', 'w').write('x'); open('calc.py', 'w').write('broken')\""},
                 {"id": "W2", "text": "t", "command": f"{PY} -c \"import sys; sys.exit(4)\""},
                 {"id": "W3", "text": "t", "command": f"{PY} -c \"import time; time.sleep(30)\""}]
-        with mock.patch.object(cf, "EXEC_TIMEOUT", 3):
+        with mock.patch.object(cf.cfexec, "EXEC_TIMEOUT", 3):
             res = cf.mutation_probe(repo, "HEAD", ["calc.py"], crit)
         self.assertEqual(res["status"], "ran")
         self.assertEqual([r["discriminates"] for r in res["criteria"]], [True, False, None, None])
