@@ -18,6 +18,9 @@
   cf.py preflight RUNDIR [--memory-status FILE]      probe the mandatory infrastructure -> preflight.json (exit 2 = blocked)
   cf.py resolve RUNDIR --role planner|worker|verifier   resolve + validate the role's mandatory bundle -> bundle-*.json (exit 2 = blocked)
   cf.py model-evidence RUNDIR --role R --attempt N --effective MODEL [--source TEXT]   record the model that really ran
+  cf.py model-evidence RUNDIR --role R --attempt N --agent-id ID | --transcript FILE   ... from the host's subagent transcript
+                                                     (model, effort, tokens, seconds); the Verifier gate accepts only host evidence
+  cf.py telemetry RUNDIR [--runs RUNS.jsonl]         read-only: per-attempt tiers, model evidence, tokens, causes, outcomes
   cf.py gen-agents [--check]                         (re)generate every role/category agent file from the registry
   cf.py host-evidence RUNDIR --role R --attempt N --debug-log FILE [--occurrence K]   what the host's debug log says was preloaded and which model ran
   cf.py capability-report RUNDIR [--attempt N]       read-only: per role and capability, separate CONFIGURED / PRELOADED / OBSERVED / APPLIED evidence with its source
@@ -63,6 +66,9 @@ from cfmutation import has_cmd as _has_cmd, summary as mutation_summary  # noqa:
 
 WORKER_TIERS = {("opus", "high"), ("opus", "medium"), ("sonnet", "high"), ("sonnet", "medium")}
 TIER_RANK = {("sonnet", "medium"): 0, ("sonnet", "high"): 1, ("opus", "medium"): 2, ("opus", "high"): 3}
+# Owner decision 2026-12-12: every Verifier dispatch runs on this tier, whatever the route or Planner says.
+VERIFIER_TIER = {"model": "opus", "effort": "high"}
+HOST_SOURCES = ("host_debug_log", "host_transcript")  # model evidence the host wrote, not the Lead's word
 # Headroom leaves markers like "[N items compressed ... hash=abc]"; criteria must never be compressed.
 # headroom-ai 0.45 writes `<<ccr:<hex>,<type>,<size>>>`; older builds wrote "[N items compressed ... hash=abc]"
 COMPRESSED = re.compile(r"compressed[^\]\n]*hash=|hash=[0-9a-f]{8,}|<<ccr:[0-9a-f]{6,}", re.I)
@@ -414,8 +420,9 @@ def packet_warnings(packet: dict, chars: int) -> list[str]:
 
 
 def _tier(packet: dict, role: str) -> dict:
-    t = ((packet.get("route") or {}).get("verifier") if role == "verifier" else None) or packet["worker"]
-    return {"model": t["model"], "effort": t["effort"]}
+    if role == "verifier":  # fixed: route tags, NO_MATCH and the Planner can neither lower nor pick it
+        return dict(VERIFIER_TIER)
+    return {"model": packet["worker"]["model"], "effort": packet["worker"]["effort"]}
 
 
 def build_packet(draft: dict, task_id: str, engine: str = "aurelio") -> tuple[dict, bool]:
@@ -1571,19 +1578,86 @@ def resolve_run(d: Path, role: str, registry=None, home=None, agents=None) -> di
     return rec
 
 
-def record_model(d: Path, role: str, attempt: int, effective: str, source: str, packet: dict) -> dict:
-    p = _paths(d, attempt)
-    intended = _tier(packet, role)["model"] if role in ("worker", "verifier") else "sonnet"
+def record_model(d: Path, role: str, attempt: int, effective: str, source: str, packet: dict,
+                 source_kind: str = "lead_claim", effort: str | None = None, extra: dict | None = None) -> dict:
+    """model-<role>-aN.json. `source_kind` says who produced the evidence: the host (debug log, subagent transcript) or
+    the Lead's own claim. Only host evidence can satisfy the Verifier gate (stage3_errors)."""
+    tier = _tier(packet, role) if role in ("worker", "verifier") else {"model": "sonnet", "effort": None}
+    intended = tier["model"]
     routed = (packet.get("route") or {}).get("route")
     if not effective or effective == "unverified":
         status = "unverified"
     else:
         status = "match" if intended.lower() in effective.lower() else "mismatch"  # alias `sonnet` vs id `claude-sonnet-5-5`
+        if status == "match" and effort is not None and tier["effort"] and effort != tier["effort"]:
+            status = "mismatch"
     rec = {"schema": "cf-model-1", "task_id": packet["task_id"], "role": role, "attempt": attempt, "intended": intended,
-           "router_route": routed, "router_engine": (packet.get("route") or {}).get("engine"),
-           "effective": effective or "unverified", "source": source, "status": status}
+           "intended_effort": tier["effort"], "router_route": routed, "router_engine": (packet.get("route") or {}).get("engine"),
+           "effective": effective or "unverified", "effective_effort": effort or "unknown", "source": source,
+           "source_kind": source_kind, "status": status, **(extra or {})}
     _write_json(d / f"model-{role}-a{attempt}.json", rec)
     return rec
+
+
+def find_transcript(agent_id: str, home: Path | None = None) -> Path:
+    """The host's transcript of one subagent: <claude home>/projects/*/*/subagents/agent-<id>.jsonl."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{6,64}", agent_id or ""):
+        raise ValueError(f"agent id {agent_id!r} is not a host agent id")
+    hits = sorted((Path(home) if home else cfcaps.claude_home()).glob(f"projects/*/*/subagents/agent-{agent_id}.jsonl"))
+    if len(hits) != 1:
+        raise ValueError(f"expected one host transcript for agent {agent_id}, found {len(hits)}")
+    return hits[0]
+
+
+def transcript_evidence(d: Path, role: str, attempt: int, transcript: Path, plugin: str = "councilflow") -> dict:
+    """Model, effort, tokens and time of one dispatch, read from the transcript Claude Code wrote for that subagent
+    (`agent-<id>.jsonl`, with `agent-<id>.meta.json` naming the agent type). Host-written, but a plain local file: it shows
+    which model the API reported, not that nobody edited the file afterwards."""
+    transcript = Path(transcript)
+    bundle = _load(d / f"bundle-{role}-a{attempt}.json")
+    want = f"{plugin}:{bundle['agent']}"
+    meta = _load(transcript.with_name(transcript.name[:-len(".jsonl")] + ".meta.json"))
+    if meta.get("agentType") != want:
+        raise ValueError(f"the transcript is of {meta.get('agentType')!r}, not {want!r}")
+    models, efforts, ids, stamps, requests = set(), set(), set(), [], {}
+    for line in transcript.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict):
+            continue
+        if isinstance(e.get("timestamp"), str):
+            stamps.append(e["timestamp"])
+        if e.get("type") != "assistant" or not isinstance(e.get("message"), dict):
+            continue
+        m = e["message"]
+        if isinstance(m.get("model"), str) and m["model"] != "<synthetic>":
+            models.add(m["model"])
+        if isinstance(e.get("effort"), str):
+            efforts.add(e["effort"])
+        if isinstance(e.get("agentId"), str):
+            ids.add(e["agentId"])
+        u = m.get("usage")
+        if isinstance(u, dict):  # one API request can span several lines; its last usage counts once
+            requests[e.get("requestId") or id(e)] = u
+    if not models:
+        raise ValueError("the transcript has no assistant message with a model")
+    agent_id = ids.pop() if len(ids) == 1 else None
+    for f in d.glob(f"model-{role}-a*.json"):
+        if f.name != f"model-{role}-a{attempt}.json" and agent_id and _load_or_empty(f).get("agent_id") == agent_id:
+            raise ValueError(f"agent {agent_id} is already recorded in {f.name}; every attempt needs its own dispatch")
+    tok = {k: sum(int(u.get(k) or 0) for u in requests.values())
+           for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")} if requests else None
+    seconds = None
+    with contextlib.suppress(ValueError, IndexError):
+        t = sorted(time.mktime(time.strptime(s[:19], "%Y-%m-%dT%H:%M:%S")) for s in stamps)
+        seconds = t[-1] - t[0]
+    model = models.pop() if len(models) == 1 else "mixed:" + ",".join(sorted(models))
+    effort = efforts.pop() if len(efforts) == 1 else ("mixed:" + ",".join(sorted(efforts)) if efforts else None)
+    return record_model(d, role, attempt, model, f"host transcript {transcript.name}", _load(_paths(d, attempt)["packet"]),
+                        source_kind="host_transcript", effort=effort,
+                        extra={"agent_id": agent_id, "tokens": tok, "seconds": seconds, "api_requests": len(requests)})
 
 
 def host_evidence(d: Path, role: str, attempt: int, log_text: str, occurrence: int | None = None, plugin: str = "councilflow") -> dict:
@@ -1638,7 +1712,8 @@ def host_evidence(d: Path, role: str, attempt: int, log_text: str, occurrence: i
     _write_json(bundle_file, bundle)
     _write_json(d / f"host-evidence-{role}-a{attempt}.json", rec)
     if role != "planner" and run_["model"]:
-        record_model(d, role, attempt, run_["model"], f"host debug log line {run_['line']}", _load(_paths(d, attempt)["packet"]))
+        record_model(d, role, attempt, run_["model"], f"host debug log line {run_['line']}", _load(_paths(d, attempt)["packet"]),
+                     source_kind="host_debug_log", extra={"agent_id": run_["agent_id"]})
     return rec
 
 
@@ -1696,10 +1771,19 @@ def stage3_errors(d: Path, n: int, packet: dict, verdict: dict, registry=None) -
             errors.append("the frontend Verifier bundle requires rendered_evidence in the verdict")
         m = d / f"model-{role}-a{n}.json"
         if m.is_file():
-            if _load(m).get("status") == "mismatch":
+            mrec = _load(m)
+            if mrec.get("status") == "mismatch":
                 errors.append(f"{role} ran on a different model than intended; the dispatch is invalid")
+            elif role == "verifier" and not (mrec.get("status") == "match" and mrec.get("source_kind") in HOST_SOURCES
+                                             and mrec.get("intended") == VERIFIER_TIER["model"]
+                                             and mrec.get("effective_effort") == VERIFIER_TIER["effort"]):
+                errors.append(f"{m.name}: the Verifier needs host-observed {VERIFIER_TIER['model']}/{VERIFIER_TIER['effort']} "
+                              f"evidence (got status {mrec.get('status')!r}, source {mrec.get('source_kind', 'lead_claim')!r}, "
+                              f"effort {mrec.get('effective_effort', 'unknown')!r}); record it with "
+                              "`cf.py model-evidence --agent-id ID` from the host transcript")
         else:
-            errors.append(f"no {m.name}: record the effective model (status may be `unverified`, never absent)")
+            errors.append(f"no {m.name}: record the effective model" + (" from the host transcript (`--agent-id`)"
+                          if role == "verifier" else " (status may be `unverified` for the Worker, never absent)"))
     ids = [(_load(f).get("agent_id"), f.name) for f in sorted(d.glob("host-evidence-worker-a*.json"))]
     seen_ids = [i for i, _ in ids if i]
     if len(seen_ids) != len(set(seen_ids)):
@@ -1707,6 +1791,42 @@ def stage3_errors(d: Path, n: int, packet: dict, verdict: dict, registry=None) -
     if packet.get("route", {}).get("engine") != "aurelio-labs/semantic-router" and not packet.get("route", {}).get("fallback"):
         errors.append("the packet's route was not decided by the Aurelio router and is not marked as an explicit fallback")
     return errors
+
+
+def telemetry(d: Path, runs: Path | None = None) -> dict:
+    """Read-only: one row per attempt from the run files. A value nobody recorded is "unknown", never 0."""
+    d = Path(d)
+    U = "unknown"
+
+    def model_row(role, k):
+        m = _try(d / f"model-{role}-a{k}.json")
+        if m is None:
+            return {"model": U, "effort": U, "status": U, "source": U, "tokens": U, "seconds": U}
+        return {"model": m.get("effective", U), "effort": m.get("effective_effort", U), "status": m.get("status", U),
+                "source": m.get("source_kind", "lead_claim"), "tokens": m.get("tokens") or U,
+                "seconds": U if m.get("seconds") is None else m["seconds"]}
+    rows = []
+    for k in range(1, (_latest(d) or 0) + 1):
+        p = _paths(d, k)
+        packet = _try(p["packet"]) or {}
+        retry = packet.get("retry") if isinstance(packet.get("retry"), dict) else {}
+        try:
+            wt = _tier(packet, "worker")
+        except (KeyError, TypeError):
+            wt = U
+        rows.append({"attempt": k, "worker_tier": wt, "verifier_tier": dict(VERIFIER_TIER),
+                     "retry_cause": retry.get("cause", U if k > 1 else None), "retry_cause_source": retry.get("source", U if k > 1 else None),
+                     "worker": model_row("worker", k), "verifier": model_row("verifier", k),
+                     "worker_outcome": (_try(p["report"]) or {}).get("status", U),
+                     "check": (_try(p["check"]) or {}).get("result", U if all_commands(packet) else "not_applicable") if packet.get("criteria") else U,
+                     "verdict": (_try(p["verdict"]) or {}).get("verdict", U),
+                     "retrieval": ((_try(d / f"bundle-worker-a{k}.json") or {}).get("retrieval") or {}).get("mode", U)})
+    final = U
+    runs = Path(runs) if runs else d.parent / "runs.jsonl"
+    if runs.is_file():
+        ends = [e for e in _events(runs) if e.get("task_id") == d.name and e.get("event") == "end"]
+        final = ends[-1].get("outcome", U) if ends else "open"
+    return {"task_id": d.name, "final_outcome": final, "attempts": rows}
 
 
 def cost(runs, task_id) -> dict:
@@ -2100,6 +2220,9 @@ def main(argv=None) -> int:
             out = {"task_id": rest[0], "outcome": outcome, "warnings": []}
             if evidence:
                 out.update({k: evidence[k] for k in ("verifier_dispatches", "rejected_verdicts", "mutation", "capability_summary")})
+            if (runs.parent / rest[0]).is_dir():  # per-attempt measurement record; unknown values stay "unknown"
+                with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+                    event["telemetry"] = dict(telemetry(runs.parent / rest[0], runs), final_outcome=outcome)
             if starts:
                 event["seconds"] = out["seconds"] = round(time.time() - min(starts), 1)
             else:
@@ -2235,7 +2358,12 @@ def main(argv=None) -> int:
             return 2 if rec["blocked"] else 0
         if cmd == "model-evidence":
             d, role, attempt = Path(rest[0]), _opt(rest, "--role"), int(_opt(rest, "--attempt"))
-            rec = record_model(d, role, attempt, _opt(rest, "--effective"), _opt(rest, "--source", ""), _load(_paths(d, attempt)["packet"]))
+            if "--agent-id" in rest or "--transcript" in rest:
+                tr = Path(_opt(rest, "--transcript")) if "--transcript" in rest else \
+                    find_transcript(_opt(rest, "--agent-id"), _opt(rest, "--home", None))
+                rec = transcript_evidence(d, role, attempt, tr)
+            else:
+                rec = record_model(d, role, attempt, _opt(rest, "--effective"), _opt(rest, "--source", ""), _load(_paths(d, attempt)["packet"]))
             print(json.dumps(rec))
             return 2 if rec["status"] == "mismatch" else 0
         if cmd == "save-json":
@@ -2307,6 +2435,11 @@ def main(argv=None) -> int:
             return 0 if all(r["ok"] for r in results) else 2
         if cmd == "metrics":
             print(json.dumps(metrics(rest[0]), indent=2))
+            return 0
+        if cmd == "telemetry":
+            if not Path(rest[0]).is_dir():
+                return _fail([f"{rest[0]} is not a directory"])
+            print(json.dumps(telemetry(Path(rest[0]), _opt(rest, "--runs", None)), indent=2))
             return 0
         if cmd == "lessons":
             opts = dict(zip(rest[::2], rest[1::2]))

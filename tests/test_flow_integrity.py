@@ -93,6 +93,20 @@ def make_env(tmp, extra_caps=(), skip=()):
     return reg
 
 
+def host_model(rundir, role, n, model="claude-opus-5-5", effort="high", agent_id=None):
+    """Record model evidence from a host-style subagent transcript (agent-<id>.jsonl + .meta.json), as Claude Code writes it."""
+    rundir = Path(rundir)
+    agent = json.loads((rundir / f"bundle-{role}-a{n}.json").read_text(encoding="utf-8"))["agent"]
+    agent_id = agent_id or f"a{role}{n}{rundir.name.lower()}0000"
+    tdir = rundir.parent / "transcripts"
+    tdir.mkdir(exist_ok=True)
+    line = {"type": "assistant", "agentId": agent_id, "effort": effort, "requestId": "req1", "timestamp": "2026-12-12T10:00:00.000Z",
+            "message": {"model": model, "usage": {"input_tokens": 10, "output_tokens": 5}}}
+    (tdir / f"agent-{agent_id}.jsonl").write_text(json.dumps(line) + "\n", encoding="utf-8")
+    (tdir / f"agent-{agent_id}.meta.json").write_text(json.dumps({"agentType": f"councilflow:{agent}"}), encoding="utf-8")
+    return run("model-evidence", rundir, "--role", role, "--attempt", n, "--transcript", tdir / f"agent-{agent_id}.jsonl")
+
+
 def clean_snapshot(repo):
     """A start snapshot of a tree that matched HEAD when `cf.py start` ran."""
     head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
@@ -243,7 +257,7 @@ class Flow(RunCase):
             self.mutate(repo)
         if stage3:
             self.assertEqual(self.s3("resolve", self.dir, "--role", "verifier")[0], 0)
-            self.assertEqual(run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1, "--effective", "unverified")[0], 0)
+            self.assertEqual(host_model(self.dir, "verifier", 1)[0], 0)
         code, out, err = run("dispatch", self.dir)
         self.assertEqual(code, 0, err)
         return json.loads(out)["nonce"]

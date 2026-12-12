@@ -14,7 +14,7 @@ import sys
 import unittest
 from unittest import mock
 
-from test_flow_integrity import Flow, CRITERIA, cf, jdump, run, sha
+from test_flow_integrity import Flow, CRITERIA, cf, host_model, jdump, run, sha
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "plugins/councilflow/skills/flow/templates"
@@ -59,7 +59,7 @@ class VerdictCase(Flow):
         self.assertEqual(self.s3("resolve", self.dir, "--role", "worker")[0], 0)
         self.assertEqual(run("model-evidence", self.dir, "--role", "worker", "--attempt", 2, "--effective", "unverified")[0], 0)
         self.assertEqual(self.s3("resolve", self.dir, "--role", "verifier")[0], 0)
-        self.assertEqual(run("model-evidence", self.dir, "--role", "verifier", "--attempt", 2, "--effective", "unverified")[0], 0)
+        self.assertEqual(host_model(self.dir, "verifier", 2)[0], 0)
         code, out, err = run("dispatch", self.dir)
         self.assertEqual(code, 0, err)
         self.verdict_file(2, "PASS", nonce=json.loads(out)["nonce"], criteria=criteria)

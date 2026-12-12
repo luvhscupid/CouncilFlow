@@ -189,7 +189,7 @@ class AdhdTests(CapCase):
         run("check", self.dir)
         self.mutate()
         self.assertEqual(self.s3("resolve", self.dir, "--role", "verifier")[0], 0)
-        run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1, "--effective", "unverified")
+        ti.host_model(self.dir, "verifier", 1)
         return json.loads(run("dispatch", self.dir)[1])["nonce"]
 
 
