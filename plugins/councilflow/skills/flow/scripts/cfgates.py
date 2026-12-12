@@ -4,37 +4,41 @@ Packet and report checks, the command-check and mutation-evidence validators, th
 evaluation, next_action and verify_completion. Imports cfcore, cfexec and cfevidence only."""
 from __future__ import annotations
 
+import copy
 import hmac
 import json
 from pathlib import Path, PureWindowsPath
 import secrets
+import time
 
 import cfmutation  # noqa: E402
 from cfmutation import has_cmd as _has_cmd, summary as mutation_summary  # noqa: E402
 from cfcore import (  # noqa: E402
-    BASES, COMPRESSED, CRITERION_KEYS, MAX_ATTEMPTS, NO_PASS_BASES, PACKET_FIELDS, TIER_RANK, VERBATIM,
-    VERDICT_REQUIREMENT_FIELDS, VERDICT_SCHEMA, WORKER_TIERS, _claimed, _latest, _load, _load_or_empty, _norm,
-    _paths, _sha, _strings, _text, _tier, any_command, criteria_diff, file_sha, load_baseline, max_attempts,
-    pin_criteria,
+    BASES, CAUSE_CAP, CAUSES, COMPRESSED, CRITERION_KEYS, MAX_ATTEMPTS, NO_PASS_BASES, PACKET_FIELDS, TIER_RANK,
+    VERBATIM, VERDICT_REQUIREMENT_FIELDS, VERDICT_SCHEMA, VERIFIER_REDISPATCHES, WORKER_CAUSES, WORKER_TIERS, _claimed,
+    _latest, _load, _load_or_empty, _norm, _paths, _sha, _strings, _text, _tier, _try, any_command, criteria_diff,
+    file_sha, load_baseline, max_attempts, packet_floor, pin_criteria,
 )
 from cfevidence import (  # noqa: E402
     _category_growth, _erased_checks, _erased_fails, _note_fail, _rejected, _worker_changed, _worker_dispatches,
     capability_report, capability_summary, stage3_errors,
 )
 from cfexec import (  # noqa: E402
-    _changed_file_errors, _tree_diff, _tree_hashes, _tree_state,
+    _changed_file_errors, _tree_diff, _tree_hashes, _tree_state, scope_errors,
 )
 
 
-def check_packet(packet: dict, original: dict | None = None, baseline: dict | None = None) -> list[str]:
+def check_packet(packet: dict, original: dict | None = None, baseline: dict | None = None, cwd=None) -> list[str]:
     errors = [f"missing field: {f}" for f in PACKET_FIELDS if f not in packet]
     if errors:
         return errors
     if not isinstance(packet["attempt"], int) or isinstance(packet["attempt"], bool) or packet["attempt"] < 1:
         errors.append("attempt must be an integer >= 1")
-    for f in ("instructions", "files", "constraints", "tests", "decisions"):
+    for f in ("instructions", "files", "writes", "constraints", "tests", "decisions"):
         if not isinstance(packet[f], list) or (packet[f] and not _strings(packet[f])):
             errors.append(f"{f} must be a list of nonempty strings")
+    if _strings(packet["writes"]) and packet["writes"]:
+        errors += [f"writes: {e}" for e in _changed_file_errors(packet["writes"])]
     crit = packet["criteria"]
     if not isinstance(crit, list) or not crit:
         errors.append("criteria must be a nonempty list")
@@ -56,11 +60,15 @@ def check_packet(packet: dict, original: dict | None = None, baseline: dict | No
         errors.append(f"worker model/effort must be one of {sorted(WORKER_TIERS)}")
     elif not str(w.get("reason", "")).strip():
         errors.append("worker.reason is required (why this tier)")
-    else:
-        floor = (packet.get("route") or {}).get("worker_floor")
-        below = floor and TIER_RANK[(w["model"], w["effort"])] < TIER_RANK.get((floor["model"], floor["effort"]), 0)
-        if below and not str(w.get("override_reason", "")).strip():
-            errors.append("worker tier is below the router floor; raise it or give worker.override_reason")
+    elif _strings(packet["writes"]) or packet["writes"] == []:
+        try:
+            floor = packet_floor(packet, cwd)["worker_floor"]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            errors.append(f"the risk floor cannot be computed: {exc}")
+        else:
+            if TIER_RANK[(w["model"], w["effort"])] < TIER_RANK[(floor["model"], floor["effort"])]:
+                errors.append(f"worker tier is below the risk floor {floor['model']}/{floor['effort']}; raise it "
+                              "(no packet field lowers a floor; only the owner changes risk rules)")
     if baseline is not None:
         if packet.get("task_id") != baseline.get("task_id"):
             errors.append("packet task_id differs from the pinned baseline")
@@ -80,6 +88,10 @@ def check_packet(packet: dict, original: dict | None = None, baseline: dict | No
             errors.append("retry attempt must be greater than the original attempt")
         if packet["attempt"] > 1 and not packet.get("prior_failure"):
             errors.append("retry packet must carry prior_failure (the Verifier's failure report)")
+        w, ow = packet.get("worker") or {}, original.get("worker") or {}
+        if (w.get("model"), w.get("effort")) in TIER_RANK and (ow.get("model"), ow.get("effort")) in TIER_RANK \
+                and TIER_RANK[(w["model"], w["effort"])] < TIER_RANK[(ow["model"], ow["effort"])]:
+            errors.append("a retry never lowers the Worker tier")
     return errors
 
 
@@ -330,8 +342,159 @@ def check_independent_verdict(d: Path, n: int, packet: dict, verdict: dict) -> t
     return errors, ("invalid" if errors else nxt)
 
 
-def evaluate_attempt(d: Path, k: int, base: dict) -> dict:
-    """The Lead's next action for attempt k, derived only from the files in the run directory."""
+def retry_counts(d: Path, upto: int) -> dict:
+    """Retries per cause in packet-a2..a<upto>. A retry packet without a cause (made before causes existed) counts as
+    an implementation retry."""
+    counts = {}
+    for k in range(2, upto + 1):
+        cause = ((_try(Path(d) / f"packet-a{k}.json") or {}).get("retry") or {}).get("cause", "implementation")
+        counts[cause] = counts.get(cause, 0) + 1
+    return counts
+
+
+def worker_attempts(d: Path, upto: int) -> int:
+    """Worker attempts consumed by the work itself: the first one plus implementation and out-of-scope retries.
+    Environment, missing-context and bad-packet retries are not the Worker's failure and have their own cap."""
+    return 1 + sum(v for c, v in retry_counts(d, upto).items() if c in WORKER_CAUSES)
+
+
+def escalation_trigger(d: Path, n: int, verdict: dict) -> str | None:
+    """Why the next implementation attempt runs one tier higher: a reported regression, a criterion failing on two
+    attempts in a row, or a criterion that passed on the previous attempt failing now. None: retry at the same tier."""
+    res = lambda v: {c["id"]: c.get("result") for c in (v or {}).get("criteria", []) if isinstance(c, dict) and "id" in c}
+    now, prev = res(verdict), res(_try(Path(d) / f"verdict-a{n - 1}.json") if n > 1 else None)
+    failed = {i for i, r in now.items() if r != "pass"}
+    if verdict.get("regressions"):
+        return "the Verifier reported a regression"
+    if twice := sorted(i for i in failed if prev.get(i, "pass") != "pass"):
+        return f"criterion {', '.join(twice)} failed on two attempts in a row"
+    if broke := sorted(i for i in failed if prev.get(i) == "pass"):
+        return f"previously passing criterion {', '.join(broke)} now fails"
+    return None
+
+
+def retry(pf: Path, src: Path, opts: dict) -> tuple[dict, list[str]]:
+    """Next packet for a failed, blocked or out-of-scope attempt, according to its cause. Returns ({"packet": ...}, [])
+    for a new attempt, ({"next": "ask_owner" | "escalate", ...}, []) when the owner must decide, or ({}, errors)."""
+    packet, d = _load(pf), pf.parent
+    cause = opts.get("cause")
+    if cause is not None and cause not in CAUSES:
+        return {}, [f"--cause must be one of {', '.join(CAUSES)}"]
+    base = load_baseline(d)
+    limit = max_attempts(base)
+    errors = check_packet(packet, baseline=base)
+    n = packet.get("attempt")
+    if not errors and (pf.name != f"packet-a{n}.json" or n != _latest(d)):
+        errors = ["retry must start from the latest packet-a<N>.json of the run directory"]
+    if errors:
+        return {}, errors
+    p, second, trigger, outside = _paths(d, n), _load(src), None, []
+    if src.resolve() == p["report"].resolve():
+        errors = check_report(packet, second)
+        if errors:
+            return {}, errors
+        outgrown = _category_growth(d, n) + _worker_changed(d, n, bundle_too=False) + _worker_dispatches(d, n, first=n)
+        if second["status"] == "blocked":
+            kind = second.get("blocker_kind")
+            cause = cause or (kind if kind in CAUSES and kind != "implementation" else "unknown")
+            failure = [{"blocker": second.get("blocker"), "blocker_kind": kind}]
+        elif cause == "out_of_scope":
+            serr, outside = scope_errors(d, packet)
+            if not outside:
+                return {}, serr or ["nothing changed outside the declared writes; out_of_scope needs a scope violation"]
+            failure = [{"scope_violation": outside}]
+        elif outgrown:  # no dispatched Worker of the right category: a new attempt, counted like an implementation retry
+            cause = cause or "implementation"
+            failure = [{"blocker": "the report has no dispatched Worker of the right category: " + "; ".join(outgrown)}]
+        else:
+            return {}, ["report is not blocked; retry needs a FAIL verdict, a blocked report, a report with no dispatched Worker "
+                        "of the right category, or a scope violation (--cause out_of_scope)"]
+    elif src.resolve() == p["check"].resolve():
+        return {}, ["a command check is not a retry source: the Verifier must confirm the failure first (cf.py next)"]
+    elif src.resolve() == p["verdict"].resolve():  # a FAIL verdict from the recorded Verifier dispatch
+        errors, nxt = check_independent_verdict(d, n, packet, second)
+        if errors:
+            return {}, errors
+        if nxt == "done":
+            return {}, ["verdict is PASS; nothing to retry"]
+        cause, failure = cause or "implementation", second.get("corrections")
+        if cause == "implementation":
+            trigger = escalation_trigger(d, n, second)
+    else:
+        return {}, [f"retry source must be {p['report'].name} (blocked or out of scope) or {p['verdict'].name} of attempt {n}"]
+    counts = retry_counts(d, n)
+    if cause in ("wrong_criteria", "unknown"):
+        return {"next": "ask_owner", "cause": cause, "reason": "criteria are fixed and a stronger model cannot repair them"
+                if cause == "wrong_criteria" else "the cause cannot be established; never guess it"}, []
+    if cause in WORKER_CAUSES and worker_attempts(d, n) >= limit:
+        return {"next": "escalate", "cause": cause, "reason": f"attempt {n} was the last of the {limit} attempts pinned at "
+                f"`cf.py start`; no retry: end the task with `cf.py end {packet['task_id']} escalated`"}, []
+    if cause not in WORKER_CAUSES and counts.get(cause, 0) >= CAUSE_CAP:
+        return {"next": "ask_owner", "cause": cause, "reason": f"{CAUSE_CAP} {cause} retries already; the owner decides"}, []
+    note, auth, new = opts.get("note") or "", opts.get("owner_authorized") or "", copy.deepcopy(packet)
+    new.update(attempt=n + 1, prior_failure=failure)
+    if cause == "implementation":
+        action = "same tier, with the Verifier's reproduction"
+        if trigger:
+            rank = TIER_RANK[(new["worker"]["model"], new["worker"]["effort"])]
+            if rank == max(TIER_RANK.values()):
+                return {"next": "escalate", "cause": cause, "reason": f"{trigger}; already at the top Worker tier"}, []
+            up = next(t for t, r in TIER_RANK.items() if r == rank + 1)
+            new["worker"] = dict(new["worker"], model=up[0], effort=up[1])
+            action = f"raised one tier to {up[0]}/{up[1]}: {trigger}"
+    elif cause == "missing_context":
+        ctx = opts.get("context") or ""
+        if not ctx.strip():
+            return {}, ["missing_context needs --context TEXT: the context the Worker lacked"]
+        new["context"] = f"{packet['context']}\n\nAdded for attempt {n + 1}: {ctx}"
+        action = "context supplied"
+    elif cause == "environment":
+        if not note.strip():
+            return {}, ["environment needs --note TEXT: what was repaired"]
+        action = f"environment repaired: {note}"
+    elif cause == "bad_packet":
+        draft = _load(opts["replan"]) if opts.get("replan") else None
+        if not isinstance(draft, dict):
+            return {}, ["bad_packet needs --replan DRAFT: a corrected Planner draft (criteria stay as pinned)"]
+        new.update({f: draft[f] for f in ("objective", "context", "instructions", "files", "writes", "constraints",
+                                          "expected_output", "tests", "decisions") if f in draft})
+        if draft.get("route_tags"):
+            new["route"] = dict(new.get("route") or {}, tags=[t for t in (" ".join(x.lower().split()) for x in str(draft["route_tags"]).split("|")) if t])
+        action = "packet re-planned"
+    else:  # out_of_scope: only an explicit owner decision widens the write set
+        adds = [_norm(w) for w in opts.get("writes_add") or []]
+        if not adds or not auth.strip():
+            return {}, ["out_of_scope needs --writes-add PATH... and --owner-authorized TEXT (the owner's decision); "
+                        "otherwise the owner restores the files"]
+        if missing := sorted(set(outside) - set(adds)):
+            return {}, [f"still outside the writes after --writes-add: {', '.join(missing)}; the owner restores them or adds them"]
+        new["writes"] = sorted({_norm(w) for w in new["writes"]} | set(adds))
+        action = f"writes amended by the owner ({auth}): {', '.join(adds)}"
+    if note and cause != "environment":
+        new["decisions"] = list(new["decisions"]) + [note]
+    try:  # the floor follows the new writes and scope; it only ever raises the tier
+        new["route"] = packet_floor(new)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return {}, [f"the risk floor cannot be computed: {exc}"]
+    floor = new["route"]["worker_floor"]
+    if TIER_RANK[(new["worker"]["model"], new["worker"]["effort"])] < TIER_RANK[(floor["model"], floor["effort"])]:
+        new["worker"] = dict(new["worker"], model=floor["model"], effort=floor["effort"])
+        action += f"; raised to the recomputed risk floor {floor['model']}/{floor['effort']}"
+    new["retry"] = {"cause": cause, "source": src.name, "action": action, "note": note or None,
+                    "owner_authorization": auth or None, "ts": round(time.time(), 3)}
+    errors = check_packet(new, original=packet, baseline=base)
+    if errors:
+        return {}, errors
+    out = pf.with_name(f"packet-a{new['attempt']}.json")
+    with open(out, "x", encoding="utf-8", newline="\n") as fh:  # never overwrite: numbering stays contiguous
+        fh.write(json.dumps(new, indent=2, ensure_ascii=False) + "\n")
+    return {"packet": str(out), "attempt": new["attempt"], "cause": cause, "action": action,
+            "worker": _tier(new, "worker"), "verifier": _tier(new, "verifier")}, []
+
+
+def evaluate_attempt(d: Path, k: int, base: dict, latest: bool = False) -> dict:
+    """The Lead's next action for attempt k, derived only from the files in the run directory (and, for the latest
+    attempt, the repository: its actual changes must stay inside the packet's `writes`)."""
     p = _paths(d, k)
     cur = p["packet"]
 
@@ -358,12 +521,20 @@ def evaluate_attempt(d: Path, k: int, base: dict) -> dict:
         if errors:
             return bad(p["report"], errors)
         if report["status"] == "blocked":
-            return {"action": "blocked", "blocker": report["blocker"], "command": f"cf.py retry {p['packet']} {p['report']}"}
+            return {"action": "blocked", "blocker": report["blocker"], "blocker_kind": report.get("blocker_kind"),
+                    "command": f"cf.py retry {p['packet']} {p['report']} --cause CAUSE"}
         outgrown = _category_growth(d, k) + _worker_changed(d, k, bundle_too=False) + _worker_dispatches(d, k, first=k)
         if outgrown:  # no Worker, or not one chosen for this change: it counts as blocked before a Verifier is paid for;
             # the way on is a retry (reviewer B F1, reviewer C F3)
             return {"action": "blocked", "blocker": "the report has no dispatched Worker of the right category",
                     "command": f"cf.py retry {p['packet']} {p['report']}", "errors": outgrown}
+        if latest:  # the tree now, against the start snapshot; never the Worker's word, never auto-reverted
+            serr, outside = scope_errors(d, packet)
+            if serr:
+                return {"action": "scope_violation", "attempt": k, "paths": outside, "errors": serr,
+                        "instruction": "stop and tell the owner; never revert anything yourself. The owner either restores "
+                                       "these files, or authorizes adding them: cf.py retry ... --cause out_of_scope "
+                                       "--writes-add PATH --owner-authorized TEXT"}
         fail_source = None
         if any_command(packet):
             erased = [f"a command check recorded for attempt {k} (verdicts.jsonl, sha256 {e[:12]}) is missing: a command "
@@ -399,15 +570,18 @@ def evaluate_attempt(d: Path, k: int, base: dict) -> dict:
             cur = p["verdict"]
             _note_fail(d, k)
             errors, nxt = check_independent_verdict(d, k, packet, _load(p["verdict"]))
+            if errors and len(_rejected(d, k, "verdict")) >= VERIFIER_REDISPATCHES:
+                return {"action": "ask_owner", "attempt": k, "errors": errors,
+                        "reason": f"{VERIFIER_REDISPATCHES} invalid Verifier verdicts already for attempt {k}; no more Verifier "
+                                  "dispatches until the owner decides (the Worker tier is unchanged)"}
             if errors:
                 return bad(p["verdict"], errors)
             if nxt == "done":
                 return {"action": "done", "attempt": k}
             fail_source = p["verdict"]
-        nxt = "retry" if k < max_attempts(base) else "escalate"
-        if nxt == "retry":
+        if worker_attempts(d, k) < max_attempts(base):
             return {"action": "retry", "packet": str(p["packet"]), "verdict": str(fail_source),
-                    "command": f"cf.py retry {p['packet']} {fail_source}"}
+                    "command": f"cf.py retry {p['packet']} {fail_source} [--cause CAUSE]"}
         return {"action": "escalate", "attempt": k}
     except (OSError, ValueError) as exc:
         return bad(cur, [str(exc)])
@@ -435,10 +609,10 @@ def next_action(run_dir) -> dict:
         if act["action"] not in ("retry", "blocked"):
             return {"action": "fix_invalid", "file": str(_paths(d, n)["packet"]),
                     "errors": [f"packet-a{n}.json exists but attempt {k} was never failed (state: {act['action']})"]}
-    if n > max_attempts(base):
+    if worker_attempts(d, n) > max_attempts(base):  # retries for other causes have their own cap (CAUSE_CAP)
         return {"action": "fix_invalid", "file": str(_paths(d, n)["packet"]),
-                "errors": [f"packet-a{n}.json is past the {max_attempts(base)} attempts pinned at `cf.py start`"]}
-    return evaluate_attempt(d, n, base)
+                "errors": [f"packet-a{n}.json is past the {max_attempts(base)} Worker attempts pinned at `cf.py start`"]}
+    return evaluate_attempt(d, n, base, latest=True)
 
 
 def verify_completion(d: Path, runs: Path | None = None, registry=None) -> tuple[list[str], dict]:
@@ -466,7 +640,7 @@ def verify_completion(d: Path, runs: Path | None = None, registry=None) -> tuple
                 "verifier_dispatches": len(_rejected(d, n, "dispatch")) + 1,
                 "rejected_verdicts": [{"file": f.name, "verdict": _claimed(f)} for f in _rejected(d, n, "verdict")],
                 "registry_sha256": _load(d / "preflight.json")["registry_sha256"],
-                "route": {"engine": _load(p["packet"]).get("route", {}).get("engine"), "fallback": bool(_load(p["packet"]).get("route", {}).get("fallback"))}}
+                "route": {k: _load(p["packet"]).get("route", {}).get(k) for k in ("engine", "route", "floor_route")}}
     try:  # reporting only: absent host or application evidence is never an error
         evidence["capability_summary"] = capability_summary(capability_report(d, n))
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:

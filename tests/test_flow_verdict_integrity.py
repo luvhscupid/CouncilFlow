@@ -14,7 +14,7 @@ import sys
 import unittest
 from unittest import mock
 
-from test_flow_integrity import Flow, CRITERIA, cf, jdump, run, sha
+from test_flow_integrity import Flow, CRITERIA, cf, host_model, jdump, run, sha
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "plugins/councilflow/skills/flow/templates"
@@ -59,7 +59,7 @@ class VerdictCase(Flow):
         self.mutate()
         self.assertEqual(run("model-evidence", self.dir, "--role", "worker", "--attempt", 2, "--effective", "unverified")[0], 0)
         self.assertEqual(self.s3("resolve", self.dir, "--role", "verifier")[0], 0)
-        self.assertEqual(run("model-evidence", self.dir, "--role", "verifier", "--attempt", 2, "--effective", "unverified")[0], 0)
+        self.assertEqual(host_model(self.dir, "verifier", 2)[0], 0)
         code, out, err = run("dispatch", self.dir)
         self.assertEqual(code, 0, err)
         self.verdict_file(2, "PASS", nonce=json.loads(out)["nonce"], criteria=criteria)
@@ -166,7 +166,10 @@ class ShoppingTests(VerdictCase):
         self.assertEqual(again["locked_outcome"], "FAIL")
         self.assertEqual(self.loads("dispatch-a1.json")["locked_outcome"], "FAIL")
         self.verdict_file(1, "PASS", nonce=again["nonce"])  # still rejected after another dispatch
-        self.assertEqual(self.next()["action"], "fix_invalid")
+        act = self.next()  # the third invalid verdict for this attempt: no more Verifier dispatches, the owner decides
+        self.assertEqual(act["action"], "ask_owner")
+        self.assertIn("locked to FAIL", " ".join(act["errors"]))
+        self.assertEqual(self.end_verified()[0], 2)
 
     def test_valid_fail_answering_a_locked_dispatch_retries_with_the_pinned_criteria(self):
         nonce = self.locked_dispatch()
@@ -412,6 +415,7 @@ class ChangedFilesTests(Flow):
         git("add", ".")
         git("commit", "-q", "-m", "base")
         self.pre_worker = [(repo / "calc.py", (repo / "calc.py").read_bytes())]
+        self.writes = ("a.py", "calc.py")
         (repo / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(repo)  # `check` runs the criterion commands from the invoking directory

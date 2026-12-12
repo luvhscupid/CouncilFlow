@@ -10,7 +10,7 @@ import re
 
 import cfmutation  # noqa: E402
 from cfcore import (  # noqa: E402
-    PACKET_FIELDS, _events, _key, _load,
+    PACKET_FIELDS, VERIFIER_TIER, _events, _key, _latest, _load, _paths, _tier, _try, all_commands,
 )
 from cfgates import (  # noqa: E402
     check_packet, check_verdict, next_action,
@@ -21,6 +21,42 @@ def _usage(e: dict) -> bool:
     """An event that carries the Lead's own figures: a `usage` event, or a dispatch logged by the Lead before cf.py
     wrote dispatch events (no "source")."""
     return e.get("event") == "usage" or (e.get("event") == "dispatch" and e.get("source") != "cf")
+
+
+def telemetry(d: Path, runs: Path | None = None) -> dict:
+    """Read-only: one row per attempt from the run files. A value nobody recorded is "unknown", never 0."""
+    d = Path(d)
+    U = "unknown"
+
+    def model_row(role, k):
+        m = _try(d / f"model-{role}-a{k}.json")
+        if m is None:
+            return {"model": U, "effort": U, "status": U, "source": U, "tokens": U, "seconds": U}
+        return {"model": m.get("effective", U), "effort": m.get("effective_effort", U), "status": m.get("status", U),
+                "source": m.get("source_kind", "lead_claim"), "tokens": m.get("tokens") or U,
+                "seconds": U if m.get("seconds") is None else m["seconds"]}
+    rows = []
+    for k in range(1, (_latest(d) or 0) + 1):
+        p = _paths(d, k)
+        packet = _try(p["packet"]) or {}
+        retry = packet.get("retry") if isinstance(packet.get("retry"), dict) else {}
+        try:
+            wt = _tier(packet, "worker")
+        except (KeyError, TypeError):
+            wt = U
+        rows.append({"attempt": k, "worker_tier": wt, "verifier_tier": dict(VERIFIER_TIER),
+                     "retry_cause": retry.get("cause", U if k > 1 else None), "retry_cause_source": retry.get("source", U if k > 1 else None),
+                     "worker": model_row("worker", k), "verifier": model_row("verifier", k),
+                     "worker_outcome": (_try(p["report"]) or {}).get("status", U),
+                     "check": (_try(p["check"]) or {}).get("result", U if all_commands(packet) else "not_applicable") if packet.get("criteria") else U,
+                     "verdict": (_try(p["verdict"]) or {}).get("verdict", U),
+                     "retrieval": ((_try(d / f"bundle-worker-a{k}.json") or {}).get("retrieval") or {}).get("mode", U)})
+    final = U
+    runs = Path(runs) if runs else d.parent / "runs.jsonl"
+    if runs.is_file():
+        ends = [e for e in _events(runs) if e.get("task_id") == d.name and e.get("event") == "end"]
+        final = ends[-1].get("outcome", U) if ends else "open"
+    return {"task_id": d.name, "final_outcome": final, "attempts": rows}
 
 
 def cost(runs, task_id) -> dict:

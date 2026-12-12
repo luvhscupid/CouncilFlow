@@ -4,7 +4,9 @@ Stage 3 capability evidence (classification, preflight, bundles, model and host 
 check ledgers, the Worker-dispatch checks, and doctor's machine checks. Imports cfcore and cfexec only."""
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 from pathlib import Path, PureWindowsPath
 import re
 import secrets
@@ -15,12 +17,12 @@ HERE = Path(__file__).resolve().parent
 
 import cfcaps  # noqa: E402
 from cfcore import (  # noqa: E402
-    VERDICT_SCHEMA, _cf_event, _fail, _run_root, _set_aside, _sha, any_command, _claimed, _events, _latest, _ledger,
+    HOST_SOURCES, VERIFIER_TIER, VERDICT_SCHEMA, WORKER_TIERS, _cf_event, _fail, _rule_errors, _run_root, _set_aside, _sha, any_command, _claimed, _events, _latest, _ledger,
     _ledger_append, _load, _load_or_empty, _paths, _registry, _strings, _text, _tier, _try, _write_json,
     all_commands, file_sha, load_baseline,
 )
 from cfexec import (  # noqa: E402
-    _reported_files, _tree_diff, _tree_hashes, _tree_state,
+    _reported_files, _tree_diff, _tree_hashes, _tree_state, repo_state, state_id,
 )
 
 
@@ -147,7 +149,7 @@ def haystack(d: Path, base: dict, cls: dict) -> str:
 
 def preflight_run(d: Path, registry=None, memory_status=None, repo_root=".") -> dict:
     reg, cls = _registry(registry), load_classification(d)
-    ctx = {"repo_root": Path(repo_root).resolve(), "memory_status": memory_status}
+    ctx = {"repo_root": Path(repo_root).resolve(), "memory_status": memory_status, "run_dir": d}
     cats = cfcaps.expand(cls["categories"]) | set(cls["categories"])
     results, blocked_by = [], []
     for c in reg["capabilities"]:
@@ -191,6 +193,86 @@ def _lead_called(d: Path, tool: str) -> bool:
         except (ValueError, KeyError, TypeError):
             continue
     return False
+
+
+# ---- Codebase Memory freshness: the index is accepted only for the exact working state it was built from
+INDEX_TRIES = cfcaps.INDEX_TRIES  # Owner policy 2026-12-12: index, retry once, then recorded Grep/Read fallback
+
+
+def _retrieval(d: Path) -> dict:
+    r = _try(d / "retrieval.json")
+    return r if isinstance(r, dict) and isinstance(r.get("points"), dict) else {"schema": "cf-retrieval-1", "points": {}}
+
+
+def index_begin(d: Path, point: str, cwd=".") -> dict:
+    """State S1, captured right before the Lead (re)indexes. Raises when the state cannot be determined: never guess."""
+    rec, st = _retrieval(d), repo_state(Path(cwd))
+    if st is None:
+        raise ValueError("the repository state cannot be determined (no git repository or git failed); stop")
+    p = rec["points"].setdefault(point, {"attempts": [], "mode": None})
+    if p.get("mode") == "fallback":
+        raise ValueError(f"retrieval for {point} is already in Grep/Read fallback ({p.get('reason')})")
+    p["pending"] = {"begin_ts": round(time.time(), 3), "s1_id": state_id(st), "root": st["root"], "head": st["head"]}
+    _write_json(d / "retrieval.json", rec)
+    return p["pending"]
+
+
+def index_end(d: Path, point: str, memory_status=None, unavailable: str | None = None, cwd=".") -> dict:
+    """State S2 plus the server's index_status. Accept the index only if it is ready, rooted at this worktree, scanned
+    after S1, and S1 == S2. A failed try is recorded; the second failure switches this point to Grep/Read fallback."""
+    rec = _retrieval(d)
+    p = rec["points"].get(point) or {}
+    pend = p.pop("pending", None)
+    if not pend:
+        raise ValueError(f"no pending index for {point}; run `cf.py index {d} begin --point {point}` first")
+    st = repo_state(Path(cwd))
+    if st is None:
+        raise ValueError("the repository state cannot be determined (no git repository or git failed); stop")
+    errors = []
+    if unavailable is not None:
+        errors.append(f"Codebase Memory unavailable: {unavailable or 'no reason given'}")
+    else:
+        status = json.loads(Path(memory_status).read_text(encoding="utf-8"))
+        errors += cfcaps.index_errors(status, st["root"], pend["begin_ts"])
+    if state_id(st) != pend["s1_id"] or os.path.normcase(st["root"]) != os.path.normcase(pend["root"]):
+        errors.append("the repository state changed while indexing (S1 != S2)")
+    p.setdefault("attempts", []).append({**pend, "end_ts": round(time.time(), 3), "s2_id": state_id(st), "ok": not errors,
+                                         "errors": errors})
+    if not errors:
+        p.update(mode="mcp", state_id=state_id(st), root=st["root"], head=st["head"], reason=None)
+    elif sum(1 for a in p["attempts"] if not a["ok"]) >= INDEX_TRIES:
+        p.update(mode="fallback", state_id=state_id(st), root=st["root"], head=st["head"],
+                 reason="; ".join(errors), retrieval="Grep/Read")
+    else:
+        p.update(mode=None)
+    rec["points"][point] = p
+    _write_json(d / "retrieval.json", rec)
+    return {"point": point, "ok": not errors, "errors": errors, "mode": p["mode"],
+            "next": "use Codebase Memory" if p["mode"] == "mcp" else "use Grep/Read; never claim graph results"
+            if p["mode"] == "fallback" else f"retry once: index again, then `cf.py index {d} begin/end --point {point}`"}
+
+
+def retrieval_status(d: Path, point: str, cwd=".") -> tuple[dict | None, str | None]:
+    """(decision, problem) for a dispatch point. An accepted index whose state no longer matches the tree is stale."""
+    p = _retrieval(d)["points"].get(point)
+    if not p or p.get("mode") not in ("mcp", "fallback"):
+        return None, (f"no Codebase Memory decision for {point}: run `cf.py index {d} begin --point {point}`, call "
+                      "index_repository, save index_status, then `cf.py index ... end`")
+    if p["mode"] == "mcp":
+        st = repo_state(Path(cwd))
+        if st is None:
+            return None, "the repository state cannot be determined; stop"
+        if state_id(st) != p.get("state_id"):
+            return None, f"the repository changed since the index for {point} was accepted; index again (begin/end)"
+    return {"point": point, "mode": p["mode"], "reason": p.get("reason"), "state_id": p.get("state_id"),
+            "root": p.get("root"), "head": p.get("head")}, None
+
+
+def _index_gated(reg: dict, role: str, categories) -> bool:
+    """True when the registry has an applicable capability with an `index_state` probe (real Codebase Memory)."""
+    cats = cfcaps.expand(categories) | set(categories)
+    return any(c["type"] == "infrastructure" and role in c.get("roles", []) and cats & set(c["categories"])
+               and any(p.get("kind") == "index_state" for p in c.get("probes", [])) for c in reg["capabilities"])
 
 
 def resolve_run(d: Path, role: str, registry=None, home=None, agents=None) -> dict:
@@ -246,6 +328,11 @@ def resolve_run(d: Path, role: str, registry=None, home=None, agents=None) -> di
             if c.get("lead_call") and not _lead_called(d, c["lead_call"]):
                 blocked_by.append(f"{c['id']}: the Lead has not run `{c['lead_call']}` in this run (no successful call in "
                                   "tool-log.jsonl); call it, then resolve again")
+    retrieval = None
+    if role in ("worker", "verifier") and _index_gated(reg, role, cls["categories"]):
+        retrieval, problem = retrieval_status(d, f"{role}-a{n}")
+        if problem:
+            blocked_by.append(f"codebase-memory: {problem}")
     manifest_errors = cfcaps.check_agent_file(agents, agent, bundle)
     blocked_by += manifest_errors
     for e in caps_out:
@@ -263,7 +350,7 @@ def resolve_run(d: Path, role: str, registry=None, home=None, agents=None) -> di
     rec = {"schema": "cf-bundle-1", "task_id": base["task_id"], "role": role, "attempt": n, "categories": cls["categories"],
            "registry_sha256": reg["_sha256"], "agent": agent, "preload_manifest": cfcaps.preload_names(bundle),
            "requirements": [e["requirement"] for e in caps_out if e.get("requirement")],
-           "capabilities": caps_out, "infrastructure": infra,
+           "capabilities": caps_out, "infrastructure": infra, **({"retrieval": retrieval} if retrieval else {}),
            "blocked": bool(blocked_by), "blocked_by": blocked_by, "ts": round(time.time(), 3)}
     out = d / (f"bundle-{role}.json" if role == "planner" else f"bundle-{role}-a{n}.json")
     first = _first_ts(_try(out) or {})
@@ -272,17 +359,23 @@ def resolve_run(d: Path, role: str, registry=None, home=None, agents=None) -> di
     return rec
 
 
-def record_model(d: Path, role: str, attempt: int, effective: str, source: str, packet: dict) -> dict:
-    p = _paths(d, attempt)
-    intended = _tier(packet, role)["model"] if role in ("worker", "verifier") else "sonnet"
+def record_model(d: Path, role: str, attempt: int, effective: str, source: str, packet: dict,
+                 source_kind: str = "lead_claim", effort: str | None = None, extra: dict | None = None) -> dict:
+    """model-<role>-aN.json. `source_kind` says who produced the evidence: the host (debug log, subagent transcript) or
+    the Lead's own claim. Only host evidence can satisfy the Verifier gate (stage3_errors)."""
+    tier = _tier(packet, role) if role in ("worker", "verifier") else {"model": "sonnet", "effort": None}
+    intended = tier["model"]
     routed = (packet.get("route") or {}).get("route")
     if not effective or effective == "unverified":
         status = "unverified"
     else:
         status = "match" if intended.lower() in effective.lower() else "mismatch"  # alias `sonnet` vs id `claude-sonnet-5-5`
+        if status == "match" and effort is not None and tier["effort"] and effort != tier["effort"]:
+            status = "mismatch"
     rec = {"schema": "cf-model-1", "task_id": packet["task_id"], "role": role, "attempt": attempt, "intended": intended,
-           "router_route": routed, "router_engine": (packet.get("route") or {}).get("engine"),
-           "effective": effective or "unverified", "source": source, "status": status}
+           "intended_effort": tier["effort"], "router_route": routed, "floor_route": (packet.get("route") or {}).get("floor_route"),
+           "effective": effective or "unverified", "effective_effort": effort or "unknown", "source": source,
+           "source_kind": source_kind, "status": status, **(extra or {})}
     old = _load_or_empty(d / f"model-{role}-a{attempt}.json")
     if old.get("status") == "mismatch" and (status != "mismatch" or old.get("effective") != rec["effective"]):
         # once a role is seen on the wrong model, a later "unverified" or "match" claim cannot replace it (reviewer B, F2)
@@ -290,6 +383,67 @@ def record_model(d: Path, role: str, attempt: int, effective: str, source: str, 
                          f"not {old.get('intended')}; that attempt cannot be verified (retry it on the intended model)")
     _write_json(d / f"model-{role}-a{attempt}.json", rec)
     return rec
+
+
+def find_transcript(agent_id: str, home: Path | None = None) -> Path:
+    """The host's transcript of one subagent: <claude home>/projects/*/*/subagents/agent-<id>.jsonl."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{6,64}", agent_id or ""):
+        raise ValueError(f"agent id {agent_id!r} is not a host agent id")
+    hits = sorted((Path(home) if home else cfcaps.claude_home()).glob(f"projects/*/*/subagents/agent-{agent_id}.jsonl"))
+    if len(hits) != 1:
+        raise ValueError(f"expected one host transcript for agent {agent_id}, found {len(hits)}")
+    return hits[0]
+
+
+def transcript_evidence(d: Path, role: str, attempt: int, transcript: Path, plugin: str = "councilflow") -> dict:
+    """Model, effort, tokens and time of one dispatch, read from the transcript Claude Code wrote for that subagent
+    (`agent-<id>.jsonl`, with `agent-<id>.meta.json` naming the agent type). Host-written, but a plain local file: it shows
+    which model the API reported, not that nobody edited the file afterwards."""
+    transcript = Path(transcript)
+    bundle = _load(d / f"bundle-{role}-a{attempt}.json")
+    want = f"{plugin}:{bundle['agent']}"
+    meta = _load(transcript.with_name(transcript.name[:-len(".jsonl")] + ".meta.json"))
+    if meta.get("agentType") != want:
+        raise ValueError(f"the transcript is of {meta.get('agentType')!r}, not {want!r}")
+    models, efforts, ids, stamps, requests = set(), set(), set(), [], {}
+    for line in transcript.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict):
+            continue
+        if isinstance(e.get("timestamp"), str):
+            stamps.append(e["timestamp"])
+        if e.get("type") != "assistant" or not isinstance(e.get("message"), dict):
+            continue
+        m = e["message"]
+        if isinstance(m.get("model"), str) and m["model"] != "<synthetic>":
+            models.add(m["model"])
+        if isinstance(e.get("effort"), str):
+            efforts.add(e["effort"])
+        if isinstance(e.get("agentId"), str):
+            ids.add(e["agentId"])
+        u = m.get("usage")
+        if isinstance(u, dict):  # one API request can span several lines; its last usage counts once
+            requests[e.get("requestId") or id(e)] = u
+    if not models:
+        raise ValueError("the transcript has no assistant message with a model")
+    agent_id = ids.pop() if len(ids) == 1 else None
+    for f in d.glob(f"model-{role}-a*.json"):
+        if f.name != f"model-{role}-a{attempt}.json" and agent_id and _load_or_empty(f).get("agent_id") == agent_id:
+            raise ValueError(f"agent {agent_id} is already recorded in {f.name}; every attempt needs its own dispatch")
+    tok = {k: sum(int(u.get(k) or 0) for u in requests.values())
+           for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")} if requests else None
+    seconds = None
+    with contextlib.suppress(ValueError, IndexError):
+        t = sorted(time.mktime(time.strptime(s[:19], "%Y-%m-%dT%H:%M:%S")) for s in stamps)
+        seconds = t[-1] - t[0]
+    model = models.pop() if len(models) == 1 else "mixed:" + ",".join(sorted(models))
+    effort = efforts.pop() if len(efforts) == 1 else ("mixed:" + ",".join(sorted(efforts)) if efforts else None)
+    return record_model(d, role, attempt, model, f"host transcript {transcript.name}", _load(_paths(d, attempt)["packet"]),
+                        source_kind="host_transcript", effort=effort,
+                        extra={"agent_id": agent_id, "tokens": tok, "seconds": seconds, "api_requests": len(requests)})
 
 
 def host_evidence(d: Path, role: str, attempt: int, log_text: str, occurrence: int | None = None, plugin: str = "councilflow") -> dict:
@@ -344,7 +498,8 @@ def host_evidence(d: Path, role: str, attempt: int, log_text: str, occurrence: i
     _write_json(bundle_file, bundle)
     _write_json(d / f"host-evidence-{role}-a{attempt}.json", rec)
     if role != "planner" and run_["model"]:
-        record_model(d, role, attempt, run_["model"], f"host debug log line {run_['line']}", _load(_paths(d, attempt)["packet"]))
+        record_model(d, role, attempt, run_["model"], f"host debug log line {run_['line']}", _load(_paths(d, attempt)["packet"]),
+                     source_kind="host_debug_log", extra={"agent_id": run_["agent_id"]})
     return rec
 
 
@@ -484,16 +639,23 @@ def stage3_errors(d: Path, n: int, packet: dict, verdict: dict, registry=None) -
             errors.append("the frontend Verifier bundle requires rendered_evidence in the verdict")
         m = d / f"model-{role}-a{n}.json"
         if m.is_file():
-            if _load(m).get("status") == "mismatch":
+            mrec = _load(m)
+            if mrec.get("status") == "mismatch":
                 errors.append(f"{role} ran on a different model than intended; the dispatch is invalid")
+            elif role == "verifier" and not (mrec.get("status") == "match" and mrec.get("source_kind") in HOST_SOURCES
+                                             and mrec.get("intended") == VERIFIER_TIER["model"]
+                                             and mrec.get("effective_effort") == VERIFIER_TIER["effort"]):
+                errors.append(f"{m.name}: the Verifier needs host-observed {VERIFIER_TIER['model']}/{VERIFIER_TIER['effort']} "
+                              f"evidence (got status {mrec.get('status')!r}, source {mrec.get('source_kind', 'lead_claim')!r}, "
+                              f"effort {mrec.get('effective_effort', 'unknown')!r}); record it with "
+                              "`cf.py model-evidence --agent-id ID` from the host transcript")
         else:
-            errors.append(f"no {m.name}: record the effective model (status may be `unverified`, never absent)")
+            errors.append(f"no {m.name}: record the effective model" + (" from the host transcript (`--agent-id`)"
+                          if role == "verifier" else " (status may be `unverified` for the Worker, never absent)"))
     ids = [(_load(f).get("agent_id"), f.name) for f in sorted(d.glob("host-evidence-worker-a*.json"))]
     seen_ids = [i for i, _ in ids if i]
     if len(seen_ids) != len(set(seen_ids)):
         errors.append("the host log shows the same Worker agent id on two attempts; every attempt needs a fresh Worker")
-    if packet.get("route", {}).get("engine") != "aurelio-labs/semantic-router" and not packet.get("route", {}).get("fallback"):
-        errors.append("the packet's route was not decided by the Aurelio router and is not marked as an explicit fallback")
     return errors
 
 
@@ -536,7 +698,7 @@ def _machine_checks(add, registry=None, home=None, memory_status=None) -> None:
             continue
         rows, skipped = [], []
         for p in c["probes"]:
-            if p.get("kind") == "memory_status_file" and not memory_status:
+            if p.get("kind") == "index_state":
                 skipped.append(f"{p.get('name')}: per-run evidence, checked by `cf.py preflight` (or pass --memory-status)")
                 continue
             rows.append(cfcaps.probe(p, ctx))
@@ -563,14 +725,21 @@ def doctor(agents_dir: Path = HERE.parents[2] / "agents", config_path: Path = HE
             if not isinstance(r, dict) or not isinstance(r.get("name"), str) or not r["name"].strip():
                 raise ValueError("every route needs a non-empty string `name`")
             names.append(r["name"])
-            if not _strings(r.get("examples")) or not r["examples"]:
-                raise ValueError(f"route {r['name']!r}: `examples` must be a non-empty list of non-blank strings")
+            if not _strings(r.get("tags")) or not r["tags"]:
+                raise ValueError(f"route {r['name']!r}: `tags` must be a non-empty list of non-blank strings")
             meta = r.get("metadata")
-            for k in ("worker_model", "worker_effort", "verifier_model", "verifier_effort"):
+            for k in ("worker_model", "worker_effort"):
                 if not isinstance(meta, dict) or not isinstance(meta.get(k), str) or not meta[k].strip():
                     raise ValueError(f"route {r['name']!r}: metadata.{k} must be a non-empty string")
+            if (meta["worker_model"], meta["worker_effort"]) not in WORKER_TIERS:
+                raise ValueError(f"route {r['name']!r}: worker tier {meta['worker_model']}/{meta['worker_effort']} is not one of {sorted(WORKER_TIERS)}")
         if len(set(names)) != len(names):
             raise ValueError("duplicate route names")
+        tags = [t for r in routes for t in r["tags"]]
+        if len(set(tags)) != len(tags):
+            raise ValueError("a route tag maps to two routes")
+        if errs := _rule_errors(cfg.get("risk_rules", []), set(names)):
+            raise ValueError("; ".join(errs))
         add("routes.json valid", True)
     except Exception as exc:  # any failure means routing is unusable
         add("routes.json valid", False, f"{type(exc).__name__}: {exc}")
@@ -579,7 +748,6 @@ def doctor(agents_dir: Path = HERE.parents[2] / "agents", config_path: Path = HE
         texts = cfcaps.render_all(reg)
         drift = [n for n, t in texts.items() if not (Path(agents_dir) / n).is_file() or (Path(agents_dir) / n).read_text(encoding="utf-8") != t]
         add("capability registry loads and every agent file matches it (gen-agents --check)", not drift, ", ".join(drift))
-        add("registry: Aurelio semantic-router is the routing engine", cfcaps.by_id(reg, "semantic-router")["source"].endswith("aurelio-labs/semantic-router"))
     except Exception as exc:  # a broken registry means no enforcement
         add("capability registry loads and every agent file matches it (gen-agents --check)", False, f"{type(exc).__name__}: {exc}")
     for role in ("planner", "worker", "verifier"):
@@ -656,15 +824,9 @@ def capability_report(d: Path, attempt: int | None = None) -> dict:
                     seen = host.get("preloaded_by_host")
                     got = isinstance(seen, list) and c["preload_name"] in seen
                     obs = {"state": "observed" if got else "not_observed", "source": f"{hf.name} preloaded_by_host"}
-            elif cid == "semantic-router":
-                if not route.get("engine"):
-                    obs = {"state": "unknown", "source": f"no route recorded in {pname}"}
-                else:
-                    # the packet is an editable file, so its route field is the Lead's record, not an independent observation
-                    got = route["engine"] == "aurelio-labs/semantic-router" and not route.get("fallback")
-                    obs = {"state": "declared" if got else "not_observed",
-                           "source": f"{pname} route engine={route['engine']} route={route.get('route')} fallback={bool(route.get('fallback'))} "
-                                     "(declared in the editable packet, not independently observed)"}
+            elif cid == "codebase-memory" and (b.get("retrieval") or {}).get("mode") == "fallback":
+                obs = {"state": "fallback", "source": f"{bname} retrieval: Grep/Read fallback ({b['retrieval'].get('reason')}); "
+                                                      "no graph retrieval is claimed"}
             elif cid in MCP_SERVERS:
                 calls = _tool_calls(d, role, n, b)
                 hits = sorted({e["tool"] for e in calls or [] if e.get("ok") is True and e["tool"].startswith("mcp__")

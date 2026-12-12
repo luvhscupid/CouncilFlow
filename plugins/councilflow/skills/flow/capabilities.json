@@ -51,43 +51,6 @@
       "limitations": "The current integration is explicit MCP compression. Claude Code API traffic is NOT routed through the Headroom proxy unless ANTHROPIC_BASE_URL points at it; the optional proxy probe reports that, and the owner decides whether proxy routing should become mandatory. Compression of tool output is never applied to criteria, constraints or paths."
     },
     {
-      "id": "semantic-router",
-      "name": "Aurelio Labs Semantic Router",
-      "type": "infrastructure",
-      "mandatory": true,
-      "status": "resolved",
-      "observation": "packet-aN.json route (engine, route, fallback)",
-      "application": "unknown: a route decision is advice about the model tier, not proof it was applied",
-      "source": "https://github.com/aurelio-labs/semantic-router",
-      "installed": "pip semantic-router 1.3.1 (Aurelio AI)",
-      "mechanism": "cfcaps.route_aurelio: aurelio-labs/semantic-router IndexedRouter with FastEmbedEncoder (BAAI/bge-small-en-v1.5, cached, offline) over routes.json.",
-      "categories": [
-        "backend",
-        "frontend",
-        "fullstack",
-        "infrastructure"
-      ],
-      "roles": [
-        "planner",
-        "worker",
-        "verifier"
-      ],
-      "confidence_threshold": 0.7,
-      "probes": [
-        {
-          "name": "aurelio router canary",
-          "kind": "aurelio_router",
-          "version": "1.3.1",
-          "canary": "small bug fix",
-          "canary_route": "simple_change",
-          "confidence_threshold": 0.7
-        }
-      ],
-      "evidence": "route decision (engine, route, confidence, config hash) in packet.route; effective model from the dispatch event.",
-      "failure": "no route or router unavailable blocks dispatch",
-      "limitations": "A route decision is advice about the intended model. It does not prove which model executed; the effective model is recorded separately and a mismatch invalidates the dispatch. Threshold 0.70 was set from measured confidences (exact vocabulary phrases 0.72-0.85; paraphrases 0.65-0.70; nonsense 0.53-0.64), not from a fitted calibration; off-vocabulary tags therefore return NO_MATCH and the Lead falls back to the Planner's own tier recommendation."
-    },
-    {
       "id": "codebase-memory",
       "name": "Codebase Memory MCP (DeusData)",
       "type": "infrastructure",
@@ -97,7 +60,7 @@
       "application": "unknown: no application evidence is recorded",
       "source": "https://github.com/DeusData/codebase-memory-mcp",
       "installed": "plugin codebase-memory@codebase-memory 0.12.1 (npx codebase-memory-mcp@0.12.1)",
-      "mechanism": "MCP server plugin:codebase-memory:codebase-memory-mcp; the Lead calls index_status and search_graph and saves the raw index_status JSON for the freshness probe.",
+      "mechanism": "MCP server plugin:codebase-memory:codebase-memory-mcp. The Lead brackets every index with `cf.py index begin` (repository state S1) and `cf.py index end` (state S2 plus the raw index_status JSON) for the orientation point and before every Worker and Verifier dispatch.",
       "categories": [
         "backend",
         "frontend",
@@ -114,16 +77,18 @@
         {
           "name": "mcp connected",
           "kind": "mcp_server",
-          "server": "plugin:codebase-memory:codebase-memory-mcp"
+          "server": "plugin:codebase-memory:codebase-memory-mcp",
+          "required": false
         },
         {
-          "name": "index ready, rooted here and fresh",
-          "kind": "memory_status_file"
+          "name": "index accepted for this repository state, or recorded Grep/Read fallback",
+          "kind": "index_state",
+          "point": "lead"
         }
       ],
-      "evidence": "index_status JSON saved by the Lead, compared by cf.py with git (latest commit and modified files).",
-      "failure": "blocks repository-dependent work",
-      "limitations": "Connected, indexed, fresh and actually used are four different facts. cf.py checks the first three; use of retrieved facts is only visible in transcripts. The status JSON is supplied by the Lead."
+      "evidence": "retrieval.json: per dispatch point the state id the index was accepted for (S1 == S2, ready, same root, scanned after S1) or the recorded fallback reason.",
+      "failure": "Owner policy 2026-12-12: index, retry once, then continue with recorded Grep/Read fallback. An undeterminable repository state stops the run. Verification is never degraded.",
+      "limitations": "The server does not report which tree state it indexed, so cf.py brackets the index between two repository-state captures and requires a scan time after the first. The repository state covers every staged, unstaged, deleted and untracked non-ignored file (git exclude rules); submodule contents are not inspected. The server's own ignored-file, worktree and readiness semantics are not tested. Graph results are navigation hints: the filesystem and git are authoritative. Use of retrieved facts is only visible in transcripts. The status JSON is supplied by the Lead."
     },
     {
       "id": "ponytail-ultra",

@@ -1,9 +1,10 @@
-"""CouncilFlow core: run-directory paths, hashing, JSON files, the run log, the pinned baseline and the router call.
+"""CouncilFlow core: run-directory paths, hashing, JSON files, the run log, the pinned baseline and the deterministic risk floor.
 
 Standard library only. Every other cf module builds on this one; it imports none of them."""
 from __future__ import annotations
 
 import contextlib
+import fnmatch
 import hashlib
 import json
 import os
@@ -21,15 +22,24 @@ from cfmutation import has_cmd as _has_cmd  # noqa: E402
 WORKER_TIERS = {("opus", "high"), ("opus", "medium"), ("sonnet", "high"), ("sonnet", "medium")}
 
 TIER_RANK = {("sonnet", "medium"): 0, ("sonnet", "high"): 1, ("opus", "medium"): 2, ("opus", "high"): 3}
+# Owner decision 2026-12-12: every Verifier dispatch runs on this tier, whatever the route or Planner says.
+VERIFIER_TIER = {"model": "opus", "effort": "high"}
+HOST_SOURCES = ("host_debug_log", "host_transcript")  # model evidence the host wrote, not the Lead's word
+# Why an attempt failed decides the retry (Step 5). Only the Worker's own failures use up its attempts (max_attempts).
+CAUSES = ("implementation", "missing_context", "bad_packet", "wrong_criteria", "environment", "out_of_scope", "unknown")
+WORKER_CAUSES = ("implementation", "out_of_scope")
+CAUSE_CAP = 2  # retries per other cause before the owner decides
+VERIFIER_REDISPATCHES = 2  # invalid verdicts per attempt before the owner decides
 
 # Headroom leaves markers like "[N items compressed ... hash=abc]"; criteria must never be compressed.
 # headroom-ai 0.45 writes `<<ccr:<hex>,<type>,<size>>>`; older builds wrote "[N items compressed ... hash=abc]"
 COMPRESSED = re.compile(r"compressed[^\]\n]*hash=|hash=[0-9a-f]{8,}|<<ccr:[0-9a-f]{6,}", re.I)
 
-PACKET_FIELDS = ("task_id", "attempt", "objective", "context", "instructions", "files", "constraints",
+PACKET_FIELDS = ("task_id", "attempt", "objective", "context", "instructions", "files", "writes", "constraints",
                  "criteria", "expected_output", "tests", "decisions", "worker")
 
-VERBATIM = ("objective", "instructions", "files", "constraints", "criteria", "tests")
+# `files` = what the Worker should read (no permission to modify); `writes` = the exact paths it may add, edit, delete or rename
+VERBATIM = ("objective", "instructions", "files", "writes", "constraints", "criteria", "tests")
 
 CRITERION_KEYS = {"id", "text", "command", "check", "timeout"}  # `check` is advisory prose, not pinned; `timeout` is pinned
 
@@ -119,20 +129,73 @@ def _strings(value) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) and v.strip() for v in value)
 
 
-def route(tags: str, config_path: Path = HERE.parent / "routes.json", engine: str = "aurelio") -> dict:
-    """Route tags to tiers with the Aurelio semantic router. Any other engine name is an error; there is no fallback."""
-    if engine == "aurelio":
-        reg_cap = cfcaps.by_id(cfcaps.load_registry(), "semantic-router")
-        r = cfcaps.route_aurelio(tags, reg_cap, Path(config_path))
-        out = {"engine": r["engine"], "fallback": False, "status": r["status"], "route": r["route"], "confidence": r["confidence"],
-               "route_config_sha256": file_sha(config_path), "input_sha256": _sha(tags.encode("utf-8")),
-               "worker_floor": None, "verifier": None}
-        if r["status"] == "MATCHED":
-            m = r["metadata"]
-            out["worker_floor"] = {"model": m["worker_model"], "effort": m["worker_effort"]}
-            out["verifier"] = {"model": m["verifier_model"], "effort": m["verifier_effort"]}
-        return out
-    raise ValueError(f"unknown routing engine {engine!r}")
+def _rule_errors(rules, names) -> list[str]:
+    if not isinstance(rules, list):
+        return ["risk_rules must be a list"]
+    return [f"risk rule {i}: needs a known `route` and `paths`/`keywords` lists of non-blank strings" for i, r in enumerate(rules)
+            if not isinstance(r, dict) or r.get("route") not in names
+            or not all(_strings(r.get(k, [])) or r.get(k, []) == [] for k in ("paths", "keywords"))]
+
+
+def risk_rules(cwd=None, config_path: Path = HERE.parent / "routes.json") -> tuple[dict, list, str | None]:
+    """(routes config, plugin + owner risk rules, owner file sha). The owner file sits at the repository root, found
+    from any subfolder; it can only add rules."""
+    cfg = json.loads(Path(config_path).read_text(encoding="utf-8"))
+    here = Path(cwd or Path.cwd())
+    from cfexec import _git  # cfexec imports this module; a call-time import keeps the layering
+    try:
+        top = _git(here, "rev-parse", "--show-toplevel")
+        root = Path(top.stdout.decode("utf-8", "replace").strip()) if top.returncode == 0 else here
+    except OSError:
+        root = here
+    owner = root / ".councilflow" / "risk.json"
+    if not owner.is_file():
+        return cfg, list(cfg.get("risk_rules", [])), None
+    extra = json.loads(owner.read_text(encoding="utf-8"))
+    extra = extra.get("risk_rules") if isinstance(extra, dict) else None
+    if errs := _rule_errors(extra, {r["name"] for r in cfg["routes"]}):
+        raise ValueError(f"{owner}: {'; '.join(errs)}")
+    return cfg, list(cfg.get("risk_rules", [])) + extra, file_sha(owner)
+
+
+def sensitive(path, rules) -> bool:
+    return any(fnmatch.fnmatchcase(str(path).replace("\\", "/").lower(), g.lower()) for r in rules for g in r.get("paths", []))
+
+
+def route(tags: str, config_path: Path = HERE.parent / "routes.json", writes=(), criteria=(), cwd=None) -> dict:
+    """Deterministic, raise-only Worker floor: the highest tier among the route tags and every risk rule that a declared
+    write path or criterion text matches. No model and no network; an off-vocabulary tag is an error, never a guess.
+    Rules come from routes.json plus the owner's optional <repo root>/.councilflow/risk.json, which can only add rules."""
+    cfg, rules, owner_sha = risk_rules(cwd, config_path)
+    names = {r["name"]: r for r in cfg["routes"]}
+    by_tag = {t: r for r in cfg["routes"] for t in r["tags"]}
+    rank = lambda r: TIER_RANK[(r["metadata"]["worker_model"], r["metadata"]["worker_effort"])]
+    got = [t for t in (" ".join(x.lower().split()) for x in str(tags).split("|")) if t]
+    unknown = [t for t in got if t not in by_tag]
+    if not got or unknown:
+        raise ValueError(f"route tags {unknown or [str(tags)]} are not in the vocabulary: {' | '.join(by_tag)}")
+    text = " ".join(str(c.get("text", "")) if isinstance(c, dict) else str(c) for c in criteria).lower()
+    matches = []
+    for r in rules:
+        matches += [{"route": r["route"], "by": f"path {w}"} for w in writes if sensitive(w, [r])]
+        matches += [{"route": r["route"], "by": f"keyword {k!r}"} for k in r.get("keywords", [])
+                    if re.search(rf"\b{re.escape(k.lower())}\b", text)]
+    tag_route = max((by_tag[t] for t in got), key=rank)
+    top = max([tag_route] + [names[m["route"]] for m in matches], key=rank)
+    return {"engine": "deterministic", "version": cfg.get("version"), "status": "MATCHED", "tags": got, "route": tag_route["name"],
+            "floor_route": top["name"], "risk_matches": matches,
+            "worker_floor": {"model": top["metadata"]["worker_model"], "effort": top["metadata"]["worker_effort"]},
+            "route_config_sha256": file_sha(config_path), "owner_risk_sha256": owner_sha, "input_sha256": _sha(str(tags).encode("utf-8"))}
+
+
+def packet_floor(packet: dict, cwd=None, config_path: Path = HERE.parent / "routes.json") -> dict:
+    """The floor recomputed from the packet's own tags, writes and criteria; the stored route field is never trusted.
+    A packet built before the tag table (route name only) uses every tag of that route, which gives the same floor."""
+    rt = packet.get("route") or {}
+    tags = rt.get("tags")
+    if not tags and rt.get("route"):
+        tags = next((r["tags"] for r in json.loads(Path(config_path).read_text(encoding="utf-8"))["routes"] if r["name"] == rt["route"]), [])
+    return route("|".join(tags or []), config_path, writes=packet.get("writes") or [], criteria=packet.get("criteria") or [], cwd=cwd)
 
 
 def _text(v) -> bool:
@@ -224,8 +287,9 @@ def _norm(p) -> str:
 
 
 def _tier(packet: dict, role: str) -> dict:
-    t = ((packet.get("route") or {}).get("verifier") if role == "verifier" else None) or packet["worker"]
-    return {"model": t["model"], "effort": t["effort"]}
+    if role == "verifier":  # fixed: route tags, NO_MATCH and the Planner can neither lower nor pick it
+        return dict(VERIFIER_TIER)
+    return {"model": packet["worker"]["model"], "effort": packet["worker"]["effort"]}
 
 
 def all_commands(packet: dict) -> bool:

@@ -22,8 +22,7 @@ Requirements:
 - `claude` (Claude Code) to load the plugin.
 - `cmd.exe` as the shell. Criterion `command` strings run through the platform shell, so on Windows
   single quotes do not group arguments.
-- For `cf.py route`: the `semantic-router` and `fastembed` packages, at the versions pinned in the CI
-  workflow. The router has no fallback engine.
+- Nothing extra for `cf.py route`: the tag table and risk rules in `routes.json` need only the standard library.
 
 ## Install
 

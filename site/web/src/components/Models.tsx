@@ -4,7 +4,7 @@ import { tiers, blob } from '../content'
 const roles = [
   { role: 'Lead', how: 'Static: sonnet / medium, from the flow skill\'s frontmatter.' },
   { role: 'Planner', how: 'Static: sonnet / high, from the agent frontmatter. It recommends a Worker tier but never picks its own grader.' },
-  { role: 'Worker', how: 'The higher of the Planner\'s recommendation and the router floor. Going below the floor needs a written override_reason.' },
+  { role: 'Worker', how: 'The higher of the Planner\'s recommendation and the risk floor from the routes.json tag table and risk rules. Nothing in a packet can lower the floor; only the owner changes risk rules.' },
   { role: 'Verifier', how: 'The router\'s Verifier tier, otherwise the Worker\'s tier.' },
 ]
 
@@ -54,7 +54,7 @@ export default function Models() {
             </table>
           </div>
           <p className="mt-6 text-sm text-silver">
-            This picker only looks up the shipped examples. The real router (Aurelio Labs semantic-router with a local BAAI/bge-small-en-v1.5 encoder) embeds the Planner's route tags and returns no match when nothing is close enough. An explicit lexical fallback exists and is recorded when used.
+            This picker only looks up the shipped examples. The real floor comes from the same fixed table plus rules for sensitive paths and risk keywords, which can only raise it. A tag outside the table is an error, never a guess.
           </p>
         </div>
       </div>

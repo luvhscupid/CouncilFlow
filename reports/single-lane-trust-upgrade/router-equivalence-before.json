@@ -1,0 +1,116 @@
+[
+ [
+  "single file edit",
+  "simple_change",
+  "simple_change",
+  0.7836
+ ],
+ [
+  "small bug fix",
+  "simple_change",
+  "simple_change",
+  0.8495
+ ],
+ [
+  "typo or rename",
+  "simple_change",
+  "simple_change",
+  0.7795
+ ],
+ [
+  "docs update",
+  "simple_change",
+  "simple_change",
+  0.8316
+ ],
+ [
+  "config tweak",
+  "simple_change",
+  "simple_change",
+  0.8495
+ ],
+ [
+  "add a test",
+  "simple_change",
+  "simple_change",
+  0.7196
+ ],
+ [
+  "multi file feature",
+  "standard_feature",
+  "standard_feature",
+  0.8402
+ ],
+ [
+  "bounded refactor",
+  "standard_feature",
+  "standard_feature",
+  1.0
+ ],
+ [
+  "new cli option",
+  "standard_feature",
+  "standard_feature",
+  0.8402
+ ],
+ [
+  "api endpoint change",
+  "standard_feature",
+  "standard_feature",
+  0.8513
+ ],
+ [
+  "ui component change",
+  "standard_feature",
+  "standard_feature",
+  0.8513
+ ],
+ [
+  "architecture change",
+  "high_risk",
+  "high_risk",
+  0.8117
+ ],
+ [
+  "security sensitive change",
+  "high_risk",
+  "high_risk",
+  0.8042
+ ],
+ [
+  "data migration",
+  "high_risk",
+  "high_risk",
+  0.8353
+ ],
+ [
+  "concurrency change",
+  "high_risk",
+  "high_risk",
+  0.795
+ ],
+ [
+  "public api break",
+  "high_risk",
+  "high_risk",
+  0.8061
+ ],
+ [
+  "unfamiliar system debugging",
+  "hard_reasoning",
+  "hard_reasoning",
+  1.0
+ ],
+ [
+  "difficult algorithm",
+  "hard_reasoning",
+  "hard_reasoning",
+  0.8133
+ ],
+ [
+  "cross cutting redesign",
+  "hard_reasoning",
+  "hard_reasoning",
+  1.0
+ ]
+]

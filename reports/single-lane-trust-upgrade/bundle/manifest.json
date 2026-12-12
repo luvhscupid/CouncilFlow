@@ -1,0 +1,25 @@
+{
+  "title": "CouncilFlow 2.x Single-Lane Trust Upgrade",
+  "created": "2026-12-12",
+  "status": "approved implementation direction",
+  "source_review_commit": "835932b",
+  "source_boundary": {
+    "local_branch_reconciled": false,
+    "codebase_mcp_server_tested": false,
+    "freshness_check_review_reported": "cf.py check exercised with real git changes and a hand-made index status file"
+  },
+  "approved_policy": {
+    "codebase_mcp": "retry indexing once, then recorded Grep/Read fallback",
+    "verification": "never degraded; fixed high-tier Opus with enforced model evidence",
+    "worker_execution": "single lane; no fleet in this implementation"
+  },
+  "steps": [
+    "0-local-reconciliation",
+    "1-fixed-verifier-and-telemetry",
+    "2-mcp-freshness",
+    "3-write-scope",
+    "4-risk-floor-and-router-replacement",
+    "5-cause-aware-escalation",
+    "6-measurement"
+  ]
+}

@@ -112,8 +112,7 @@ separately.
 
 ## Testing
 
-Static product checks use only Python 3.11 or newer with the standard library, plus the
-`semantic-router` and `fastembed` packages pinned in the CI workflow for the routing tests:
+Static product checks use only Python 3.11 or newer with the standard library:
 
 ```sh
 python3 -m unittest discover -s tests -v

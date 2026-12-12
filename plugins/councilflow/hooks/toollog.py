@@ -10,13 +10,20 @@ import sys
 import time
 
 
+TAIL = 256 * 1024  # shortcut: a run whose start is more than 256 KiB of events back is not found; widen if runs get that long
+
+
 def active_run(start: Path) -> Path | None:
     for root in (start, *start.parents):
         log = root / ".councilflow/v2/runs.jsonl"
         if not log.is_file():
             continue
         open_runs = []
-        for line in log.read_text(encoding="utf-8").splitlines():
+        with open(log, "rb") as f:  # the log only grows; the active run's start is near the end
+            size = f.seek(0, 2)
+            f.seek(max(0, size - TAIL))
+            lines = f.read().decode("utf-8", "replace").splitlines()[1 if size > TAIL else 0:]  # drop the cut line
+        for line in lines:
             try:
                 e = json.loads(line)
                 task, event = e["task_id"], e["event"]

@@ -6,7 +6,11 @@
                                                      (baseline.json + hash in the log), create the run dir
   cf.py packet DRAFT --task-id ID --dir RUNDIR       Planner draft -> RUNDIR/packet-a1.json (+ risks.json)
   cf.py next RUNDIR                                  the one next action for the Lead
-  cf.py retry PACKET VERDICT_OR_REPORT [--note TEXT]   write packet-a<N+1>.json (refused past the pinned limit)
+  cf.py retry PACKET VERDICT_OR_REPORT [--cause C] [--note TEXT] [--context TEXT] [--replan DRAFT]
+            [--writes-add PATH... --owner-authorized TEXT]   write packet-a<N+1>.json by cause:
+            implementation (FAIL default; one tier up when a criterion fails twice or regresses), missing_context,
+            bad_packet, environment (own caps, no Worker attempt), out_of_scope (owner-authorized), wrong_criteria|unknown
+            (ask owner); implementation and out_of_scope retries are refused past the Worker attempts pinned at start
   cf.py check RUNDIR                                 run every criterion `command` on the real tree (mixed packets too), write
                                                      check-a<N>.json (a command check, NOT a verdict); a FAIL blocks every PASS
   cf.py mutate RUNDIR [--repo ROOT] [--base REF]     run each criterion `command` on a copy (control), then again with the changed files
@@ -22,6 +26,12 @@
   cf.py preflight RUNDIR [--memory-status FILE]      probe the mandatory infrastructure -> preflight.json (exit 2 = blocked)
   cf.py resolve RUNDIR --role planner|worker|verifier   resolve + validate the role's mandatory bundle -> bundle-*.json (exit 2 = blocked)
   cf.py model-evidence RUNDIR --role R --attempt N --effective MODEL [--source TEXT]   record the model that really ran
+  cf.py model-evidence RUNDIR --role R --attempt N --agent-id ID | --transcript FILE   ... from the host's subagent transcript
+                                                     (model, effort, tokens, seconds); the Verifier gate accepts only host evidence
+  cf.py index RUNDIR begin --point P                 Codebase Memory freshness: capture repository state S1 (P = lead, worker-aN, verifier-aN)
+  cf.py index RUNDIR end --point P --memory-status FILE | --unavailable REASON   state S2 + index_status: accept, retry once,
+                                                     then record Grep/Read fallback (exit 2 = not decided yet: retry)
+  cf.py telemetry RUNDIR [--runs RUNS.jsonl]         read-only: per-attempt tiers, model evidence, tokens, causes, outcomes
   cf.py gen-agents [--check]                         (re)generate every role/category agent file from the registry
   cf.py host-evidence RUNDIR --role R --attempt N --debug-log FILE [--occurrence K]   what the host's debug log says was preloaded and which model ran
   cf.py capability-report RUNDIR [--attempt N]       read-only: per role and capability, separate CONFIGURED / PRELOADED / OBSERVED / APPLIED evidence with its source
@@ -31,7 +41,7 @@
   cf.py end TASK_ID OUTCOME --runs RUNS.jsonl        log the end; `verified` is refused unless the run directory proves completion
   cf.py doctor [--static] [--memory-status FILE]     setup health check: plugin files, then this machine's mandatory
                                                      capabilities and preflight probes (--static: plugin files only)
-  cf.py route "<planner route tags>"                 Worker floor + Verifier tier (semantic router)
+  cf.py route "<planner route tags>"                 deterministic Worker floor for the tags (risk rules need a packet)
   cf.py check-packet PACKET [--original FIRST]       Lead -> Worker packet; retries keep criteria identical
   cf.py check-report PACKET REPORT                   Worker -> Verifier report
   cf.py check-verdict PACKET VERDICT                 Verifier -> Lead; prints next: done|retry|escalate
@@ -70,7 +80,8 @@ from cfmutation import has_cmd as _has_cmd, summary as mutation_summary  # noqa:
 import cfcore  # noqa: E402
 from cfcore import (  # noqa: E402,F401
     BASES, CF_EVENTS, COMPRESSED, CRITERION_KEYS, LEDGER, MAX_ATTEMPTS,
-    NO_PASS_BASES, PACKET_FIELDS, TASK_ID, TIER_RANK, VERBATIM, VERDICT_REQUIREMENT_FIELDS,
+    NO_PASS_BASES, PACKET_FIELDS, TASK_ID, TIER_RANK, VERBATIM, VERDICT_REQUIREMENT_FIELDS, VERIFIER_TIER, HOST_SOURCES,
+    CAUSES, WORKER_CAUSES, CAUSE_CAP, VERIFIER_REDISPATCHES, packet_floor, risk_rules, sensitive, _rule_errors,
     VERDICT_SCHEMA, WORKER_TIERS, _append_event, _cf_event, _claimed, _ended,
     _events, _fail, _key, _latest, _ledger, _ledger_append,
     _load, _load_or_empty, _locked, _norm, _paths, _registry,
@@ -86,7 +97,7 @@ from cfexec import (  # noqa: E402,F401
     _changed_file_errors, _copy_env, _copy_into, _exact_name, _fresh_run, _git, _is_test_file, _output_shape,
     _probe_copy, _redact, _reported_files, _revert, _run_shell, _snapshot_for, _start_content, _tree_diff,
     _tree_files, _tree_files_moved, _tree_hashes, _tree_state, _unreported, mutation_probe, run_check, run_mutation,
-    start_snapshot, store_start_files,
+    start_snapshot, store_start_files, CACHE_DIRS, repo_state, scope_changes, scope_errors, state_id,
 )
 import cfevidence  # noqa: E402
 from cfevidence import (  # noqa: E402,F401
@@ -94,31 +105,32 @@ from cfevidence import (  # noqa: E402,F401
     _machine_checks, _note_fail, _rejected, _stage3_files, _tool_calls, _worker_changed, _worker_dispatches,
     adhd_run, capability_report, capability_rows, capability_summary, classify_run, doctor, haystack, host_evidence,
     issue_dispatch, load_classification, preflight_run, record_model, resolve_run, role_dispatch, stage3_errors,
+    INDEX_TRIES, _index_gated, _retrieval, find_transcript, index_begin, index_end, retrieval_status, transcript_evidence,
 )
 import cfgates  # noqa: E402
 from cfgates import (  # noqa: E402,F401
     check_independent_verdict, check_packet, check_report, check_verdict, evaluate_attempt, mutation_evidence,
     next_action, packet_warnings, report_warnings, validate_check, validate_mutation, verify_completion,
+    escalation_trigger, retry, retry_counts, worker_attempts,
 )
 import cflessons  # noqa: E402
 from cflessons import (  # noqa: E402,F401
-    LESSON_HINTS, _sig, _usage, cost, lessons, metrics,
+    LESSON_HINTS, _sig, _usage, cost, lessons, metrics, telemetry,
 )
 
 
-def build_packet(draft: dict, task_id: str, engine: str = "aurelio") -> tuple[dict, bool]:
-    """Draft -> Worker packet; a below-floor worker tier is raised to the router floor. Returns (packet, raised)."""
+def build_packet(draft: dict, task_id: str, cwd=None) -> tuple[dict, bool]:
+    """Draft -> Worker packet; a below-floor worker tier is always raised to the risk floor. Returns (packet, raised)."""
     packet = {f: draft[f] for f in PACKET_FIELDS if f in draft}
-    packet.update(task_id=task_id, attempt=1, route=route(str(draft.get("route_tags", "")), engine=engine))
+    writes = draft.get("writes") if _strings(draft.get("writes")) else []
+    crit = draft.get("criteria") if isinstance(draft.get("criteria"), list) else []
+    packet.update(task_id=task_id, attempt=1, route=route(str(draft.get("route_tags", "")), writes=writes, criteria=crit, cwd=cwd))
     w, floor, raised = packet.get("worker"), packet["route"]["worker_floor"], False
-    if isinstance(w, dict) and floor and (w.get("model"), w.get("effort")) in TIER_RANK and not str(w.get("override_reason", "")).strip():
-        if TIER_RANK[(w["model"], w["effort"])] < TIER_RANK.get((floor["model"], floor["effort"]), 0):
+    if isinstance(w, dict) and (w.get("model"), w.get("effort")) in TIER_RANK:
+        if TIER_RANK[(w["model"], w["effort"])] < TIER_RANK[(floor["model"], floor["effort"])]:
             packet["worker"] = dict(w, model=floor["model"], effort=floor["effort"])
             raised = True
     return packet, raised
-
-
-# (plan task 1.4), and of every command check `cf.py check` wrote (kind "check")
 
 
 class _ArgError(ValueError):
@@ -145,15 +157,16 @@ def _parser() -> argparse.ArgumentParser:
         return p
     opt, req, flag = {}, {"required": True}, {"action": "store_true"}
     cmd("version")
-    cmd("route", engine={"default": "aurelio"}).add_argument("words", nargs="*")
+    cmd("route").add_argument("words", nargs="*")
     cmd("check-packet", "packet", original=opt)
     cmd("check-report", "packet", "report")
     cmd("check-verdict", "packet", "verdict")
     cmd("log", "runs", "event")
     cmd("start", "task", runs=req, criteria=req, max_attempts={"default": str(MAX_ATTEMPTS)})
     cmd("end", "task", "outcome", runs=req, registry=opt)
-    cmd("packet", "draft", dir=req, task_id=req, planner={"default": "ran"}, engine={"default": "aurelio"})
-    cmd("retry", "packet", "source", note={"default": ""})
+    cmd("packet", "draft", dir=req, task_id=req, planner={"default": "ran"})
+    cmd("retry", "packet", "source", cause={"choices": CAUSES}, note={"default": ""}, context=opt, replan=opt,
+        writes_add={"nargs": "+"}, owner_authorized=opt)
     cmd("dispatch", "run_dir", role={"default": "verifier"})
     cmd("check", "run_dir", again=flag)
     cmd("mutate", "run_dir", repo={"default": "."}, base={"default": "HEAD"}, again=flag)
@@ -162,7 +175,12 @@ def _parser() -> argparse.ArgumentParser:
     cmd("adhd", "run_dir", facts=req)
     cmd("preflight", "run_dir", registry=opt, memory_status=opt, repo_root={"default": "."})
     cmd("resolve", "run_dir", role=req, registry=opt, home=opt, agents=opt)
-    cmd("model-evidence", "run_dir", role=req, attempt={"required": True, "type": int}, effective=req, source={"default": ""})
+    me = cmd("model-evidence", "run_dir", role=req, attempt={"required": True, "type": int}, source={"default": ""}, home=opt)
+    src = me.add_mutually_exclusive_group(required=True)
+    for f in ("--effective", "--agent-id", "--transcript"):
+        src.add_argument(f)
+    cmd("index", "run_dir", "phase", point=req, memory_status=opt, unavailable=opt)
+    cmd("telemetry", "run_dir", runs=opt)
     cmd("save-json", "source", "dest")
     cmd("capability-report", "run_dir", attempt={"type": int})
     cmd("host-evidence", "run_dir", role=req, attempt={"type": int, "default": 0}, occurrence={"type": int, "default": 0},
@@ -185,7 +203,7 @@ def _cmd_version(a):
 
 
 def _cmd_route(a):
-    print(json.dumps(route(" ".join(a.words), engine=a.engine)))
+    print(json.dumps(route(" ".join(a.words))))
     return 0
 
 
@@ -288,6 +306,9 @@ def _cmd_end(a):
     out = {"task_id": task, "outcome": outcome, "warnings": []}
     if evidence:
         out.update({k: evidence[k] for k in ("verifier_dispatches", "rejected_verdicts", "mutation", "capability_summary")})
+    if (runs.parent / task).is_dir():  # per-attempt measurement record; unknown values stay "unknown"
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+            event["telemetry"] = dict(telemetry(runs.parent / task, runs), final_outcome=outcome)
     if starts:
         event["seconds"] = out["seconds"] = round(time.time() - min(starts), 1)
     else:
@@ -311,7 +332,7 @@ def _cmd_packet(a):
     gate = a.planner
     if gate not in ("ran", "skipped"):
         return _fail(["--planner must be ran or skipped"])
-    packet, raised = build_packet(draft, a.task_id, a.engine)
+    packet, raised = build_packet(draft, a.task_id)
     errors = check_packet(packet, baseline=base)
     if gate == "skipped" and not (all_commands(packet) and len(packet["files"]) <= 3):
         errors.append("the Planner may be skipped only when every criterion has a command and the packet names at most 3 files")
@@ -340,52 +361,13 @@ def _cmd_packet(a):
 
 
 def _cmd_retry(a):
-    pf, packet = Path(a.packet), _load(a.packet)
-    d, second_path = pf.parent, Path(a.source)
-    base = load_baseline(d)
-    limit = max_attempts(base)
-    errors = check_packet(packet, baseline=base)
-    n = packet.get("attempt")
-    if not errors and (pf.name != f"packet-a{n}.json" or n != _latest(d)):
-        errors = ["retry must start from the latest packet-a<N>.json of the run directory"]
-    if not errors:
-        p = _paths(d, n)
-        second = _load(second_path)
-        if second_path.resolve() == p["report"].resolve():  # a blocked Worker report
-            errors = check_report(packet, second)
-            outgrown = _category_growth(d, n) + _worker_changed(d, n, bundle_too=False) + _worker_dispatches(d, n, first=n)
-            if not errors and second["status"] != "blocked" and not outgrown:
-                errors = ["report is not blocked; retry needs a failed attempt, a blocked report or a report "
-                          "with no dispatched Worker of the right category"]
-            blocker = second.get("blocker") if second.get("status") == "blocked" else (
-                "the report has no dispatched Worker of the right category: " + "; ".join(outgrown))
-            failure, nxt = [{"blocker": blocker}], "retry" if n < limit else "escalate"
-        elif second_path.resolve() == p["check"].resolve():
-            errors = ["a command check is not a retry source: the Verifier must confirm the failure first (cf.py next)"]
-        elif second_path.resolve() == p["verdict"].resolve():  # a FAIL verdict from the recorded Verifier dispatch
-            errors, nxt = check_independent_verdict(d, n, packet, second)
-            failure = second.get("corrections")
-            if nxt == "done":
-                errors = ["verdict is PASS; nothing to retry"]
-        else:
-            errors = [f"retry source must be {p['report'].name} (blocked) or {p['verdict'].name} of attempt {n}"]
+    out, errors = retry(Path(a.packet), Path(a.source), vars(a))
     if errors:
         return _fail(errors)
-    if nxt == "escalate":
-        print(json.dumps({"next": "escalate"}))
-        return _fail([f"attempt {n} was the last of the {limit} attempts pinned at `cf.py start`; no retry: "
-                      f"end the task with `cf.py end {packet['task_id']} escalated`"])
-    new = copy.deepcopy(packet)
-    new.update(attempt=packet["attempt"] + 1, prior_failure=failure)
-    if a.note:
-        new["decisions"] = list(new["decisions"]) + [a.note]
-    errors = check_packet(new, original=packet, baseline=base)
-    if errors:
-        return _fail(errors)
-    out = pf.with_name(f"packet-a{new['attempt']}.json")
-    out.write_text(json.dumps(new, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-    print(json.dumps({"packet": str(out), "attempt": new["attempt"], "worker": _tier(new, "worker"), "verifier": _tier(new, "verifier")}))
-    return 0
+    print(json.dumps(out))
+    if "packet" in out:
+        return 0
+    return _fail([out["reason"]])  # ask_owner or escalate: no packet, and the reason on stderr like every refusal
 
 
 def _cmd_dispatch(a):
@@ -444,7 +426,11 @@ def _cmd_resolve(a):
 
 def _cmd_model_evidence(a):
     d = Path(a.run_dir)
-    rec = record_model(d, a.role, a.attempt, a.effective, a.source, _load(_paths(d, a.attempt)["packet"]))
+    if a.agent_id or a.transcript:
+        tr = Path(a.transcript) if a.transcript else find_transcript(a.agent_id, a.home)
+        rec = transcript_evidence(d, a.role, a.attempt, tr)
+    else:
+        rec = record_model(d, a.role, a.attempt, a.effective, a.source, _load(_paths(d, a.attempt)["packet"]))
     print(json.dumps(rec))
     return 2 if rec["status"] == "mismatch" else 0
 
@@ -519,6 +505,27 @@ def _cmd_doctor(a):
     return 0 if all(r["ok"] for r in results) else 2
 
 
+def _cmd_index(a):
+    d, point = Path(a.run_dir), a.point
+    if not re.fullmatch(r"lead|(worker|verifier)-a\d+", point):
+        return _fail(["--point must be lead, worker-aN or verifier-aN"])
+    if a.phase == "begin":
+        print(json.dumps({"point": point, **index_begin(d, point)}))
+        return 0
+    if a.phase == "end":
+        if (a.memory_status is None) == (a.unavailable is None):
+            return _fail(["index end needs exactly one of --memory-status FILE or --unavailable REASON"])
+        res = index_end(d, point, a.memory_status, a.unavailable)
+        print(json.dumps(res))
+        return 0 if res["mode"] else 2
+    return _fail(["usage: cf.py index RUNDIR begin|end --point P [--memory-status FILE | --unavailable REASON]"])
+
+
+def _cmd_telemetry(a):
+    print(json.dumps(telemetry(Path(a.run_dir), a.runs), indent=2))
+    return 0
+
+
 def _cmd_metrics(a):
     print(json.dumps(metrics(a.runs), indent=2))
     return 0
@@ -536,7 +543,7 @@ def _cmd_lessons(a):
     return 0
 
 
-DIR_COMMANDS = ("dispatch", "check", "mutate", "next", "capability-report")  # RUNDIR must already exist
+DIR_COMMANDS = ("dispatch", "check", "mutate", "next", "capability-report", "telemetry")  # RUNDIR must already exist
 
 
 def main(argv=None) -> int:

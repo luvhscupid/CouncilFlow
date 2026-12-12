@@ -11,7 +11,7 @@ import sys
 import unittest
 
 from test_flow_exec_safety import ADD, IMPORTS, PY, ExecCase
-from test_flow_integrity import PROSE, Flow, cf, jdump, run
+from test_flow_integrity import PROSE, Flow, cf, host_model, jdump, run
 
 PROSE2 = {"id": "AC2", "text": "README mentions add()"}
 PROSE_CRIT = [{"id": "AC1", "text": "page shows the total"}, {"id": "AC2", "text": "README mentions it"}]
@@ -32,6 +32,7 @@ class RedTeam(ExecCase):
         git(repo, "add", ".")
         git(repo, "commit", "-q", "-m", "base")
         self.pre_worker = [(repo / n, (repo / n).read_bytes() if (repo / n).is_file() else None) for n in worker_files]
+        self.writes = tuple(sorted(set(worker_files) | {"a.py"}))  # the packet declares what the Worker changes
         for n, t in worker_files.items():
             (repo / n).write_text(t, encoding="utf-8")
         return repo
@@ -237,7 +238,7 @@ class CheckpointOne(ExecCase):
         self.mutate(repo)
         (repo / "calc.py").write_text("def add(a, b):\n    return a - b  # tidied\n", encoding="utf-8")
         self.s3("resolve", self.dir, "--role", "verifier")
-        run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1, "--effective", "unverified")
+        host_model(self.dir, "verifier", 1)  # the Verifier gate takes host evidence only
         code, _, err = run("dispatch", self.dir)
         self.assertEqual(code, 2, err)
         self.assertIn("the working tree changed after `cf.py check` ran: calc.py", err)
@@ -333,7 +334,7 @@ class RedTeamFlow(Flow):
         self.report(1, worker=False, changed_files=["web/App.tsx", "web/styles.css"])
         run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", "unverified")
         self.s3("resolve", self.dir, "--role", "verifier")
-        run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1, "--effective", "unverified")
+        host_model(self.dir, "verifier", 1)  # the Verifier gate takes host evidence only
         code, out, err = run("dispatch", self.dir)
         self.assertEqual(code, 2, out)
         self.assertIn("the Worker's report lists files the classification never saw", err)
@@ -543,7 +544,7 @@ class CheckpointTwo(ExecCase):
         self.grown_attempt_one()
         self.s3("resolve", self.dir, "--role", "worker")
         self.s3("resolve", self.dir, "--role", "verifier")
-        run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1, "--effective", "unverified")
+        host_model(self.dir, "verifier", 1)  # the Verifier gate takes host evidence only
         code, out, err = run("dispatch", self.dir)
         self.assertEqual(code, 2, out)
         self.assertIn("after the Worker of attempt 1 was dispatched", err)
@@ -558,7 +559,7 @@ class CheckpointTwo(ExecCase):
         self.report(2, changed_files=["a.py", "ui.tsx"])
         run("model-evidence", self.dir, "--role", "worker", "--attempt", 2, "--effective", "unverified")
         self.s3("resolve", self.dir, "--role", "verifier")
-        run("model-evidence", self.dir, "--role", "verifier", "--attempt", 2, "--effective", "unverified")
+        host_model(self.dir, "verifier", 2)  # the Verifier gate takes host evidence only
         code, out, err = run("dispatch", self.dir)
         self.assertEqual(code, 0, err)
         self.verdict_file(2, nonce=json.loads(out)["nonce"], criteria=PROSE_CRIT)
@@ -570,7 +571,7 @@ class CheckpointTwo(ExecCase):
         nonce = self.to_verifier(PROSE_CRIT)
         self.assertEqual(run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1,
                              "--effective", "claude-haiku-4")[0], 2)  # recorded, and reported as a mismatch
-        code, _, err = run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1, "--effective", "unverified")
+        code, _, err = host_model(self.dir, "verifier", 1)  # the Verifier gate takes host evidence only
         self.assertEqual(code, 2, err)
         self.assertIn("a recorded model mismatch stays", err)
         self.verdict_file(1, nonce=nonce, criteria=PROSE_CRIT)
@@ -589,7 +590,7 @@ class CheckpointTwo(ExecCase):
         self.assertEqual(self.next()["action"], "done", self.next())
         # but a new source file is still a change
         (repo / "extra.py").write_text("X = 1\n", encoding="utf-8")
-        self.assertEqual(self.next()["action"], "fix_invalid")
+        self.assertEqual(self.next()["action"], "scope_violation")  # outside the packet's writes: the scope gate refuses first
 
     # M33: a classification never shrinks (docs-only -> code would drop the documentation category)
     def test_classification_may_only_grow(self):
@@ -636,7 +637,7 @@ class CheckpointThree(ExecCase):
         if model:
             run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", "unverified")
         self.s3("resolve", self.dir, "--role", "verifier")
-        run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1, "--effective", "unverified")
+        host_model(self.dir, "verifier", 1)  # the Verifier gate takes host evidence only
 
     def finish(self, n):
         code, out, err = run("dispatch", self.dir)
@@ -658,7 +659,7 @@ class CheckpointThree(ExecCase):
         self.report(2)
         run("model-evidence", self.dir, "--role", "worker", "--attempt", 2, "--effective", "unverified")
         self.s3("resolve", self.dir, "--role", "verifier")
-        run("model-evidence", self.dir, "--role", "verifier", "--attempt", 2, "--effective", "unverified")
+        host_model(self.dir, "verifier", 2)  # the Verifier gate takes host evidence only
         self.finish(2)
 
     # F3: the Worker's model evidence missing at the Verifier dispatch is refused there, while it can still be recorded

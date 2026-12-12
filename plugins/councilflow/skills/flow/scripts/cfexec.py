@@ -16,7 +16,7 @@ import time
 from cfmutation import summary as mutation_summary  # noqa: E402
 from cfcore import (  # noqa: E402
     _fail, _has_cmd, _ledger_append, _load, any_command, _latest, _load_or_empty, _norm, _paths, _run_root,
-    _set_aside, _sha, _try, file_sha,
+    _set_aside, _sha, _try, file_sha, risk_rules, sensitive,
 )
 
 
@@ -125,10 +125,11 @@ def _git(root: Path, *args) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(root), *args], capture_output=True)
 
 
-def start_snapshot(cwd: Path) -> dict | None:
-    """The working tree as `cf.py start` found it, before any Worker ran: the HEAD commit, a sha256 (None if deleted) for
-    every file that differed from it (staged, edited, untracked), and ignored paths by name (ignored directories
-    collapsed). Every other file equals HEAD, so it costs nothing to record. None outside a git repository."""
+def repo_state(cwd: Path, ignored: bool = False) -> dict | None:
+    """The repository's working state: canonical root, HEAD, and a sha256 (None if deleted) for every path that differs
+    from HEAD: staged, unstaged, deleted and untracked non-ignored files of any type; a rename shows as a deletion plus an
+    addition. Ignored files follow git's own exclude rules. None outside a git repository or when git fails.
+    Submodule contents are not inspected (a submodule shows only as its gitlink path)."""
     try:
         top = _git(cwd, "rev-parse", "--show-toplevel")
         if top.returncode != 0:
@@ -136,18 +137,34 @@ def start_snapshot(cwd: Path) -> dict | None:
         root = Path(top.stdout.decode("utf-8", "replace").strip()).resolve()
         head = _git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
         head = head.stdout.decode().strip() if head.returncode == 0 else None
-        changed = _git(root, "diff", "--name-only", "--no-renames", "-z", "HEAD", "--") if head else \
-            _git(root, "ls-files", "--cached", "-z")  # no commit yet: everything staged differs
-        untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
-        ignored = _git(root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+        runs = [_git(root, "diff", "--name-only", "--no-renames", "-z", "HEAD", "--"),
+                _git(root, "diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD", "--")] if head else \
+            [_git(root, "ls-files", "--cached", "-z")]  # no commit yet: everything staged differs
+        runs.append(_git(root, "ls-files", "--others", "--exclude-standard", "-z"))
+        ign = _git(root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z") if ignored else None
     except OSError:
         return None
-    if any(r.returncode != 0 for r in (changed, untracked, ignored)):
+    if any(r.returncode != 0 for r in runs + ([ign] if ign else [])):
         return None
-    names = {n for r in (changed, untracked) for n in r.stdout.decode("utf-8", "replace").split("\0") if n}
+    names = {n for r in runs for n in r.stdout.decode("utf-8", "replace").split("\0") if n}
     files = {n: file_sha(root / n) if (root / n).is_file() and not (root / n).is_symlink() else None for n in sorted(names)}
-    return {"schema": "cf-start-snapshot-2", "root": str(root), "head": head, "files": files,
-            "ignored": sorted(n for n in ignored.stdout.decode("utf-8", "replace").split("\0") if n)}
+    out = {"root": str(root), "head": head, "files": files}
+    if ign is not None:
+        out["ignored"] = sorted(n for n in ign.stdout.decode("utf-8", "replace").split("\0") if n)
+    return out
+
+
+def state_id(state: dict) -> str:
+    """One hash for root + HEAD + every differing file's content; equal ids mean the same working state."""
+    core = {"root": os.path.normcase(state["root"]), "head": state["head"], "files": state["files"]}
+    return _sha(json.dumps(core, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+
+
+def start_snapshot(cwd: Path) -> dict | None:
+    """The working tree as `cf.py start` found it, before any Worker ran (repo_state plus ignored paths by name, ignored
+    directories collapsed). Every file not listed equals HEAD, so it costs nothing to record."""
+    st = repo_state(cwd, ignored=True)
+    return {"schema": "cf-start-snapshot-2", **st} if st else None
 
 
 START_FILES = "start-files"  # run-dir folder: content of files that already differed at start, named by sha256
@@ -194,6 +211,65 @@ def _snapshot_for(d: Path, repo) -> dict | None:
         and isinstance(snap.get("ignored"), list) and all(isinstance(e, str) for e in snap["ignored"]) \
         and os.path.normcase(str(snap.get("root"))) == os.path.normcase(str(Path(repo).resolve()))
     return snap if ok else None
+
+
+# Tool caches that running tests or checks write next to the code; never source the Worker meant to change.
+# shortcut: a Worker could in principle plant a stale __pycache__ entry; acceptable against mistakes, not against an
+# adversarial Worker (see docs/technical/trust-model.md); narrow the list if that threat model changes.
+CACHE_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+
+
+def scope_changes(d: Path, cwd=".") -> tuple[list[str] | None, str | None, str | None]:
+    """Paths changed since `cf.py start` (added, edited, deleted, either side of a rename), from git and the disk, never from
+    the Worker's report. Files already dirty at start count only if their content changed again. Returns (paths, None, root),
+    or (None, why, None) when the start snapshot or the repository state cannot vouch for the comparison: fail closed.
+    Ignored paths are compared by name, and only sensitive ones (risk-rule paths: secrets, keys, .env, ...) count when
+    new: caches such as __pycache__ appear on every test run. An edit inside an ignored path that existed at start, or a
+    new non-sensitive ignored path, is not seen (hashing every ignored file, e.g. node_modules, is not affordable)."""
+    st = repo_state(Path(cwd), ignored=True)
+    if st is None:
+        return None, "the repository state cannot be determined (no git repository or git failed)", None
+    snap = _snapshot_for(d, st["root"])
+    if snap is None:
+        return None, ("start-snapshot.json is missing, malformed or for another repository root, so owner changes cannot be "
+                      "told from the Worker's; `cf.py start` must run in the repository root before the Worker"), None
+    committed = set()
+    if snap.get("head") and snap["head"] != st["head"]:
+        r = _git(Path(st["root"]), "diff", "--name-only", "--no-renames", "-z", snap["head"], "HEAD", "--")
+        if r.returncode != 0:
+            return None, f"cannot compare HEAD with the start commit {snap['head']}", None
+        committed = {n for n in r.stdout.decode("utf-8", "replace").split("\0") if n}
+    root = Path(st["root"])
+    def disk(f):
+        return file_sha(root / f) if (root / f).is_file() and not (root / f).is_symlink() else None
+    changed = {f for f in committed | set(st["files"]) if f not in snap["files"]}
+    changed |= {f for f, h in snap["files"].items() if disk(f) != h}
+    try:
+        rules = risk_rules(root)[1]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return None, f"the risk rules cannot be read to check new ignored files: {exc}", None
+    changed |= {f.rstrip("/") for f in set(st["ignored"]) - set(snap["ignored"]) if sensitive(f.rstrip("/"), rules)}
+    # files the criterion commands rewrote during `cf.py check` (same shape, so a new timestamped log matches too) and
+    # CouncilFlow's own run files are not the Worker's changes
+    shapes = {_output_shape(o) for c in Path(d).glob("check-a*.json") for o in (_try(c) or {}).get("outputs") or []
+              if isinstance(o, str)}
+    return sorted(f for f in changed if not CACHE_DIRS & set(f.split("/")) and f.split("/")[0] != ".councilflow"
+                  and _output_shape(f) not in shapes), None, st["root"]
+
+
+def scope_errors(d: Path, packet: dict, cwd=".") -> tuple[list[str], list[str]]:
+    """(errors, out-of-scope paths): every actual change must be a declared write; declared writes must stay inside."""
+    changed, why, root = scope_changes(d, cwd)
+    if changed is None:
+        return [why], []
+    root = Path(root)
+    writes = {_norm(w) for w in packet.get("writes", [])}
+    errors = [f"declared write {w!r} resolves outside the repository (symlink)" for w in sorted(writes)
+              if not (root / w).resolve().is_relative_to(root.resolve())]
+    outside = [f for f in changed if f not in writes]
+    if outside:
+        errors.append(f"changed outside the declared writes: {', '.join(outside)}")
+    return errors, outside
 
 
 def mutation_probe(root: Path, base: str, changed: list, criteria: list[dict], snapshot: dict | None = None,

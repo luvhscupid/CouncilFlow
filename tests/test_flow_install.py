@@ -69,7 +69,8 @@ class PolicyAndLock(InstallCase):
         code, out, err = self.cf("capabilities", "--pin", "--registry", reg)
         self.assertEqual(reg.read_bytes(), before, "capabilities --pin rewrote the registry")
         lock = json.loads((self.home / "councilflow" / "capabilities.lock.json").read_text(encoding="utf-8"))
-        self.assertEqual(lock["skills"]["adhd"]["sha256"], hashlib.sha256(skill.read_bytes()).hexdigest())
+        # the pin ignores line endings only (cfcaps.skill_sha): a CRLF checkout of the same skill is not drift
+        self.assertEqual(lock["skills"]["adhd"]["sha256"], hashlib.sha256(skill.read_bytes().replace(b"\r\n", b"\n")).hexdigest())
         _, rows = self.states("--registry", reg)
         self.assertEqual(rows["adhd"]["state"], "resolved")
         skill.write_text(skill.read_text(encoding="utf-8") + "edited\n", encoding="utf-8")

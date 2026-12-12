@@ -16,7 +16,7 @@ cfcaps = cf.cfcaps
 ROOT = ti.ROOT
 FLOW = ROOT / "plugins/councilflow/skills/flow"
 EXPECTED_IDS = {
-    "headroom", "semantic-router", "codebase-memory", "ponytail-ultra", "karpathy-guidelines", "independent-verification", "adhd",
+    "headroom", "codebase-memory", "ponytail-ultra", "karpathy-guidelines", "independent-verification", "adhd",
     "frontend-design", "impeccable", "ui-ux-pro-max", "web-design-guidelines", "website-stack", "tailwind", "react", "antislop",
     "antislop-code", "antislop-ui", "antislop-human", "antislop-layoutmobile", "antislop-copywriting", "antislop-pixel",
     "browser-verification"}
@@ -61,7 +61,7 @@ class ReportTests(EvCase):
                 self.assertIn(row["applied"]["state"], ("evidenced", "unknown"))
                 self.assertTrue(row["observed"]["source"] and row["applied"]["source"])
         w = self.row(rep, "worker", "m-base")
-        self.assertEqual((w["configured"], w["preloaded"], w["kind"], w["sha256"]), (True, True, "skill", ti.sha(self.tmp / "skills/m-base/SKILL.md")))
+        self.assertEqual((w["configured"], w["preloaded"], w["kind"], w["sha256"]), (True, True, "skill", ti.pin_sha(self.tmp / "skills/m-base/SKILL.md")))
         infra = self.row(rep, "planner", "infra")
         self.assertEqual((infra["configured"], infra["preloaded"], infra["sha256"]), (True, None, None))
 
@@ -134,10 +134,6 @@ class ReportTests(EvCase):
 
 
 class ObservedTests(EvCase):
-    ROUTER = {"id": "semantic-router", "name": "router", "type": "infrastructure", "mandatory": True, "status": "resolved",
-              "categories": ["backend"], "roles": ["planner", "worker", "verifier"], "limitations": "t", **FIX,
-              "probes": [{"name": "up", "kind": "command", "argv": [sys.executable, "-c", "print('up')"], "expect": "^up"}]}
-
     def test_a_skill_is_observed_not_observed_or_unknown_from_host_evidence(self):
         self.to_verifier()
         state = lambda: self.row(self.rep(), "worker", "m-base")["observed"]
@@ -156,7 +152,7 @@ class ObservedTests(EvCase):
         self.reg_edit(lambda r: r["capabilities"].append({
             "id": "m-plan", "name": "m-plan", "type": "methodology", "kind": "skill", "mandatory": True, "status": "resolved",
             "roles": ["planner"], "categories": "*", "location": {"kind": "file", "path": str(path), "name": "m-plan"},
-            "preload_name": "m-plan", "pinned_sha256": ti.sha(path), "limitations": "t", **FIX}))
+            "preload_name": "m-plan", "pinned_sha256": ti.pin_sha(path), "limitations": "t", **FIX}))
         (self.tmp / "agents" / "flow-planner.md").write_text(
             "---\nname: flow-planner\ndescription: test\ntools: Read\nskills:\n  - m-plan\n---\nbody\n", encoding="utf-8")
         self.to_verifier()
@@ -166,32 +162,6 @@ class ObservedTests(EvCase):
         self.assertEqual(get()["observed"], {"state": "observed", "source": "host-evidence-planner-a1.json preloaded_by_host"})
         jdump(self.dir / "host-evidence-planner-a0.json", {"preloaded_by_host": []})
         self.assertEqual(get()["observed"], {"state": "not_observed", "source": "host-evidence-planner-a0.json preloaded_by_host"})
-
-    def test_the_router_route_is_declared_not_observed(self):
-        """F7: the packet's route field is an editable record, so it is never reported as an independent observation."""
-        self.reg_edit(lambda r: r["capabilities"].append(self.ROUTER))
-        self.to_verifier()
-        got = self.row(self.rep(), "worker", "semantic-router")["observed"]
-        self.assertEqual(got["state"], "declared")
-        self.assertIn("packet-a1.json route engine=aurelio-labs/semantic-router", got["source"])
-        self.assertIn("fallback=False", got["source"])
-        self.assertIn("not independently observed", got["source"])
-        p = json.loads((self.dir / "packet-a1.json").read_text(encoding="utf-8"))
-        jdump(self.dir / "packet-a1.json", {**p, "route": {"engine": "aurelio-labs/semantic-router", "route": "forged"}})
-        self.assertEqual(self.row(self.rep(), "worker", "semantic-router")["observed"]["state"], "declared")  # an edit cannot reach observed
-        self.assertIn("worker:semantic-router", cf.capability_summary(self.rep())["configured_not_observed"])
-
-    def test_a_fallback_or_another_engine_is_not_observed(self):
-        self.reg_edit(lambda r: r["capabilities"].append(self.ROUTER))
-        self.to_verifier()
-        p = json.loads((self.dir / "packet-a1.json").read_text(encoding="utf-8"))
-        for route in ({"engine": "fallback-engine", "fallback": True}, {**p["route"], "fallback": True}, {"engine": "something-else"}):
-            jdump(self.dir / "packet-a1.json", {**p, "route": route})
-            got = self.row(self.rep(), "worker", "semantic-router")["observed"]
-            self.assertEqual(got["state"], "not_observed", route)
-            self.assertIn(f"engine={route['engine']}", got["source"])
-        jdump(self.dir / "packet-a1.json", {k: v for k, v in p.items() if k != "route"})
-        self.assertEqual(self.row(self.rep(), "worker", "semantic-router")["observed"]["state"], "unknown")
 
     def test_a_passing_probe_is_availability_and_other_infrastructure_stays_unknown(self):
         self.to_verifier()
@@ -414,7 +384,7 @@ class RegistryContractTests(unittest.TestCase):
     def test_every_shipped_entry_keeps_its_id_and_names_an_evidence_source(self):
         reg = self.shipped()["capabilities"]
         self.assertEqual({c["id"] for c in reg}, EXPECTED_IDS)
-        self.assertEqual(len(reg), 22)
+        self.assertEqual(len(reg), 21)  # semantic-router replaced by the routes.json table (Step 4)
         for c in reg:
             for f in ("observation", "application"):
                 self.assertTrue(isinstance(c[f], str) and c[f].strip(), (c["id"], f))
