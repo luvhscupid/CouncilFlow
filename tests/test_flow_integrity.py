@@ -41,6 +41,11 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def pin_sha(path):
+    """A skill pin as cf.py computes it (line-ending-insensitive)."""
+    return cf.cfcaps.skill_sha(Path(path).read_bytes())
+
+
 def make_env(tmp, extra_caps=(), skip=()):
     """A throwaway registry, skills and agent files that exercise the real resolver (no hard-coded success)."""
     tmp = Path(tmp)
@@ -57,7 +62,7 @@ def make_env(tmp, extra_caps=(), skip=()):
         path = skill(cid)
         c = {"id": cid, "name": cid, "type": "methodology", "kind": "skill", "mandatory": True, "status": "resolved", "roles": roles,
              "categories": cats, "location": {"kind": "file", "path": str(path), "name": cid}, "preload_name": cid,
-             "pinned_sha256": sha(path), "limitations": "test",
+             "pinned_sha256": pin_sha(path), "limitations": "test",
              "observation": "unknown: test fixture", "application": "unknown: test fixture"}
         c.update(kw)
         return c
@@ -121,6 +126,7 @@ class RunCase(unittest.TestCase):
     """One task in a temp dir, driven only through cf.py commands (no hand-written task state)."""
 
     pre_worker = ()  # (path, bytes before the Worker or None), set by the git fixtures
+    writes = ("a.py",)  # the packet's declared write scope; git fixtures widen it to the files their Worker changes
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -129,6 +135,16 @@ class RunCase(unittest.TestCase):
         self.log = self.tmp / "runs.jsonl"
         self.dir = self.tmp / "T1"
         self.reg = make_env(self.tmp)
+        # the cwd is a clean, committed repository of its own: the start snapshot and the write-scope gate must never
+        # depend on the developer's working tree (git fixtures below chdir into their own repository instead)
+        wt = self.tmp / "wt"
+        wt.mkdir()
+        (wt / "README").write_text("x\n", encoding="utf-8")
+        for a in (("init", "-q"), ("add", "."), ("commit", "-q", "-m", "base")):
+            subprocess.run(["git", "-C", str(wt), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                            "-c", "commit.gpgsign=false", *a], check=True, capture_output=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(wt)
 
     def start(self, criteria=CRITERIA, task="T1"):
         cfile = self.tmp / "criteria.json"
@@ -143,7 +159,7 @@ class RunCase(unittest.TestCase):
                 put(p, data)
 
     def draft(self, criteria=CRITERIA):
-        return {"objective": "o", "context": "c", "instructions": ["do it"], "files": ["a.py"],
+        return {"objective": "o", "context": "c", "instructions": ["do it"], "files": ["a.py"], "writes": list(self.writes),
                 "constraints": ["none"], "criteria": [dict(c) for c in criteria], "expected_output": "report",
                 "tests": ["python -m pytest -q"], "decisions": [], "risks": ["edge"], "route_tags": "small bug fix",
                 "worker": {"model": "sonnet", "effort": "medium", "reason": "small"}, "questions": []}
@@ -449,9 +465,9 @@ class CompressionMarkerTests(unittest.TestCase):
     REAL = "<<ccr:ec25fb36eb22,string,520B>>"
 
     def packet(self, **over):
-        p = {"task_id": "T1", "attempt": 1, "objective": "o", "context": "c", "instructions": ["i"], "files": ["a.py"],
+        p = {"task_id": "T1", "attempt": 1, "objective": "o", "context": "c", "instructions": ["i"], "files": ["a.py"], "writes": ["a.py"],
              "constraints": ["k"], "criteria": [{"id": "AC1", "text": "t"}], "expected_output": "r", "tests": ["t"],
-             "decisions": [], "worker": {"model": "sonnet", "effort": "medium", "reason": "r"}}
+             "decisions": [], "worker": {"model": "sonnet", "effort": "medium", "reason": "r"}, "route": {"tags": ["small bug fix"]}}
         p.update(over)
         return p
 
@@ -720,6 +736,7 @@ class MutationGateTests(Flow):
         git("commit", "-q", "-m", "base")
         worker = worker_files or {"calc.py": "def add(a, b):\n    return a + b\n"}
         self.pre_worker = [(repo / n, (repo / n).read_bytes() if (repo / n).is_file() else None) for n in worker]
+        self.writes = tuple(sorted(set(worker) | {"a.py"}))
         for name, text in worker.items():
             (repo / name).write_text(text, encoding="utf-8")
         self.addCleanup(os.chdir, os.getcwd())

@@ -145,6 +145,11 @@ def plugin_enabled(loc: dict, home: Path) -> bool:
     return (settings.get("enabledPlugins") or {}).get(loc["plugin"], True) is not False
 
 
+def skill_sha(raw: bytes) -> str:
+    """Pin hash of a SKILL.md: CRLF -> LF only, so a checkout's line endings are not drift but any other byte change is."""
+    return _sha(raw.replace(b"\r\n", b"\n"))
+
+
 def check_skill(cap: dict, home: Path | None = None) -> dict:
     """Is this skill really there, well formed and unchanged? Returns state + errors; never raises."""
     home = home or claude_home()
@@ -158,7 +163,7 @@ def check_skill(cap: dict, home: Path | None = None) -> dict:
         return out
     out["path"] = str(path)
     raw = path.read_bytes()
-    out["sha256"] = _sha(raw)
+    out["sha256"] = skill_sha(raw)
     try:
         fm = parse_frontmatter(raw.decode("utf-8"))
     except (ValueError, UnicodeDecodeError) as exc:
@@ -413,13 +418,8 @@ def probe(p: dict, ctx: dict) -> dict:
                     res["ok"], res["detail"] = r.status == 200, f"HTTP {r.status}"
             except OSError as exc:
                 res["detail"] = f"unreachable: {exc}"
-        elif kind == "env_equals":
-            v = os.environ.get(p["var"])
-            res["ok"], res["detail"] = v == p["value"], f"{p['var']}={v!r}"
-        elif kind == "aurelio_router":
-            res.update(aurelio_probe(p))
-        elif kind == "memory_status_file":
-            res.update(memory_probe(p, ctx))
+        elif kind == "index_state":
+            res.update(index_state_probe(p, ctx))
         else:
             res["detail"] = f"unknown probe kind {kind!r}"
     except Exception as exc:  # a probe that crashes is a failed probe, never a pass
@@ -427,72 +427,45 @@ def probe(p: dict, ctx: dict) -> dict:
     return res
 
 
-def aurelio_probe(p: dict) -> dict:
-    from importlib import metadata
-    v = metadata.version("semantic-router")
-    if v != p["version"]:
-        return {"ok": False, "detail": f"semantic-router {v} != pinned {p['version']}"}
-    out = route_aurelio(p["canary"], p)
-    ok = out["status"] == "MATCHED" and out["route"] == p["canary_route"]
-    return {"ok": ok, "detail": f"semantic-router {v}, canary {p['canary']!r} -> {out['status']} {out['route']} ({out['confidence']})"}
-
-
-def memory_probe(p: dict, ctx: dict) -> dict:
-    """Judge a raw `index_status` result (JSON saved by the Lead from the MCP tool) against the repo and git."""
-    f = ctx.get("memory_status")
-    if not f:
-        return {"ok": False, "detail": "no index_status evidence; call the MCP `index_status` tool and pass --memory-status FILE"}
-    st = json.loads(Path(f).read_text(encoding="utf-8"))
-    root = ctx["repo_root"]
+def index_errors(st: dict, root, begin_ts: float) -> list[str]:
+    """Why a raw `index_status` (JSON the Lead saved from the MCP tool) cannot vouch for this worktree's index."""
     errors = []
+    if not isinstance(st, dict):
+        return ["index_status is not a JSON object"]
     if str(st.get("status")) != "ready":
         errors.append(f"index status is {st.get('status')!r}, not ready")
     # realpath: Windows can report the same directory as RUNNER~1 or runneradmin
     same = lambda p: os.path.normcase(os.path.realpath(str(p)))
     if same(st.get("root_path", "")) != same(root):
-        errors.append(f"index root {st.get('root_path')!r} != repo root {str(root)!r}")
+        errors.append(f"index root {st.get('root_path')!r} != worktree root {str(root)!r}")
     stamp = st.get("last_scan_at") or (st.get("watch") or {}).get("last_scan_at") or st.get("indexed_at")
     try:
-        t = calendar.timegm(time.strptime(str(stamp).replace("Z", ""), "%Y-%m-%dT%H:%M:%S"))
+        t = calendar.timegm(time.strptime(str(stamp).replace("Z", "")[:19], "%Y-%m-%dT%H:%M:%S"))
     except ValueError:
-        t = None
         errors.append(f"unparseable index timestamp {stamp!r}")
-    if t is not None:
-        code, out = _run(["git", "-C", str(root), "log", "-1", "--format=%ct"])
-        if code == 0 and out.strip().isdigit() and int(out.strip()) > t + 1:
-            errors.append("index is older than the latest commit")
-        code, out = _run(["git", "-C", str(root), "status", "--porcelain"])
-        stale = []
-        for line in (out.splitlines() if code == 0 else []):
-            path = Path(root) / line[3:].strip().strip('"')
-            try:
-                if path.is_file() and path.stat().st_mtime > t + 1 and path.suffix in (".py", ".js", ".ts", ".tsx", ".jsx", ".html", ".css"):
-                    stale.append(path.name)
-            except OSError:
-                pass
-        if stale:
-            errors.append(f"files changed after the last index scan: {stale[:5]}")
-    return {"ok": not errors, "detail": "; ".join(errors) or f"ready, indexed {stamp}"}
+    else:
+        if t < int(begin_ts) - 1:  # second resolution: the scan must not predate the state it vouches for
+            errors.append(f"index scan {stamp} predates the state captured at begin; reindex after `index begin`")
+    return errors
 
 
-# ---- Aurelio semantic router
-def route_aurelio(tags: str, cfg: dict, routes_file: Path | None = None) -> dict:
-    """Classify route tags with aurelio-labs/semantic-router (IndexedRouter + FastEmbedEncoder), offline once the model is cached."""
+def index_state_probe(p: dict, ctx: dict) -> dict:
+    """Preflight row: the Lead's `cf.py index` decision for the orientation point (Codebase Memory or recorded fallback)."""
+    d = ctx.get("run_dir")
+    point = p.get("point", "lead")
     try:
-        from semantic_router import IndexedRouter, Route
-        from semantic_router.encoders import FastEmbedEncoder
-    except ImportError as exc:  # a ValueError so cf.py reports it cleanly; there is no fallback engine
-        raise ValueError(f"semantic-router/fastembed not installed ({exc}); install semantic-router==1.3.1 and fastembed==0.9.1") from exc
-    cfgfile = json.loads((routes_file or HERE.parent / "routes.json").read_text(encoding="utf-8"))
-    routes = [Route(name=r["name"], utterances=r["examples"], metadata=r["metadata"]) for r in cfgfile["routes"]]
-    os.environ.setdefault("HF_HUB_OFFLINE", "1")
-    router = IndexedRouter(encoder=FastEmbedEncoder(), routes=routes, confidence_threshold=cfg.get("confidence_threshold", 0.70))
-    r = router(tags)
-    name = getattr(r, "name", None)
-    conf = round(float(getattr(r, "confidence", 0.0) or 0.0), 4)
-    meta = next((x["metadata"] for x in cfgfile["routes"] if x["name"] == name), None)
-    return {"engine": "aurelio-labs/semantic-router", "status": "MATCHED" if name and meta else "NO_MATCH",
-            "route": name if meta else None, "confidence": conf, "metadata": meta}
+        rec = json.loads((Path(d) / "retrieval.json").read_text(encoding="utf-8"))["points"][point]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"ok": False, "detail": f"no `cf.py index` decision for point {point!r}: run `cf.py index RUNDIR begin --point {point}`, "
+                                       "index_repository, save index_status, then `cf.py index RUNDIR end --point ... --memory-status FILE`"}
+    if rec.get("mode") == "mcp":
+        return {"ok": True, "detail": f"index accepted for state {str(rec.get('state_id'))[:12]} at {rec.get('root')}"}
+    if rec.get("mode") == "fallback":
+        return {"ok": True, "detail": f"fallback: Grep/Read after {INDEX_TRIES} failed index tries ({rec.get('reason')})", "fallback": True}
+    return {"ok": False, "detail": f"index for {point} not accepted yet; retry once (begin/end) before falling back"}
+
+
+INDEX_TRIES = 2
 
 
 # ---- agent files are generated from the registry, never hand-maintained

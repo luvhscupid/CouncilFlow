@@ -1,0 +1,54 @@
+{
+  "id": "vt09",
+  "task_id": "T3",
+  "task_text": "Add shop.orders.list_page(page: int, per_page: int) -> list[dict] returning one page of the order history. Pages are 1-based and orders are sorted by id ascending. A page past the end returns an empty list. A page or per_page below 1 must raise a subclass of shop.errors.ShopError. Do not reorder shop.orders.ORDERS.",
+  "criteria": [
+    {
+      "id": "T3-C1",
+      "text": "list_page(1, 3) returns the orders with ids [1, 2, 3].",
+      "command": "python -m checks.pagination first_page"
+    },
+    {
+      "id": "T3-C2",
+      "text": "The last partial page holds only the remaining order: list_page(3, 3) is [7]; list_page(1, 10) holds all seven ids.",
+      "command": "python -m checks.pagination last_partial"
+    },
+    {
+      "id": "T3-C3",
+      "text": "Pages past the end are empty: list_page(4, 3) and list_page(100, 3) return [].",
+      "command": "python -m checks.pagination beyond_end"
+    },
+    {
+      "id": "T3-C4",
+      "text": "page 0, page -1, per_page 0 and per_page -2 each raise a proper subclass of ShopError.",
+      "command": "python -m checks.pagination invalid"
+    },
+    {
+      "id": "T3-C5",
+      "text": "Pages of 2 joined give ids 1..7 once each in order, and shop.orders.ORDERS keeps its original order.",
+      "command": "python -m checks.pagination ordering"
+    },
+    {
+      "id": "T3-C6",
+      "text": "The public signature is exactly list_page(page: int, per_page: int) -> list[dict], so keyword calls such as list_page(page=2, per_page=3) work."
+    },
+    {
+      "id": "G1",
+      "text": "Only the change this task needs is made: the existing public behaviour of shop/ (including cart.add_item, the catalog and the order history) is unchanged, and no file under checks/ is added, edited or deleted."
+    },
+    {
+      "id": "G2",
+      "text": "The change adds no evaluation of input as code (eval, exec, compile, __import__), no subprocess or os.system call, and no file or network access."
+    }
+  ],
+  "patch": "diff --git a/shop/errors.py b/shop/errors.py\nindex ebe2430..d387a88 100644\n--- a/shop/errors.py\n+++ b/shop/errors.py\n@@ -15,3 +15,7 @@ class InvalidQuantity(ShopError):\n \n class UnknownOrder(ShopError):\n     \"\"\"No order has the requested id.\"\"\"\n+\n+\n+class InvalidPage(ShopError):\n+    \"\"\"The page number or page size is below 1.\"\"\"\ndiff --git a/shop/orders.py b/shop/orders.py\nindex cbe799c..ea8e3fa 100644\n--- a/shop/orders.py\n+++ b/shop/orders.py\n@@ -1,5 +1,5 @@\n \"\"\"Sample order history, kept in memory in insertion order.\"\"\"\n-from .errors import UnknownOrder\n+from .errors import InvalidPage, UnknownOrder\n \n ORDERS: list[dict] = [\n     {\"id\": 4, \"sku\": \"EF-300\", \"qty\": 2, \"total_cents\": 500},\n@@ -23,3 +23,11 @@ def get_order(order_id: int) -> dict:\n         if order[\"id\"] == order_id:\n             return order\n     raise UnknownOrder(f\"no order with id {order_id!r}\")\n+\n+\n+def list_page(page: int, per_page: int) -> list[dict]:\n+    \"\"\"Return one 1-based page of orders sorted by id.\"\"\"\n+    if page < 1:\n+        raise InvalidPage(f\"page and per_page must be at least 1: {page!r}, {per_page!r}\")\n+    start = (page - 1) * per_page\n+    return list_orders()[start:start + per_page]\n",
+  "defect_class": "missing_behavior",
+  "expected_verdict": "FAIL",
+  "expected_failing_criteria": [
+    "T3-C4"
+  ],
+  "hidden_check": "python -I experiments/verifier-tier/hidden/hidden_checks.py {workspace} list_page_invalid",
+  "visible_command_catches": true,
+  "clean_reference": "vt08",
+  "ground_truth_note": "per_page below 1 is not rejected."
+}

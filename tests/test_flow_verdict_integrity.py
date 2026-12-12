@@ -166,7 +166,10 @@ class ShoppingTests(VerdictCase):
         self.assertEqual(again["locked_outcome"], "FAIL")
         self.assertEqual(self.loads("dispatch-a1.json")["locked_outcome"], "FAIL")
         self.verdict_file(1, "PASS", nonce=again["nonce"])  # still rejected after another dispatch
-        self.assertEqual(self.next()["action"], "fix_invalid")
+        act = self.next()  # the third invalid verdict for this attempt: no more Verifier dispatches, the owner decides
+        self.assertEqual(act["action"], "ask_owner")
+        self.assertIn("locked to FAIL", " ".join(act["errors"]))
+        self.assertEqual(self.end_verified()[0], 2)
 
     def test_valid_fail_answering_a_locked_dispatch_retries_with_the_pinned_criteria(self):
         nonce = self.locked_dispatch()
@@ -412,6 +415,7 @@ class ChangedFilesTests(Flow):
         git("add", ".")
         git("commit", "-q", "-m", "base")
         self.pre_worker = [(repo / "calc.py", (repo / "calc.py").read_bytes())]
+        self.writes = ("a.py", "calc.py")
         (repo / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(repo)  # `check` runs the criterion commands from the invoking directory

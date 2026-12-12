@@ -75,6 +75,7 @@ class ExecCase(Flow):
         git("commit", "-q", "-m", "base")
         worker = worker_files or {"calc.py": "def add(a, b):\n    return a + b\n"}
         self.pre_worker = [(repo / n, (repo / n).read_bytes() if (repo / n).is_file() else None) for n in worker]
+        self.writes = tuple(sorted(set(worker) | {"a.py"}))
         for name, text in worker.items():
             (repo / name).write_text(text, encoding="utf-8")
         return repo
@@ -133,8 +134,7 @@ class LifecycleTests(ExecCase):
     def test_lifecycle_exit_codes_are_verbatim_and_cwd_is_recorded(self):
         crit = [{"id": "AC1", "text": "t", "command": f"{PY} -c \"import sys; sys.exit(3)\""},
                 {"id": "AC2", "text": "t", "command": f"{PY} -c \"import sys; sys.exit(7)\""}]
-        self.chdir(self.tmp)
-        self.assertEqual(self.packet(crit)[0], 0)
+        self.assertEqual(self.packet(crit)[0], 0)  # cwd: RunCase's own clean repository (the scope gate needs one)
         self.report(1)
         self.assertEqual(run("check", self.dir)[0], 0)
         c = self.check_file()

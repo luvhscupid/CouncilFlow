@@ -54,7 +54,7 @@ export default function Models() {
             </table>
           </div>
           <p className="mt-6 text-sm text-silver">
-            This picker only looks up the shipped examples. The real router (Aurelio Labs semantic-router with a local BAAI/bge-small-en-v1.5 encoder) embeds the Planner's route tags and returns no match when nothing is close enough. An explicit lexical fallback exists and is recorded when used.
+            This picker only looks up the shipped examples. The real floor comes from the same fixed table plus rules for sensitive paths and risk keywords, which can only raise it. A tag outside the table is an error, never a guess.
           </p>
         </div>
       </div>
