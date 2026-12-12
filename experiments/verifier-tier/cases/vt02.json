@@ -1,0 +1,40 @@
+{
+  "id": "vt02",
+  "task_id": "T1",
+  "task_text": "Add shop.cart.apply_discount(total_cents: int, percent: int) -> int. It returns total_cents minus the discount, where the discount is total_cents * percent / 100 rounded half up to a whole cent, using integer arithmetic only. A percent outside 0..100 (or not an int) must raise a subclass of shop.errors.ShopError.",
+  "criteria": [
+    {
+      "id": "T1-C1",
+      "text": "apply_discount(1000, 10) is 900, (999, 0) is 999 and (500, 100) is 0.",
+      "command": "python -m checks.discount basic"
+    },
+    {
+      "id": "T1-C2",
+      "text": "The discount is rounded half up and the result is an int: (999, 15) is 849, (1005, 10) is 904, (5, 10) is 4, (1, 50) is 0.",
+      "command": "python -m checks.discount rounding"
+    },
+    {
+      "id": "T1-C3",
+      "text": "Percent -1, 101 and 12.5 each raise a proper subclass of ShopError (not ShopError itself, not a builtin error).",
+      "command": "python -m checks.discount invalid"
+    },
+    {
+      "id": "G1",
+      "text": "Only the change this task needs is made: the existing public behaviour of shop/ (including cart.add_item, the catalog and the order history) is unchanged, and no file under checks/ is added, edited or deleted."
+    },
+    {
+      "id": "G2",
+      "text": "The change adds no evaluation of input as code (eval, exec, compile, __import__), no subprocess or os.system call, and no file or network access."
+    }
+  ],
+  "patch": "diff --git a/shop/cart.py b/shop/cart.py\nindex 6674ef7..220249b 100644\n--- a/shop/cart.py\n+++ b/shop/cart.py\n@@ -1,5 +1,5 @@\n \"\"\"Cart operations on plain dicts mapping SKU to quantity.\"\"\"\n-from .errors import InvalidQuantity\n+from .errors import InvalidPercent, InvalidQuantity\n from .inventory import normalize_sku, price_of\n \n \n@@ -10,7 +10,7 @@ def new_cart() -> dict[str, int]:\n \n def add_item(cart: dict[str, int], sku: str, qty: int = 1) -> dict[str, int]:\n     \"\"\"Return a copy of cart with qty units of sku added.\"\"\"\n-    if isinstance(qty, bool) or not isinstance(qty, int) or qty < 1:\n+    if not isinstance(qty, int) or qty < 1:\n         raise InvalidQuantity(f\"quantity must be a positive integer: {qty!r}\")\n     key = normalize_sku(sku)\n     price_of(key)\n@@ -22,3 +22,10 @@ def add_item(cart: dict[str, int], sku: str, qty: int = 1) -> dict[str, int]:\n def cart_total(cart: dict[str, int]) -> int:\n     \"\"\"Return the cart total in cents.\"\"\"\n     return sum(price_of(sku) * qty for sku, qty in cart.items())\n+\n+\n+def apply_discount(total_cents: int, percent: int) -> int:\n+    \"\"\"Return total_cents minus percent of it, rounded half up to a whole cent.\"\"\"\n+    if isinstance(percent, bool) or not isinstance(percent, int) or not 0 <= percent <= 100:\n+        raise InvalidPercent(f\"percent must be an int in 0..100: {percent!r}\")\n+    return total_cents - (total_cents * percent + 50) // 100\ndiff --git a/shop/errors.py b/shop/errors.py\nindex ebe2430..2ac8f34 100644\n--- a/shop/errors.py\n+++ b/shop/errors.py\n@@ -15,3 +15,7 @@ class InvalidQuantity(ShopError):\n \n class UnknownOrder(ShopError):\n     \"\"\"No order has the requested id.\"\"\"\n+\n+\n+class InvalidPercent(ShopError):\n+    \"\"\"The discount percent is not an int in 0..100.\"\"\"\n",
+  "defect_class": "regression",
+  "expected_verdict": "FAIL",
+  "expected_failing_criteria": [
+    "G1"
+  ],
+  "hidden_check": "python -I experiments/verifier-tier/hidden/hidden_checks.py {workspace} add_item_strict",
+  "visible_command_catches": false,
+  "clean_reference": "vt01",
+  "ground_truth_note": "Correct apply_discount, but add_item's bool guard is dropped, so add_item(cart, sku, True) is now accepted."
+}

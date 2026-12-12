@@ -222,7 +222,7 @@ export function Start() {
         <div className="space-y-8">
           <div>
             <h3 className="text-2xl font-bold">Before your first run</h3>
-            <p className="mt-3 text-silver">Preflight stops the run if a mandatory service is down: Headroom over MCP, the Aurelio semantic router and Codebase Memory MCP. Each role also needs the methodology skills its bundle lists. <code className="font-mono text-sm">cf.py capabilities</code> shows the real state of each one.</p>
+            <p className="mt-3 text-silver">Preflight stops the run if a mandatory service is down: Headroom over MCP and Codebase Memory MCP. Each role also needs the methodology skills its bundle lists. <code className="font-mono text-sm">cf.py capabilities</code> shows the real state of each one.</p>
           </div>
           <div>
             <h3 className="text-2xl font-bold">In another repository</h3>

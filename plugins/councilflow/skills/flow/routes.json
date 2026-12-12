@@ -1,19 +1,25 @@
 {
-  "version": "cf2-tiers-v1",
-  "threshold": 0.5,
-  "margin": 0.1,
+  "version": "cf2-tiers-v2",
   "routes": [
     {"name": "simple_change",
-     "examples": ["single file edit", "small bug fix", "typo or rename", "docs update", "config tweak", "add a test"],
-     "metadata": {"worker_model": "sonnet", "worker_effort": "medium", "verifier_model": "sonnet", "verifier_effort": "medium"}},
+     "tags": ["single file edit", "small bug fix", "typo or rename", "docs update", "config tweak", "add a test"],
+     "metadata": {"worker_model": "sonnet", "worker_effort": "medium"}},
     {"name": "standard_feature",
-     "examples": ["multi file feature", "bounded refactor", "new cli option", "api endpoint change", "ui component change"],
-     "metadata": {"worker_model": "sonnet", "worker_effort": "high", "verifier_model": "sonnet", "verifier_effort": "high"}},
+     "tags": ["multi file feature", "bounded refactor", "new cli option", "api endpoint change", "ui component change"],
+     "metadata": {"worker_model": "sonnet", "worker_effort": "high"}},
     {"name": "high_risk",
-     "examples": ["architecture change", "security sensitive change", "data migration", "concurrency change", "public api break"],
-     "metadata": {"worker_model": "opus", "worker_effort": "medium", "verifier_model": "opus", "verifier_effort": "high"}},
+     "tags": ["architecture change", "security sensitive change", "data migration", "concurrency change", "public api break"],
+     "metadata": {"worker_model": "opus", "worker_effort": "medium"}},
     {"name": "hard_reasoning",
-     "examples": ["unfamiliar system debugging", "difficult algorithm", "cross cutting redesign"],
-     "metadata": {"worker_model": "opus", "worker_effort": "high", "verifier_model": "opus", "verifier_effort": "high"}}
+     "tags": ["unfamiliar system debugging", "difficult algorithm", "cross cutting redesign"],
+     "metadata": {"worker_model": "opus", "worker_effort": "high"}}
+  ],
+  "risk_rules": [
+    {"route": "high_risk",
+     "paths": ["*migration*", "*.sql", "auth/*", "*/auth/*", "*security*", "*secret*", "*credential*", "*password*",
+               "*.pem", "*.key", "*.env", ".env*", ".github/workflows/*"],
+     "keywords": ["migration", "migrate", "schema change", "security", "authentication", "authorization", "credential",
+                  "credentials", "password", "secret", "encryption", "concurrency", "race condition", "deadlock",
+                  "public api"]}
   ]
 }

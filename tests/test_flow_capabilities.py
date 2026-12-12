@@ -13,7 +13,7 @@ import sys
 import unittest
 
 import test_flow_integrity as ti
-from test_flow_integrity import cf, jdump, run, sha
+from test_flow_integrity import cf, jdump, pin_sha, run, sha
 
 cfcaps = cf.cfcaps
 ROOT = ti.ROOT
@@ -189,7 +189,7 @@ class AdhdTests(CapCase):
         run("check", self.dir)
         self.mutate()
         self.assertEqual(self.s3("resolve", self.dir, "--role", "verifier")[0], 0)
-        run("model-evidence", self.dir, "--role", "verifier", "--attempt", 1, "--effective", "unverified")
+        ti.host_model(self.dir, "verifier", 1)
         return json.loads(run("dispatch", self.dir)[1])["nonce"]
 
 
@@ -221,7 +221,7 @@ class BundleTests(CapCase):
         self.reg_edit(lambda r: r["capabilities"].append({
             "id": "m-tw", "name": "m-tw", "type": "methodology", "kind": "skill", "mandatory": True, "status": "resolved",
             "roles": ["worker"], "categories": ["backend"], "trigger": {"keywords": "tailwind"}, "variant": "tailwind",
-            "location": {"kind": "file", "path": str(path), "name": "m-tw"}, "preload_name": "m-tw", "pinned_sha256": sha(path), "limitations": "t",
+            "location": {"kind": "file", "path": str(path), "name": "m-tw"}, "preload_name": "m-tw", "pinned_sha256": pin_sha(path), "limitations": "t",
             "observation": "unknown: test fixture", "application": "unknown: test fixture"}))
         (self.tmp / "agents" / "flow-worker-tailwind.md").write_text(
             "---\nname: flow-worker-tailwind\ntools: Read\nskills:\n  - m-base\n  - m-tw\n---\nbody\n", encoding="utf-8")
@@ -495,81 +495,33 @@ class InfrastructureTests(CapCase):
         self.assertTrue(cfcaps.probe({"kind": "http", "url": f"http://127.0.0.1:{srv.server_port}/health"}, {})["ok"])
 
 
-class MemoryProbeTests(CapCase):
-    """Connected, indexed and fresh are different facts; the probe judges index_status against git."""
-
-    def setUp(self):
-        super().setUp()
-        self.repo = self.tmp / "repo"
-        self.repo.mkdir()
-        git = lambda *a: subprocess.run(["git", "-C", str(self.repo), *a], check=True, capture_output=True, text=True,
-                                        env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
-        git("init", "-q")
-        (self.repo / "m.py").write_text("x = 1\n", encoding="utf-8")
-        git("add", ".")
-        git("commit", "-q", "-m", "init")
-        self.git = git
-
-    def status(self, **kw):
-        import time as _t
-        st = {"status": "ready", "root_path": str(self.repo), "last_scan_at": _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime(_t.time() + 5))}
-        st.update(kw)
-        f = self.tmp / "status.json"
-        jdump(f, st)
-        return f
-
-    def probe(self, f):
-        return cfcaps.memory_probe({}, {"memory_status": f, "repo_root": self.repo})
-
-    def test_ready_fresh_and_rooted_here(self):
-        self.assertTrue(self.probe(self.status())["ok"], self.probe(self.status()))
+class MemoryProbeTests(unittest.TestCase):
+    """index_status shape handling; the bracketing protocol itself is tested in test_flow_single_lane (M-07..M-12)."""
+    ROOT = str(Path(__file__).resolve().parent)
 
     def test_real_index_status_shape_with_nested_watch_timestamp_and_utc(self):
         import time as _t
-        future = _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime(_t.time() + 5))
-        f = self.tmp / "real-shape.json"
-        jdump(f, {"project": "p", "status": "ready", "root_path": str(self.repo).replace(chr(92), "/"), "indexed_at": "2000-01-01T00:00:00Z",
-                  "watch": {"watched": True, "last_scan_at": future}})
-        self.assertTrue(self.probe(f)["ok"], self.probe(f))  # the nested scan time, in UTC, is what counts
-        jdump(f, {"status": "ready", "root_path": str(self.repo), "indexed_at": "2000-01-01T00:00:00Z", "watch": {"last_scan_at": "2000-01-01T00:00:00Z"}})
-        self.assertIn("older than the latest commit", self.probe(f)["detail"])
+        now = _t.time()
+        future = _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime(now + 5))
+        st = {"project": "p", "status": "ready", "root_path": self.ROOT.replace(chr(92), "/"), "indexed_at": "2000-01-01T00:00:00Z",
+              "watch": {"watched": True, "last_scan_at": future}}
+        self.assertEqual(cfcaps.index_errors(st, self.ROOT, now), [])  # the nested scan time, in UTC, is what counts
+        st["watch"]["last_scan_at"] = "2000-01-01T00:00:00Z"
+        self.assertIn("predates the state captured at begin", " ".join(cfcaps.index_errors(st, self.ROOT, now)))
 
-    def test_missing_evidence_fails(self):
-        r = cfcaps.memory_probe({}, {"memory_status": None, "repo_root": self.repo})
-        self.assertFalse(r["ok"])
-        self.assertIn("no index_status evidence", r["detail"])
-
-    def test_not_ready_or_wrong_root(self):
-        self.assertIn("not ready", self.probe(self.status(status="indexing"))["detail"])
-        self.assertIn("!= repo root", self.probe(self.status(root_path=str(self.tmp / "elsewhere")))["detail"])
-
-    def test_stale_index_older_than_the_latest_commit(self):
-        old = self.status(last_scan_at="2000-01-01T00:00:00Z")
-        r = self.probe(old)
-        self.assertFalse(r["ok"])
-        self.assertIn("older than the latest commit", r["detail"])
-
-    def test_files_changed_after_the_last_scan(self):
+    def test_not_ready_unparseable_or_not_an_object(self):
         import time as _t
-        f = self.status(last_scan_at=_t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime(_t.time() + 5)))
-        (self.repo / "m.py").write_text("x = 2\n", encoding="utf-8")
-        future = _t.time() + 3600
-        os.utime(self.repo / "m.py", (future, future))
-        r = self.probe(f)
-        self.assertFalse(r["ok"])
-        self.assertIn("changed after the last index scan", r["detail"])
+        self.assertIn("not ready", " ".join(cfcaps.index_errors({"status": "indexing", "root_path": self.ROOT,
+                                                                 "last_scan_at": "2999-01-01T00:00:00Z"}, self.ROOT, _t.time())))
+        self.assertIn("unparseable", " ".join(cfcaps.index_errors({"status": "ready", "root_path": self.ROOT}, self.ROOT, _t.time())))
+        self.assertEqual(cfcaps.index_errors(["x"], self.ROOT, _t.time()), ["index_status is not a JSON object"])
 
-    def test_preflight_blocks_when_the_memory_probe_fails(self):
-        self.reg_edit(lambda r: r["capabilities"].append(
-            {"id": "mem", "name": "mem", "type": "infrastructure", "mandatory": True, "status": "resolved", "categories": ["backend"],
-             "roles": ["worker"], "probes": [{"name": "fresh", "kind": "memory_status_file"}], "limitations": "t",
-             "observation": "unknown: test fixture", "application": "unknown: test fixture"}))
-        self.classify()
-        code, out, _ = self.s3("preflight", self.dir, "--repo-root", self.repo)
-        self.assertEqual(code, 2)
-        self.assertIn("no index_status evidence", out)
-        code, out, _ = self.s3("preflight", self.dir, "--repo-root", self.repo, "--memory-status", self.status())
-        self.assertEqual(code, 0, out)
+    def test_probe_without_a_decision_fails_with_the_protocol(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            r = cfcaps.probe({"kind": "index_state", "point": "lead"}, {"run_dir": t})
+            self.assertFalse(r["ok"])
+            self.assertIn("cf.py index RUNDIR begin --point lead", r["detail"])
 
 
 class ModelEvidenceTests(CapCase):
@@ -600,34 +552,72 @@ class ModelEvidenceTests(CapCase):
     def test_router_fields_are_recorded_beside_the_effective_model(self):
         self.to_verifier()
         rec = json.loads(run("model-evidence", self.dir, "--role", "worker", "--attempt", 1, "--effective", "sonnet")[1])
-        self.assertEqual((rec["router_engine"], rec["router_route"]), ("aurelio-labs/semantic-router", "simple_change"))
+        self.assertEqual((rec["router_route"], rec["floor_route"]), ("simple_change", "simple_change"))
 
 
 class RouterTests(unittest.TestCase):
-    """Real Aurelio semantic-router with the cached local encoder; skipped only when the package is absent."""
+    """The deterministic tag table that replaced the Aurelio semantic router (Step 4)."""
+    LEGACY = json.loads((ROOT / "reports/single-lane-trust-upgrade/router-equivalence-before.json").read_text(encoding="utf-8"))
 
-    @classmethod
-    def setUpClass(cls):
-        if importlib.util.find_spec("semantic_router") is None or importlib.util.find_spec("fastembed") is None:
-            raise unittest.SkipTest("aurelio-labs/semantic-router or fastembed not installed")
+    def test_every_legacy_tag_keeps_its_route_and_worker_tier(self):  # R-05
+        tiers = {r["name"]: r["metadata"] for r in json.loads((ROOT / "plugins/councilflow/skills/flow/routes.json").read_text(encoding="utf-8"))["routes"]}
+        self.assertEqual(len(self.LEGACY), 19)  # rows: [tag, intended route, semantic-router route, confidence]
+        for tag, intended, routed, _ in self.LEGACY:
+            self.assertEqual(intended, routed)  # the recorded semantic-router behaviour being preserved
+            r = cf.route(tag)
+            self.assertEqual((r["engine"], r["route"]), ("deterministic", intended), tag)
+            self.assertEqual(r["worker_floor"], {"model": tiers[intended]["worker_model"], "effort": tiers[intended]["worker_effort"]})
 
-    def test_expected_routes(self):
-        for tags, want in (("small bug fix", "simple_change"), ("multi file feature", "standard_feature"),
-                           ("security sensitive change", "high_risk"), ("difficult algorithm", "hard_reasoning")):
-            r = cf.route(tags)
-            self.assertEqual((r["engine"], r["status"], r["route"], r["fallback"]), ("aurelio-labs/semantic-router", "MATCHED", want, False), tags)
-            self.assertTrue(r["worker_floor"] and r["verifier"])
+    def test_no_model_or_network_in_the_mapping_path(self):  # R-06
+        from unittest import mock
+        with mock.patch.dict(sys.modules, {"semantic_router": None, "fastembed": None}), \
+                mock.patch("socket.socket", side_effect=AssertionError("network used")):
+            self.assertEqual(cf.route("data migration")["route"], "high_risk")
+        for f in ("cf.py", "cfcaps.py"):
+            text = (ROOT / "plugins/councilflow/skills/flow/scripts" / f).read_text(encoding="utf-8")
+            self.assertNotIn("semantic_router", text)
+            self.assertNotIn("fastembed", text)
 
-    def test_unexpected_route_is_detected_by_the_canary(self):
-        probe = {"version": "1.3.1", "canary": "security sensitive change", "canary_route": "simple_change", "confidence_threshold": 0.70}
-        self.assertFalse(cfcaps.aurelio_probe(probe)["ok"])
+    def test_off_vocabulary_or_empty_tags_are_errors_not_guesses(self):
+        for tags in ("qwerty zzz plugh", "", "small bug fix | make tea"):
+            with self.assertRaisesRegex(ValueError, "not in the vocabulary"):
+                cf.route(tags)
 
-    def test_missing_route_off_vocabulary_input(self):
-        r = cf.route("qwerty zzz plugh")
-        self.assertEqual((r["status"], r["route"], r["worker_floor"]), ("NO_MATCH", None, None))
+    def test_tags_are_normalized_and_the_highest_tag_wins(self):
+        r = cf.route("  Small   BUG fix | Data Migration ")
+        self.assertEqual((r["tags"], r["route"], r["floor_route"]), (["small bug fix", "data migration"], "high_risk", "high_risk"))
 
-    def test_router_unavailable_or_wrong_version_fails_the_probe(self):
-        self.assertFalse(cfcaps.probe({"kind": "aurelio_router", "version": "0.0.1", "canary": "small bug fix", "canary_route": "simple_change"}, {})["ok"])
+    def test_sensitive_migration_labeled_typo_keeps_the_high_floor(self):  # R-01
+        r = cf.route("typo or rename", writes=["db/migrations/0002_rename.py"])
+        self.assertEqual((r["route"], r["floor_route"], r["worker_floor"]), ("simple_change", "high_risk", {"model": "opus", "effort": "medium"}))
+        self.assertEqual(cf.route("typo or rename", writes=["db\\migrations\\0002.py"])["floor_route"], "high_risk")
+
+    def test_every_sensitive_path_raises_or_preserves_the_floor(self):
+        rules = json.loads((ROOT / "plugins/councilflow/skills/flow/routes.json").read_text(encoding="utf-8"))["risk_rules"]
+        for path in ("schema.sql", "src/auth/session.py", "app/security.py", "config/secrets.yaml", ".env", ".github/workflows/ci.yml"):
+            for tag in ("small bug fix", "difficult algorithm"):
+                r = cf.route(tag, writes=[path])
+                self.assertGreaterEqual(cf.TIER_RANK[tuple(r["worker_floor"].values())], cf.TIER_RANK[("opus", "medium")], (path, tag))
+        self.assertTrue(rules)
+
+    def test_criteria_keywords_raise_the_floor(self):
+        r = cf.route("docs update", criteria=[{"id": "A", "text": "no race condition when two writers save"}])
+        self.assertEqual(r["floor_route"], "high_risk")
+        self.assertEqual(cf.route("docs update", criteria=[{"id": "A", "text": "readme mentions the flag"}])["floor_route"], "simple_change")
+
+    def test_owner_rules_can_only_add(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / ".councilflow").mkdir()
+            rules = Path(t) / ".councilflow/risk.json"
+            jdump(rules, {"risk_rules": [{"route": "hard_reasoning", "paths": ["billing/*"]}]})
+            r = cf.route("small bug fix", writes=["billing/charge.py"], cwd=t)
+            self.assertEqual((r["floor_route"], r["owner_risk_sha256"]), ("hard_reasoning", sha(rules)))
+            jdump(rules, {"risk_rules": [{"route": "simple_change", "paths": ["*migration*"]}]})  # cannot lower the plugin rule
+            self.assertEqual(cf.route("small bug fix", writes=["db/migration.py"], cwd=t)["floor_route"], "high_risk")
+            jdump(rules, {"risk_rules": [{"route": "nonsense", "paths": ["x"]}]})
+            with self.assertRaisesRegex(ValueError, "risk rule 0"):
+                cf.route("small bug fix", cwd=t)
 
     def test_invalid_configuration_fails_closed(self):
         import tempfile
@@ -635,47 +625,43 @@ class RouterTests(unittest.TestCase):
             bad = Path(t) / "routes.json"
             bad.write_text("{not json", encoding="utf-8")
             with self.assertRaises(ValueError):
-                cfcaps.route_aurelio("small bug fix", {}, bad)
+                cf.route("small bug fix", config_path=bad)
 
-    def test_missing_router_package_fails_with_a_clear_error_not_a_silent_fallback(self):
-        import sys
-        from unittest import mock
-        with mock.patch.dict(sys.modules, {"semantic_router": None}):
-            with self.assertRaisesRegex(ValueError, "semantic-router/fastembed not installed"):
-                cfcaps.route_aurelio("small bug fix", {})
+    def test_the_cli_routes_and_rejects_unknown_tags(self):
+        code, out, _ = run("route", "small", "bug", "fix")
+        self.assertEqual((code, json.loads(out)["route"]), (0, "simple_change"))
+        self.assertNotEqual(run("route", "make", "tea")[0], 0)
 
 
-class RouteEngineTests(unittest.TestCase):
-    """No engine other than Aurelio exists, so a retired or unknown name is an error, never a fallback."""
+class RiskFloorTests(CapCase):
+    def test_planner_cannot_lower_the_floor(self):  # R-02
+        self.start()
+        jdump(self.dir / "draft.json", dict(self.draft(), route_tags="typo or rename", writes=["db/migrations/0002.py"],
+                                            worker={"model": "sonnet", "effort": "medium", "reason": "tiny", "override_reason": "trust me"}))
+        code, out, err = run("packet", self.dir / "draft.json", "--task-id", "T1", "--dir", self.dir)
+        self.assertEqual(code, 0, err)
+        info = json.loads(out)
+        self.assertEqual((info["worker"], info["raised_to_floor"]), ({"model": "opus", "effort": "medium"}, True))
+        packet = jload(self.dir / "packet-a1.json")
+        packet["worker"].update(model="sonnet", effort="medium")
+        packet["route"]["worker_floor"] = {"model": "sonnet", "effort": "medium"}  # an edited route field is never trusted
+        self.assertTrue(any("below the risk floor" in e for e in cf.check_packet(packet)))
 
-    def test_any_engine_but_aurelio_is_rejected(self):
-        for engine in ("v1-lexical", "telepathy"):
-            with self.assertRaisesRegex(ValueError, "unknown routing engine"):
-                cf.route("small bug fix", engine=engine)
+    def test_a_new_sensitive_write_recomputes_the_floor_before_the_next_attempt(self):  # R-04
+        self.assertEqual(self.packet()[0], 0)
+        packet = jload(self.dir / "packet-a1.json")
+        self.assertEqual(cf.check_packet(packet), [])
+        packet.update(attempt=2, writes=packet["writes"] + ["migrations/0003.py"])
+        self.assertTrue(any("below the risk floor opus/medium" in e for e in cf.check_packet(packet)))
+        packet["worker"].update(model="opus", effort="medium")
+        self.assertEqual(cf.check_packet(packet), [])
 
-    def test_the_cli_rejects_a_retired_engine(self):
-        code, _, err = run("route", "small bug fix", "--engine", "v1-lexical")
-        self.assertNotEqual(code, 0)
-        self.assertIn("unknown routing engine", err)
-
-
-class RouteEvidenceTests(CapCase):
-    def test_a_packet_not_routed_by_aurelio_and_not_flagged_cannot_complete(self):
-        nonce = self.to_verifier()
-        self.verdict_file(1, nonce=nonce)
-        packet, verdict = jload(self.dir / "packet-a1.json"), jload(self.dir / "verdict-a1.json")
-        self.assertEqual(cf.stage3_errors(self.dir, 1, packet, verdict, self.reg), [])
-        packet["route"] = {"engine": "something-else"}
-        self.assertIn("not decided by the Aurelio router", " ".join(cf.stage3_errors(self.dir, 1, packet, verdict, self.reg)))
-        packet["route"] = {"engine": "fallback-engine", "fallback": True}
-        self.assertEqual(cf.stage3_errors(self.dir, 1, packet, verdict, self.reg), [])  # explicit fallback is allowed, and visible
-
-    def test_completion_evidence_names_the_router_engine_and_fallback(self):
+    def test_completion_evidence_names_the_route_and_floor(self):
         nonce = self.to_verifier()
         self.verdict_file(1, nonce=nonce)
         self.assertEqual(self.end_verified()[0], 0)
         ev = json.loads(self.log.read_text(encoding="utf-8").splitlines()[-1])["evidence"]
-        self.assertEqual(ev["route"], {"engine": "aurelio-labs/semantic-router", "fallback": False})
+        self.assertEqual(ev["route"], {"engine": "deterministic", "route": "simple_change", "floor_route": "simple_change"})
 
 
 class HostEvidenceTests(CapCase):
@@ -855,7 +841,7 @@ class GeneratedAgentTests(unittest.TestCase):
 
     def test_registry_sources_are_the_owner_named_projects(self):
         reg = cfcaps.load_registry()
-        self.assertEqual(cfcaps.by_id(reg, "semantic-router")["source"], "https://github.com/aurelio-labs/semantic-router")
+        self.assertNotIn("semantic-router", {c["id"] for c in reg["capabilities"]})  # replaced by the routes.json table
         self.assertEqual(cfcaps.by_id(reg, "headroom")["source"], "https://github.com/headroomlabs-ai/headroom")
         self.assertIn("DeusData/codebase-memory-mcp", cfcaps.by_id(reg, "codebase-memory")["source"])
         self.assertNotIn("vllm", json.dumps(reg).lower())

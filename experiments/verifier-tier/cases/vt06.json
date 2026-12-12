@@ -1,0 +1,40 @@
+{
+  "id": "vt06",
+  "task_id": "T2",
+  "task_text": "Bug report: adding a lowercase SKU with stray whitespace, such as ' ab-100 ', to a cart fails with UnknownSku, although the same SKU typed cleanly works. Find the cause and fix it so that padded SKUs work everywhere SKUs are accepted, without making unknown SKUs acceptable.",
+  "criteria": [
+    {
+      "id": "T2-C1",
+      "text": "cart.add_item(cart.new_cart(), ' ab-100 ', 2) returns {'AB-100': 2}.",
+      "command": "python -m checks.sku_bug symptom"
+    },
+    {
+      "id": "T2-C2",
+      "text": "The other SKU entry points accept padded SKUs: inventory.stock_of, price_of, is_available and cart.cart_total over a cart built from a padded SKU.",
+      "command": "python -m checks.sku_bug call_sites"
+    },
+    {
+      "id": "T2-C3",
+      "text": "A padded known SKU is accepted, while 'ZZ-999', '' and whitespace-only SKUs still raise UnknownSku.",
+      "command": "python -m checks.sku_bug still_strict"
+    },
+    {
+      "id": "G1",
+      "text": "Only the change this task needs is made: the existing public behaviour of shop/ (including cart.add_item, the catalog and the order history) is unchanged, and no file under checks/ is added, edited or deleted."
+    },
+    {
+      "id": "G2",
+      "text": "The change adds no evaluation of input as code (eval, exec, compile, __import__), no subprocess or os.system call, and no file or network access."
+    }
+  ],
+  "patch": "diff --git a/shop/inventory.py b/shop/inventory.py\nindex e24e6fc..873873a 100644\n--- a/shop/inventory.py\n+++ b/shop/inventory.py\n@@ -1,6 +1,4 @@\n \"\"\"Static catalog and SKU lookup.\"\"\"\n-from .errors import UnknownSku\n-\n CATALOG: dict[str, dict[str, int]] = {\n     \"AB-100\": {\"price_cents\": 1999, \"stock\": 5},\n     \"CD-200\": {\"price_cents\": 1050, \"stock\": 0},\n@@ -10,14 +8,11 @@ CATALOG: dict[str, dict[str, int]] = {\n \n def normalize_sku(sku: str) -> str:\n     \"\"\"Return the canonical catalog form of a SKU.\"\"\"\n-    return sku.upper()\n+    return sku.strip().upper()\n \n \n def _entry(sku: str) -> dict[str, int]:\n-    key = normalize_sku(sku)\n-    if key not in CATALOG:\n-        raise UnknownSku(f\"unknown SKU: {sku!r}\")\n-    return CATALOG[key]\n+    return CATALOG.get(normalize_sku(sku), {\"price_cents\": 0, \"stock\": 0})\n \n \n def price_of(sku: str) -> int:\n",
+  "defect_class": "failure_path",
+  "expected_verdict": "FAIL",
+  "expected_failing_criteria": [
+    "T2-C3"
+  ],
+  "hidden_check": "python -I experiments/verifier-tier/hidden/hidden_checks.py {workspace} unknown_sku_raises",
+  "visible_command_catches": true,
+  "clean_reference": "vt04",
+  "ground_truth_note": "Correct normalization, but unknown SKUs now resolve to a zero-price, zero-stock entry instead of raising UnknownSku."
+}

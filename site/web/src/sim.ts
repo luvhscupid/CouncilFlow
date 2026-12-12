@@ -27,7 +27,7 @@ const TASK = 'Add slugify(text) to utils.py with tests'
 const pin: Step[] = [
   { from: 'owner', to: 'lead', title: 'You hand over a task', detail: `"${TASK}". The Lead is your main Claude Code session, started with /councilflow:flow.` },
   { from: 'lead', to: 'lead', title: 'Lead pins the acceptance criteria', detail: 'Two to six observable criteria, each with an optional shell command. cf.py start hashes them (SHA-256). Every later packet and retry must match this pin exactly.', file: 'baseline.json' },
-  { from: 'lead', to: 'lead', title: 'Classify, ADHD rule, preflight', detail: 'cf.py classify picks the category from files and criteria (here: backend). The ADHD rule decides whether a divergent Planner is needed (not here). Preflight checks Headroom, the semantic router and Codebase Memory; a down service stops the run.', file: 'preflight.json' },
+  { from: 'lead', to: 'lead', title: 'Classify, ADHD rule, preflight', detail: 'cf.py classify picks the category from files and criteria (here: backend). The ADHD rule decides whether a divergent Planner is needed (not here). Preflight checks Headroom and Codebase Memory; a down service stops the run.', file: 'preflight.json' },
 ]
 
 function attempt(n: number, pass: boolean): Step[] {
@@ -53,7 +53,7 @@ export const scenarios: Scenario[] = [
     steps: [
       ...pin,
       { from: 'lead', to: 'planner', title: 'Planner dispatched', detail: 'cf.py resolve names the agent and its preloaded skill bundle. The Planner decomposes the work, lists risks and recommends a Worker model. It is read-only.' },
-      { from: 'planner', to: 'lead', title: 'Packet draft returned', detail: 'cf.py packet validates the draft and routes it with the semantic router, which sets a minimum Worker tier and the Verifier tier.', file: 'draft.json' },
+      { from: 'planner', to: 'lead', title: 'Packet draft returned', detail: 'cf.py packet validates the draft and sets the minimum Worker tier from the route tags and the sensitive files in writes; the Verifier tier is fixed.', file: 'draft.json' },
       ...attempt(1, true),
       verified,
     ],

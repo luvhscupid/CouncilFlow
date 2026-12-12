@@ -4,8 +4,11 @@ import copy
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -21,17 +24,18 @@ spec.loader.exec_module(cf)
 PACKET = {
     "task_id": "T1", "attempt": 1, "objective": "Add --currency flag",
     "context": "receipt.py prints totals. [12 items compressed to 3. hash=abcdef0123]",
-    "instructions": ["add flag", "thread it to format"], "files": ["receipt.py"],
+    "instructions": ["add flag", "thread it to format"], "files": ["receipt.py"], "writes": ["receipt.py"],
     "constraints": ["no new deps"],
     "criteria": [{"id": "AC1", "text": "--currency USD prints $", "check": "python receipt.py --currency USD"},
                  {"id": "AC2", "text": "default output unchanged", "check": "pytest"}],
     "expected_output": "report JSON", "tests": ["pytest -q"], "decisions": [],
     "worker": {"model": "sonnet", "effort": "medium", "reason": "two-function change"},
+    "route": {"tags": ["small bug fix"]},
 }
 
 DRAFT = {
     "objective": "Add --currency flag", "context": "receipt.py prints totals.",
-    "instructions": ["add flag", "thread it to format"], "files": ["receipt.py"], "constraints": ["no new deps"],
+    "instructions": ["add flag", "thread it to format"], "files": ["receipt.py"], "writes": ["receipt.py"], "constraints": ["no new deps"],
     "criteria": copy.deepcopy(PACKET["criteria"]), "expected_output": "report JSON", "tests": ["pytest -q"],
     "decisions": [], "risks": ["symbol table may be incomplete"], "route_tags": "small bug fix",
     "worker": {"model": "sonnet", "effort": "medium", "reason": "two-function change"},
@@ -109,12 +113,11 @@ class PacketTests(unittest.TestCase):
             p["worker"] = {"model": model, "effort": effort, "reason": "x"}
             self.assertTrue(cf.check_packet(p), (model, effort))
 
-    def test_router_floor_enforced_unless_overridden(self):
+    def test_risk_floor_has_no_override(self):  # R-03
         p = copy.deepcopy(PACKET)
-        p["route"] = {"worker_floor": {"model": "opus", "effort": "medium"}}
-        self.assertTrue(any("router floor" in e for e in cf.check_packet(p)))
+        p["route"] = {"tags": ["security sensitive change"], "worker_floor": {"model": "sonnet", "effort": "medium"}}
         p["worker"]["override_reason"] = "change is mechanical despite tag"
-        self.assertEqual(cf.check_packet(p), [])
+        self.assertTrue(any("below the risk floor opus/medium" in e for e in cf.check_packet(p)))
 
     def test_retry_cannot_change_criteria(self):
         retry = copy.deepcopy(PACKET)
@@ -173,11 +176,11 @@ class VerdictTests(unittest.TestCase):
 
 
 class RouteAndMetricsTests(unittest.TestCase):
-    def test_route_tiers_and_no_match(self):
+    def test_route_tiers_and_off_vocabulary(self):
         self.assertEqual(cf.route("small bug fix")["worker_floor"], {"model": "sonnet", "effort": "medium"})
-        self.assertEqual(cf.route("security sensitive change")["verifier"], {"model": "opus", "effort": "high"})
-        miss = cf.route("make tea for the team")
-        self.assertEqual((miss["status"], miss["worker_floor"]), ("NO_MATCH", None))
+        self.assertEqual(cf.route("security sensitive change")["worker_floor"], {"model": "opus", "effort": "medium"})
+        with self.assertRaisesRegex(ValueError, "not in the vocabulary"):
+            cf.route("make tea for the team")
 
     def test_router_only_emits_worker_tiers(self):
         cfg = json.loads((FLOW / "routes.json").read_text(encoding="utf-8"))
@@ -213,12 +216,24 @@ class TmpDirCase(unittest.TestCase):
 
 
 class RunDirCase(TmpDirCase):
-    """self.d is a run directory named after its task, with the baseline pinned from PACKET's criteria."""
+    """self.d is a run directory named after its task, with the baseline pinned from PACKET's criteria. self.root is a
+    clean git repository (the run directory ignored) and the cwd, with the start snapshot the write-scope gate needs."""
     def setUp(self):
         super().setUp()
         self.d = self.root / "T1"
         self.d.mkdir()
         pin(self.d)
+        if not shutil.which("git"):
+            self.skipTest("git not installed")
+        (self.root / ".gitignore").write_text("T1/\nruns.jsonl\n", encoding="utf-8")
+        (self.root / "receipt.py").write_text("TOTAL = 1\n", encoding="utf-8")
+        for a in (("init", "-q"), ("add", "."), ("commit", "-q", "-m", "base")):
+            subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                            "-c", "commit.gpgsign=false", *a], check=True, capture_output=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.root)
+        write(self.d / "start-snapshot.json", cf.start_snapshot(self.root))
+        (self.root / "receipt.py").write_text("TOTAL = 2\n", encoding="utf-8")  # the Worker's change, inside `writes`
 
     def fail_attempt(self, n, packet=None):
         """Drive attempt n to a recorded FAIL through the real dispatch path (report, dispatch record, nonce)."""
@@ -241,7 +256,7 @@ class PacketRetryTests(RunDirCase):
             self.assertNotIn(dropped, packet)
         self.assertEqual(json.loads((self.d / "risks.json").read_text(encoding="utf-8")), DRAFT["risks"])
         self.assertEqual(run("check-packet", self.d / "packet-a1.json")[0], 0)
-        self.assertEqual((info["worker"], info["verifier"]), ({"model": "sonnet", "effort": "medium"}, {"model": "sonnet", "effort": "medium"}))
+        self.assertEqual((info["worker"], info["verifier"]), ({"model": "sonnet", "effort": "medium"}, {"model": "opus", "effort": "high"}))  # Verifier tier is fixed (2026-12-12)
         self.assertEqual((info["questions"], info["criteria_ids"], info["raised_to_floor"]), (DRAFT["questions"], ["AC1", "AC2"], False))
 
     def test_below_floor_worker_is_raised(self):
@@ -279,15 +294,17 @@ class PacketRetryTests(RunDirCase):
         self.assertEqual(run("retry", self.d / "packet-a2.json", self.d / "verdict-a2.json")[0], 0)
         self.fail_attempt(3)
         code, out, _ = run("retry", self.d / "packet-a3.json", self.d / "verdict-a3.json")
-        self.assertEqual((code, json.loads(out)), (2, {"next": "escalate"}))
+        self.assertEqual((code, json.loads(out)["next"]), (2, "escalate"))
         self.assertFalse((self.d / "packet-a4.json").exists())
 
     def test_retry_from_blocked_report(self):
         pf = write(self.d / "packet-a1.json", PACKET)
         rp = write(self.d / "report-a1.json", report(1, status="blocked", blocker="symbol table missing"))
-        self.assertEqual(run("retry", pf, rp, "--note", "use ISO symbols")[0], 0)
+        self.assertEqual(run("retry", pf, rp, "--note", "use ISO symbols")[0], 2)  # no cause: ask the owner, never guess
+        self.assertEqual(run("retry", pf, rp, "--cause", "environment", "--note", "use ISO symbols")[0], 0)
         new = json.loads((self.d / "packet-a2.json").read_text(encoding="utf-8"))
-        self.assertEqual((new["prior_failure"], new["decisions"]), ([{"blocker": "symbol table missing"}], ["use ISO symbols"]))
+        self.assertEqual((new["prior_failure"], new["decisions"], new["retry"]["note"]),
+                         ([{"blocker": "symbol table missing", "blocker_kind": None}], PACKET["decisions"], "use ISO symbols"))
         write(self.d / "report-a1.json", report(1))
         self.assertEqual(run("retry", pf, rp)[0], 2)  # a done report is not a retry reason
 
@@ -330,8 +347,8 @@ class NextTests(RunDirCase):
         self.fail_attempt(3)
         self.assertEqual(self.nxt()["action"], "escalate")
 
-    def test_verifier_tier_comes_from_route_and_missing_risks_is_null(self):
-        write(self.d / "packet-a1.json", dict(PACKET, route={"verifier": {"model": "opus", "effort": "high"}}))
+    def test_verifier_tier_is_fixed_and_missing_risks_is_null(self):
+        write(self.d / "packet-a1.json", dict(PACKET))
         write(self.d / "report-a1.json", report(1))
         a = self.nxt()
         self.assertEqual((a["model"], a["effort"], a["risks"]), ("opus", "high", None))
@@ -419,7 +436,7 @@ class CheckTests(RunDirCase):
         return json.loads((self.d / f"check-a{n}.json").read_text(encoding="utf-8"))
 
     def mutate(self):
-        """The mutation check runs before the Verifier; in this non-git temp dir it is `unavailable` (non-blocking)."""
+        """The mutation check runs before the Verifier (here on the fixture repo's receipt.py change)."""
         self.assertEqual(cf.next_action(self.d)["action"], "run_mutation")
         self.assertEqual(run("mutate", self.d, "--repo", self.root)[0], 0)
 
@@ -482,7 +499,7 @@ class CheckTests(RunDirCase):
         self.assertFalse((self.d / "check-a1.json").exists())
 
     def test_check_uses_latest_attempt(self):
-        marker = self.root / "marker"
+        marker = self.d / "marker"  # ignored run dir: an undeclared repo file would be a scope violation
         cmd = f'"{sys.executable}" -c "import sys, pathlib; sys.exit(0 if pathlib.Path(r\'{marker}\').exists() else 3)"'
         self.setup_run([cmd])
         self.assertEqual(run("check", self.d)[0], 0)

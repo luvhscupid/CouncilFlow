@@ -1,4 +1,5 @@
-"""PostToolUse(Failure) hook: append which tool a CouncilFlow role called to the active run's tool-log.jsonl.
+"""PostToolUse(Failure) hook: append which tool a CouncilFlow role called to the active run's tool-log.jsonl, plus the
+main session's (agent "lead") mcp__headroom__headroom_compress calls.
 
 Records the tool name only, never inputs or outputs. It never blocks or fails a tool call: any problem means no log line.
 """
@@ -9,13 +10,20 @@ import sys
 import time
 
 
+TAIL = 256 * 1024  # shortcut: a run whose start is more than 256 KiB of events back is not found; widen if runs get that long
+
+
 def active_run(start: Path) -> Path | None:
     for root in (start, *start.parents):
         log = root / ".councilflow/v2/runs.jsonl"
         if not log.is_file():
             continue
         open_runs = []
-        for line in log.read_text(encoding="utf-8").splitlines():
+        with open(log, "rb") as f:  # the log only grows; the active run's start is near the end
+            size = f.seek(0, 2)
+            f.seek(max(0, size - TAIL))
+            lines = f.read().decode("utf-8", "replace").splitlines()[1 if size > TAIL else 0:]  # drop the cut line
+        for line in lines:
             try:
                 e = json.loads(line)
                 task, event = e["task_id"], e["event"]
@@ -35,7 +43,9 @@ def active_run(start: Path) -> Path | None:
 def main() -> None:
     e = json.load(sys.stdin)
     agent = e.get("agent_type")
-    if not str(agent).startswith("councilflow:flow-"):
+    if agent is None and e.get("tool_name") == "mcp__headroom__headroom_compress":
+        agent = "lead"  # the main session; only its compression call is recorded, `resolve --role worker` needs it
+    elif not str(agent).startswith("councilflow:flow-"):  # a subagent named "lead" must not pass as the Lead
         return
     d = active_run(Path(os.environ.get("CLAUDE_PROJECT_DIR") or e["cwd"]).resolve())
     if d is None:

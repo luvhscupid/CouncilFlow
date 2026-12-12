@@ -307,18 +307,20 @@ class SecondReviewTests(ExecCase):
 
     def test_r2_run_mutation_uses_the_start_snapshot_only_for_the_same_repository(self):
         repo = self.git_repo({"calc.py": "def add(a, b):\n    return a + b\n", "extra.py": "X = 1\n"})
+        self.chdir(repo)  # cf.py runs in the repository root; the scope gate reads it from there
         crit = [{"id": "AC1", "text": "extra exists", "command": f"{PY} -c \"import extra\""},
                 {"id": "AC2", "text": "the change reads clearly"}]  # prose too, so no command check runs first
         self.assertEqual(self.packet(crit)[0], 0)
         self.report(1, changed_files=["calc.py", "extra.py"])
         snap = {"schema": "cf-start-snapshot-2", **clean_snapshot(repo)}
         jdump(self.dir / "start-snapshot.json", {**snap, "root": str(self.tmp)})
-        code, out, err = run("mutate", self.dir, "--repo", repo)
-        self.assertEqual(code, 0, err)
-        self.assertIsNone(json.loads(out)["criteria"][0]["discriminates"])  # another root's state proves nothing here
-        (self.dir / "mutation-a1.json").unlink()
+        code, _, err = run("mutate", self.dir, "--repo", repo)  # another root's state proves nothing: fail closed
+        self.assertEqual(code, 2)
+        self.assertIn("for another repository root", err)
+        self.assertFalse((self.dir / "mutation-a1.json").exists())
         jdump(self.dir / "start-snapshot.json", {**snap, "root": str(repo)})
         code, out, err = run("mutate", self.dir, "--repo", repo)
+        self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["criteria"][0]["discriminates"], True, err)
 
     def test_r6_a_probe_that_did_not_run_needs_a_guard_on_every_command(self):
