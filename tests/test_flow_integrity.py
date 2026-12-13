@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -23,8 +24,9 @@ spec = importlib.util.spec_from_file_location("cf_under_test", CF_PATH)
 cf = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cf)
 
-CRITERIA = [{"id": "AC1", "text": "script prints OK", "command": "python -c \"print('OK')\""},
-            {"id": "AC2", "text": "script exits cleanly", "command": "python -c \"pass\""}]
+PY = f'"{sys.executable}"'  # the running interpreter: bare `python` is not on PATH everywhere (e.g. Linux with only python3)
+CRITERIA = [{"id": "AC1", "text": "script prints OK", "command": PY + " -c \"print('OK')\""},
+            {"id": "AC2", "text": "script exits cleanly", "command": PY + " -c \"pass\""}]
 PROSE = [{"id": "AC1", "text": "script prints OK"}, {"id": "AC2", "text": "docs mention the flag"}]
 
 
@@ -620,8 +622,8 @@ class BaselineTests(Flow):
 
 class CommandOnlyGateTests(Flow):
     """A command that exits 0 proves only that it ran. Completion needs the independent Verifier's judgement of it."""
-    MEANINGLESS = [{"id": "AC1", "text": "the parser rejects malformed input", "command": "python -c \"pass\""},
-                   {"id": "AC2", "text": "totals are correct", "command": "python -c \"import sys; sys.exit(0)\""}]
+    MEANINGLESS = [{"id": "AC1", "text": "the parser rejects malformed input", "command": PY + " -c \"pass\""},
+                   {"id": "AC2", "text": "totals are correct", "command": PY + " -c \"import sys; sys.exit(0)\""}]
 
     def test_meaningless_commands_pass_the_check_but_not_the_task(self):
         self.to_verifier(self.MEANINGLESS)
@@ -657,7 +659,7 @@ class CommandOnlyGateTests(Flow):
         self.assertEqual(self.end_verified()[0], 0)
 
     def test_failing_command_check_gets_a_verifier_and_can_never_complete_the_attempt(self):
-        bad = [{"id": "AC1", "text": "t", "command": "python -c \"import sys; sys.exit(3)\""}]
+        bad = [{"id": "AC1", "text": "t", "command": PY + " -c \"import sys; sys.exit(3)\""}]
         self.packet(bad)
         self.report(1)
         self.assertEqual(run("check", self.dir)[0], 0)
@@ -694,7 +696,7 @@ class CommandOnlyGateTests(Flow):
 
 class CriterionTimeoutTests(Flow):
     """A criterion may pin its own command timeout (integer seconds, 1..3600); the default stays EXEC_TIMEOUT."""
-    SLEEP = "python -c \"import time; time.sleep(3)\""
+    SLEEP = PY + " -c \"import time; time.sleep(3)\""
 
     def crit(self, timeout):
         return [{"id": "AC1", "text": "slow command", "command": self.SLEEP, "timeout": timeout}]
@@ -735,8 +737,8 @@ class CriterionTimeoutTests(Flow):
 class MutationGateTests(Flow):
     """`cf.py mutate` reverts the changed files to a base commit in a copy and reruns each command there.
     A command that still passes cannot show the change; PASS on it needs an explicit regression_guard."""
-    ADD = {"id": "AC1", "text": "add returns the sum", "command": "python -c \"import calc, sys; sys.exit(0 if calc.add(2, 2) == 4 else 1)\""}
-    IMPORTS = {"id": "AC2", "text": "calc still imports", "command": "python -c \"import calc\""}
+    ADD = {"id": "AC1", "text": "add returns the sum", "command": PY + " -c \"import calc, sys; sys.exit(0 if calc.add(2, 2) == 4 else 1)\""}
+    IMPORTS = {"id": "AC2", "text": "calc still imports", "command": PY + " -c \"import calc\""}
 
     def git_repo(self, worker_files=None):
         """A real git repo with a buggy commit, then the Worker's uncommitted fix; the test runs from its root."""
@@ -799,7 +801,7 @@ class MutationGateTests(Flow):
 
     def test_a_file_new_in_the_change_is_removed_from_the_copy(self):
         repo = self.git_repo({"calc.py": "def add(a, b):\n    return a + b\n", "extra.py": "X = 1\n"})
-        new = {"id": "AC3", "text": "extra exists", "command": "python -c \"import extra\""}
+        new = {"id": "AC3", "text": "extra exists", "command": PY + " -c \"import extra\""}
         res = cf.mutation_probe(repo, "HEAD", ["calc.py", "./extra.py"], [new, self.IMPORTS], clean_snapshot(repo))  # start saw a clean tree
         self.assertEqual((res["status"], res["reverted"]), ("ran", ["calc.py", "extra.py"]))
         self.assertEqual([(r["id"], r["discriminates"]) for r in res["criteria"]], [("AC3", True), ("AC2", False)])

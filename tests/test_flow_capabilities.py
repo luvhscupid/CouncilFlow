@@ -13,7 +13,7 @@ import sys
 import unittest
 
 import test_flow_integrity as ti
-from test_flow_integrity import cf, jdump, pin_sha, run, sha
+from test_flow_integrity import PY, cf, jdump, pin_sha, run, sha
 
 cfcaps = cf.cfcaps
 ROOT = ti.ROOT
@@ -25,7 +25,7 @@ def jload(p):
 
 class CapCase(ti.Flow):
     DOC = [{"id": "AC1", "text": "the readme explains the flag"}]
-    PAGE = [{"id": "AC1", "text": "the page shows the heading", "command": "python -c \"pass\""}]
+    PAGE = [{"id": "AC1", "text": "the page shows the heading", "command": PY + " -c \"pass\""}]
     criteria = ti.CRITERIA
 
     def classify(self, files=("a.py",), declare=()):
@@ -239,7 +239,7 @@ class BundleTests(CapCase):
             "observation": "unknown: test fixture", "application": "unknown: test fixture"}))
         (self.tmp / "agents" / "flow-worker-tailwind.md").write_text(
             "---\nname: flow-worker-tailwind\ntools: Read\nskills:\n  - m-base\n  - m-tw\n---\nbody\n", encoding="utf-8")
-        self.criteria = [{"id": "AC1", "text": "script output uses tailwind class names", "command": "python -c \"pass\""}]
+        self.criteria = [{"id": "AC1", "text": "script output uses tailwind class names", "command": PY + " -c \"pass\""}]
         code, b = self.resolve("worker")
         self.assertEqual((code, b["agent"], b["preload_manifest"]), (0, "flow-worker-tailwind", ["m-base", "m-tw"]))
         (self.tmp / "agents" / "flow-worker-tailwind.md").unlink()

@@ -1,4 +1,4 @@
-name: Verify portable release on Windows
+name: Verify portable release
 
 on:
   push:
@@ -13,9 +13,13 @@ permissions:
   contents: read
 
 jobs:
-  windows-checkout-and-release:
-    runs-on: windows-latest
-    timeout-minutes: 20
+  offline-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]  # D1: offline tests on all three; the archive job stays Windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -27,7 +31,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Verify seven test commands in clean Windows checkout
+      - name: Verify seven test commands in a clean checkout
         shell: pwsh
         env:
           CF_SKIP_ZIP_CHECK: '1'  # the release-archive job checks the committed ZIP

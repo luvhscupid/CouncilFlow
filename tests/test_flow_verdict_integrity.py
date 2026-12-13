@@ -14,7 +14,7 @@ import sys
 import unittest
 from unittest import mock
 
-from test_flow_integrity import Flow, CRITERIA, cf, host_model, jdump, run, sha
+from test_flow_integrity import Flow, CRITERIA, PY, cf, host_model, jdump, run, sha
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "plugins/councilflow/skills/flow/templates"
@@ -294,7 +294,7 @@ class VerdictMatrixTests(VerdictCase):
         self.blocked()
 
     def test_pass_against_a_failing_command_check(self):
-        bad = [{"id": "AC1", "text": "t", "command": "python -c \"import sys; sys.exit(3)\""}]
+        bad = [{"id": "AC1", "text": "t", "command": PY + " -c \"import sys; sys.exit(3)\""}]
         nonce = self.to_verifier(criteria=bad)
         self.verdict_file(1, "PASS", nonce=nonce, criteria=bad)
         self.blocked()

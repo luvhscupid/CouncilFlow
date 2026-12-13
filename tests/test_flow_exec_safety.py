@@ -13,9 +13,9 @@ import time
 import unittest
 from unittest import mock
 
-from test_flow_integrity import Flow, cf, jdump, run
+from test_flow_integrity import Flow, PY, cf, jdump, run
 
-PY = f'"{sys.executable}"'
+
 # Spawns a grandchild that records its pid, waits until the pidfile exists, then hangs.
 CONTROLLER = """import pathlib, subprocess, sys, time
 pf = pathlib.Path(sys.argv[1])
@@ -278,7 +278,7 @@ class MutationExecTests(ExecCase):
         (repo / "node_modules" / "big").mkdir(parents=True)
         (repo / "node_modules" / "big" / "index.js").write_text("x", encoding="utf-8")
         (repo / "notes.txt").write_text("untracked, not ignored", encoding="utf-8")
-        probe = ("python -c \"import os, sys; sys.exit(0 if not os.path.exists('node_modules') and "
+        probe = (PY + " -c \"import os, sys; sys.exit(0 if not os.path.exists('node_modules') and "
                  "os.path.exists('notes.txt') and os.path.exists('.gitignore') else 3)\"")
         crit = [dict(ADD), {"id": "AC2", "text": "copy shape", "command": probe}]
         res = cf.mutation_probe(repo, "HEAD", ["calc.py"], crit)
@@ -291,7 +291,7 @@ class MutationExecTests(ExecCase):
         (repo / ".gitignore").write_text("gen/\n", encoding="utf-8")
         (repo / "gen").mkdir()
         (repo / "gen" / "flag.txt").write_text("on", encoding="utf-8")
-        cmd = "python -c \"import sys; sys.exit(0 if open('gen/flag.txt').read() == 'on' else 1)\""
+        cmd = PY + " -c \"import sys; sys.exit(0 if open('gen/flag.txt').read() == 'on' else 1)\""
         res = cf.mutation_probe(repo, "HEAD", ["gen/flag.txt"], [{"id": "AC1", "text": "flag", "command": cmd}])
         self.assertEqual(res["criteria"][0]["control_exit"], 0, res)
 
