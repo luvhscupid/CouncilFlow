@@ -1,0 +1,37 @@
+{
+  "schema": "cf3-verdict-1",
+  "attempt": 1,
+  "nonce": "19a61b3a20d84323a0fbe4c0f3f54fdb",
+  "outcome": "PASS",
+  "criteria": [
+    {
+      "id": "AC1",
+      "result": "pass",
+      "basis": "The diff to calc.py changes add() from `return a - b` to `return a + b`, so add(a, b) now returns the sum. I re-ran `python -m unittest tests.test_calc.CalcTests.test_add` myself: 1 test ran, OK, exit 0. This matches CHECK-1 (exit_code 0). The sha256 of calc.py (ba1a531f...bc772) matches the hashes in DISPATCH-1 and CHECK-1. Scope: only calc.py changed, and `git show HEAD:tests/test_calc.py | diff` shows tests/test_calc.py is unchanged.",
+      "evidence_refs": [
+        ".councilflow/lib/runs/001_2026-12-13_1642_fix-add-in-calc-py-so-that-it-returns-th/cf/CHECK-1.json#AC1",
+        ".councilflow/lib/runs/001_2026-12-13_1642_fix-add-in-calc-py-so-that-it-returns-th/baseline.json",
+        "calc.py",
+        "tests/test_calc.py"
+      ]
+    }
+  ],
+  "command_meaningfulness": [
+    {
+      "id": "AC1",
+      "meaningful": true,
+      "would_fail_without_change": "yes",
+      "basis": "test_add asserts calc.add(2, 3) == 5. On the HEAD version (`git show HEAD:calc.py`, which is `return a - b`), I ran the code and add(2,3) returned -1, so the assertion would fail. The test file is unchanged from HEAD, so the check was not weakened.",
+      "evidence_refs": [
+        "tests/test_calc.py",
+        "calc.py"
+      ]
+    }
+  ],
+  "skill_notes": [
+    "Outside AC1's scope: tests/test_calc.py::test_subtract calls calc.subtract, which does not exist in calc.py at HEAD or in the working tree. That test was already failing before this change; the change did not cause it. The full test suite would not be green.",
+    "Not checked: other inputs such as negative numbers, floats and non-numeric types. The criterion only requires the sum, and `a + b` covers it."
+  ],
+  "skill_assessments": [],
+  "evidence": {}
+}

@@ -1,0 +1,17 @@
+{
+  "schema": "cf3-host-1",
+  "host": "claude-code",
+  "capabilities": {
+    "host": "claude-code",
+    "skill_preload": true,
+    "per_role_model": true,
+    "parallel_subagents": true,
+    "nested_subagents": false,
+    "hooks": "optional",
+    "skill_dirs": [
+      "~/.claude/skills",
+      ".claude/skills"
+    ],
+    "agent_dir": "~/.claude/agents"
+  }
+}

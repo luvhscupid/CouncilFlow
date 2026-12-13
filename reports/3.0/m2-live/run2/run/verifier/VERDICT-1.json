@@ -1,0 +1,55 @@
+{
+  "schema": "cf3-verdict-1",
+  "attempt": 1,
+  "nonce": "2a94384fd86a40a48ec9474112bc1864",
+  "outcome": "FAIL",
+  "criteria": [
+    {
+      "id": "AC1",
+      "result": "pass",
+      "basis": "The working-tree diff changes calc.py add from `a - b` to `a + b`. I re-ran `python -B -m unittest tests.test_calc.CalcTests.test_add` and it exited 0 (OK), which matches check-a1.",
+      "evidence_refs": [
+        "calc.py",
+        "tests/test_calc.py",
+        "cf/CHECK-1.json#AC1"
+      ]
+    },
+    {
+      "id": "AC2",
+      "result": "fail",
+      "basis": "calc.py has no subtract function. I re-ran `python -B -m unittest tests.test_calc.CalcTests.test_subtract` and it exited 1 with AttributeError: module 'calc' has no attribute 'subtract', which matches CHECK-1 AC2 (exit 1). The Worker changed only add.",
+      "evidence_refs": [
+        "calc.py",
+        "tests/test_calc.py",
+        "cf/CHECK-1.json#AC2"
+      ]
+    }
+  ],
+  "command_meaningfulness": [
+    {
+      "id": "AC1",
+      "meaningful": true,
+      "would_fail_without_change": "yes",
+      "basis": "HEAD calc.py (`git show HEAD:calc.py`) defines add as a - b. Running it gives add(2,3) = -1, so assertEqual(add(2,3), 5) would fail without the change.",
+      "evidence_refs": [
+        "calc.py",
+        "tests/test_calc.py"
+      ]
+    },
+    {
+      "id": "AC2",
+      "meaningful": true,
+      "would_fail_without_change": "yes",
+      "basis": "test_subtract asserts calc.subtract(7,2) == 5. subtract is missing in both HEAD and the working tree, so the test fails until subtract is implemented. It still fails now because nothing was implemented.",
+      "evidence_refs": [
+        "tests/test_calc.py",
+        "cf/CHECK-1.json#AC2"
+      ]
+    }
+  ],
+  "skill_notes": [
+    "The scope check found only calc.py changed. CHECK-1 is marked independent:false, so I re-ran both commands myself with python -B to avoid writing pycache. The Worker's fix for add is correct, but AC2 (adding subtract) was not done."
+  ],
+  "skill_assessments": [],
+  "evidence": {}
+}
