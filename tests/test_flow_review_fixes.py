@@ -86,7 +86,7 @@ class LeadHeadroomGate(ExecCase):
         self.assertEqual(cf.cfcaps.by_id(cf.cfcaps.load_registry(), "headroom")["lead_call"], tool)
 
     def test_resolve_names_the_missing_call(self):
-        crit = [{"id": "AC1", "text": "x", "command": "python -c pass"}]
+        crit = [{"id": "AC1", "text": "x", "command": PY + " -c pass"}]
         reg = self.reg
         data = json.loads(Path(reg).read_text(encoding="utf-8"))
         data["capabilities"][0]["lead_call"] = "mcp__headroom__headroom_compress"

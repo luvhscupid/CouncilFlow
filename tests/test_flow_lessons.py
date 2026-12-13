@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
@@ -14,7 +15,8 @@ spec = importlib.util.spec_from_file_location("cf_lessons", ROOT / "plugins/coun
 cf = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cf)
 
-CRITERIA = [{"id": "AC1", "text": "empty input returns an empty slug", "command": "python -c \"pass\""}]
+PY = f'"{sys.executable}"'
+CRITERIA = [{"id": "AC1", "text": "empty input returns an empty slug", "command": PY + " -c \"pass\""}]
 
 
 def run(*args):
