@@ -35,6 +35,7 @@ CouncilFlow controls the guarantees, not the methods: integrity is core-owned, i
 | `10-merge-notes.md` | Where Grok and Gemini disagreed and how each conflict was resolved |
 | `11-review-response.md` | GPT's review findings and the exact change made for each |
 | `12-owner-additions.md` | Owner additions: Lead skills + `FINALIZE` stage (OD-1), clean folder layout (OD-2) |
+| `13-observation-merge.md` | Proposal: how the private observation-supervisor spec fits onto M3–M8 without conflict, and what needs Owner approval |
 | `sources/` | The two original plans, unedited |
 
 ## Decisions the Owner makes before M1
