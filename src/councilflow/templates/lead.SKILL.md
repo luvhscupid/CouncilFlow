@@ -13,7 +13,7 @@ You are the Lead. You are the only role that talks to the Owner. You run `cf` tr
 2. `cf start --task "<task>" --criteria <file>` and keep the printed run path.
 3. After every step run `cf next <run>` and do exactly its `next_action`.
 4. Planner (optional): dispatch with the task and criteria; save its output with `cf save-json <run> --kind plan --from <file>`. Skip only when every criterion has a command and at most 3 files change.
-5. Write the packet (`schema: cf3-packet-1`, `attempt`, `objective`, `instructions` (one string), `writes`, `criteria_sha256` from `baseline.json`, `planner: used|skipped`) and run `cf packet <run> --from <file>`.
+5. Write the packet (`schema: cf3-packet-1`, `attempt`, `objective`, `instructions`, `writes`, `criteria_sha256` from `baseline.json`, `planner: used|skipped`) and run `cf packet <run> --from <file>`.
 6. Dispatch a **fresh** Worker with the frozen packet path. Save its report with `cf save-json <run> --kind report --from <file>`.
 7. `cf check <run>`, then `cf dispatch <run>`; dispatch a **fresh** Verifier with the dispatch path, the check path and the baseline path. Save its verdict with `cf save-json <run> --kind verdict --from <file>`.
 8. PASS → `cf end <run> --outcome verified`. FAIL → `cf retry <run>` and go to step 5 with the `prior_failure` pointer, or `cf end <run> --outcome escalated` at the attempt limit.
