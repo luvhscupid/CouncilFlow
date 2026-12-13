@@ -1,9 +1,9 @@
 # Use LF as the canonical byte format for repository text and release inputs.
 * text=auto eol=lf
 # These Full Plan examples are checksum-bound historical artifacts; preserve CRLF bytes.
-/docs/CouncilFlow-Full-Plan/examples/job.report.json -text
-/docs/CouncilFlow-Full-Plan/examples/synthetic-candidate.txt -text
+/lib/docs/CouncilFlow-Full-Plan/examples/job.report.json -text
+/lib/docs/CouncilFlow-Full-Plan/examples/synthetic-candidate.txt -text
 
 # Integration provenance and verification packets are exact-byte hash-bound records.
-/demo/gate3-demo/provenance.json -text whitespace=cr-at-eol
-/reports/integration-gate3-efficiency/** -text whitespace=cr-at-eol
+/lib/demo/gate3-demo/provenance.json -text whitespace=cr-at-eol
+/lib/reports/integration-gate3-efficiency/** -text whitespace=cr-at-eol

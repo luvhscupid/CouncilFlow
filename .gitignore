@@ -22,7 +22,8 @@ Thumbs.db
 node_modules/
 
 # Local tool state
-.claude/
+.claude/*
+!.claude/CLAUDE.md
 .impeccable/
 
 # 3.0 release zips are GitHub Release assets (D12), never committed
