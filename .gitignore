@@ -24,3 +24,7 @@ node_modules/
 # Local tool state
 .claude/
 .impeccable/
+
+# 3.0 release zips are GitHub Release assets (D12), never committed
+dist/councilflow-[0-9]*
+.councilflow/bin/

@@ -1,0 +1,23 @@
+{
+  "schema": "cf3-report-1",
+  "attempt": 1,
+  "changed_files": [
+    "README.md",
+    "shop/cart.py",
+    "shop/pricing.py",
+    "tests/test_pricing.py"
+  ],
+  "summary": "Added CODES and apply_discount to shop/pricing.py. Cart.total(code=None) now applies it. Created tests/test_pricing.py with 4 unittest tests. Added a Discount codes section with a usage example to README.md. I ran `python -m unittest tests.test_owner tests.test_pricing` once, which covers AC1, AC2, AC3 and AC5: 7 tests, OK. I ran the AC4 README check separately and it exited 0. I did not run each criterion command on its own as written.",
+  "skills_read": [
+    "karpathy-guidelines",
+    "ponytail"
+  ],
+  "evidence": {
+    "AC1": "pass (combined unittest run)",
+    "AC2": "pass (combined unittest run)",
+    "AC3": "pass (combined unittest run)",
+    "AC4": "exit 0",
+    "AC5": "pass (combined unittest run)"
+  },
+  "blocker": null
+}

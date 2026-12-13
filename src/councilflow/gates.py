@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-from . import artifacts
+from . import artifacts, mutation
 from .snapshot import changes_since_start, index_head_problems
 from .state import Refused, file_sha, load
 
@@ -132,7 +132,7 @@ def meaningfulness(d: Path, run: dict, baseline: dict, v: dict) -> None:
             need(m["meaningful"] and m["would_fail_without_change"] != "no",
                  f"{m['id']}: a PASS cannot rest on a command judged meaningless")
             need(m["would_fail_without_change"] != "unclear" or run["settings"]["mutation_probe"],
-                 f"{m['id']}: 'unclear' is allowed only with mutation_probe on")
+                 f"{m['id']}: 'unclear' is allowed only with mutation_probe on (the probe then decides)")
 
 
 def completion(d: Path, run: dict, baseline: dict) -> list[str]:
@@ -164,6 +164,10 @@ def completion(d: Path, run: dict, baseline: dict) -> list[str]:
         errs.append(str(exc))
     errs += evidence_problems(d, run, packet, report, v)[0]
     errs += pin_problems(d, run)
+    if run["settings"]["mutation_probe"]:
+        # Prevents: tautological commands passing when the Owner opted into the full mutation probe (05-spec §4).
+        mp = d / art("mutation", n)
+        errs += mutation.problems(load(mp) if mp.is_file() else None, baseline, dispatch["file_hashes"])
     return errs
 
 

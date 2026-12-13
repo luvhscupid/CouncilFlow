@@ -31,7 +31,8 @@ class InitTests(InstallerCase):
     def test_non_interactive_recommended_profile_and_brief(self):
         self.skill("codebase-design")
         self.skill("karpathy-guidelines")
-        out = self.ok("init", "--non-interactive", "--yes", "--host", "claude-code", "--work", "backend")
+        with mock.patch.object(ClaudeCode, "detect", return_value=True):  # CI runners have no `claude` on PATH
+            out = self.ok("init", "--non-interactive", "--yes", "--host", "claude-code", "--work", "backend")
         prof = self.profile_json()
         self.assertEqual([s["id"] for s in prof["roles"]["lead"]["skills"]], ["codebase-design"])
         self.assertEqual([s["id"] for s in prof["roles"]["worker"]["skills"]], ["karpathy-guidelines"])

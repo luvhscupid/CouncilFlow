@@ -1,0 +1,45 @@
+{
+  "schema": "cf3-start-snapshot-1",
+  "root": "<scratch>\\live\\m4b\\repo",
+  "head": "1b46948a8620c79d39bab531f2af7a4813505ae7",
+  "branch": "refs/heads/main",
+  "files": {},
+  "ignored": [
+    ".councilflow/"
+  ],
+  "index_entries": [
+    [
+      "100644",
+      "2bee6dea8807822bf8bb38c5c19bd28bd8a8b885",
+      0,
+      ".gitignore"
+    ],
+    [
+      "100644",
+      "59f5b8b3582e5c22b925f4269695402d0a9c5cd8",
+      0,
+      "calc.py"
+    ],
+    [
+      "100644",
+      "e6619d07f873c4a094011ec1b4fcc6ce76729de5",
+      0,
+      "owner-criteria.json"
+    ],
+    [
+      "100644",
+      "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      0,
+      "tests/__init__.py"
+    ],
+    [
+      "100644",
+      "bf4ada12f33eedb0f784cd2bd0c969dd4fe801d3",
+      0,
+      "tests/test_calc.py"
+    ]
+  ],
+  "index_entries_sha256": "3106fb23bae6e133dfe4a5ec9bbb0fc310e33bda29d24448fc74d3c201456f2d",
+  "taken_at": "2026-12-13T11:27:38+00:00",
+  "start_files_kept": []
+}

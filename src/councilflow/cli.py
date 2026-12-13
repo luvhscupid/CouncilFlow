@@ -17,7 +17,7 @@ import sys
 import time
 import uuid
 
-from . import __version__, artifacts, gates, installer, skills as sk
+from . import __version__, artifacts, gates, installer, mutation, skills as sk
 from .adapters import ADAPTERS
 from .execcmd import redact, run_shell
 from .gates import BASELINE, HOST, SKILLS, SNAPSHOT, START_FILES, art, need
@@ -91,6 +91,8 @@ def next_action(run: dict) -> str:
                 "; wait for their choice; then `cf resume <run> --decision retry|skip|abort`" + extra)
     if run["state"] == "FAILED" and run["attempt"] >= run["max_attempts"]:
         return "attempt limit reached: run `cf end <run> --outcome escalated`"
+    if run["state"] == "DISPATCH_VERIFIER" and run["settings"]["mutation_probe"] and not run.get("mutated"):
+        return "run `cf mutate <run>` (mutation_probe is on), then `cf dispatch <run>`"
     return NEXT[run["state"]]
 
 
@@ -163,9 +165,6 @@ def cmd_start(a) -> dict:
     preset = a.profile or prof.get("profile") or "standard"
     mutation = a.mutation_probe == "on" if a.mutation_probe else prof.get("mutation_probe", preset == "strict")
     pins = a.strict_pins == "on" if a.strict_pins else prof.get("strict_pins", preset == "strict")
-    # shortcut: the mutation probe is not ported yet, so a run that turns it on could never verify; lands in M5
-    need(not mutation, "mutation_probe arrives in M5; start with it off (it is on via --mutation-probe, the profile "
-                       "or the strict preset)")
     if pins:
         snap_skills, problems = sk.snapshot(root, a.task, strict_pins=True)
     crit = artifacts.criteria(load(Path(a.criteria)))
@@ -475,9 +474,26 @@ def cmd_check(a) -> dict:
         failed = gates.check_failures(check)
         run = commit(d, "check", f"check attempt {n}: {len(results) - len(failed)}/{len(results)} commands green"
                      + (f", scope problems: {len(sc['problems'])}" if sc["problems"] else ""),
-                     dict(run, state="DISPATCH_VERIFIER"), {art("check", n): dumps(check)})
+                     dict(run, state="DISPATCH_VERIFIER", mutated=False), {art("check", n): dumps(check)})
         return {"check": art("check", n), "failed": failed, "scope_problems": sc["problems"], "state": run["state"],
                 "next_action": next_action(run)}
+
+
+def cmd_mutate(a) -> dict:
+    with state_changing(a.run) as (d, run):
+        running(run, "DISPATCH_VERIFIER")
+        need(run["settings"]["mutation_probe"], "mutation_probe is off for this run")
+        n = run["attempt"]
+        packet, check = load(d / art("packet", n)), load(d / art("check", n))
+        gates.unchanged_since(d, packet, check["file_hashes"], "the check ran")
+        res = mutation.probe(gates.root_of(d), load(d / SNAPSHOT), d / START_FILES, load(d / BASELINE)["criteria"])
+        res.update(attempt=n, file_hashes=gates.tree_hashes(d, packet))
+        good = sum(r["discriminates"] is True for r in res["criteria"])
+        run = commit(d, "mutate", f"mutation probe attempt {n}: {res['status']}, {good}/{len(res['criteria'])} "
+                     "commands discriminate", dict(run, mutated=True), {art("mutation", n): dumps(res)})
+        return {"mutation": art("mutation", n), "status": res["status"], "reason": res.get("reason"),
+                "not_discriminating": [r["id"] for r in res["criteria"] if r["discriminates"] is not True],
+                "state": run["state"], "next_action": next_action(run)}
 
 
 def cmd_dispatch(a) -> dict:
@@ -486,6 +502,9 @@ def cmd_dispatch(a) -> dict:
         n = run["attempt"]
         packet, check = load(d / art("packet", n)), load(d / art("check", n))
         gates.unchanged_since(d, packet, check["file_hashes"], "the check ran")
+        # Prevents: a Verifier dispatched before the opt-in mutation evidence it may rely on exists.
+        need(not run["settings"]["mutation_probe"] or (d / art("mutation", n)).is_file(),
+             "mutation_probe is on: run `cf mutate <run>` before dispatching the Verifier")
         disp = {"schema": "cf3-dispatch-1", "nonce": uuid.uuid4().hex, "attempt": n,
                 "file_hashes": gates.tree_hashes(d, packet), "criteria_sha256": load(d / BASELINE)["sha256"],
                 "created_at": datetime.now().astimezone().isoformat(timespec="seconds")}
@@ -615,6 +634,76 @@ def cmd_skills(a) -> dict:
     return installer.skills_explain(root, a.id)
 
 
+# ---- bin (OD-2): Owner-discarded closed runs and stray files; never read by any gate ------------------------------
+
+BIN = Path(".councilflow") / "bin"
+
+
+def _to_bin(root: Path, p: Path) -> str:
+    dst = root / BIN / p.name
+    while dst.exists():
+        dst = dst.with_name(dst.name + "_")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(p), str(dst))
+    return dst.relative_to(root).as_posix()
+
+
+def cmd_trash(a) -> dict:
+    d = locate(a.run)
+    with run_lock(d):
+        run = verify(d)
+        # Prevents: discarding the evidence of a run that is still open (only closed runs go to bin/).
+        need(run["status"] in TERMINAL, f"the run is {run['status']}; only a closed run can be moved to bin/")
+    root = gates.root_of(d)
+    moved = _to_bin(root, d)
+    write_index(root)
+    return {"moved": moved}
+
+
+def tidy_candidates(root: Path, days: int) -> list[dict]:
+    """Stray entries in the runs folder (not a run) and ABANDONED runs idle for more than `days`."""
+    out, cutoff = [], time.time() - days * 86400
+    for p in sorted((root / RUNS).glob("*")):
+        run = None
+        if (p / "run.json").is_file():
+            try:
+                run = json.loads((p / "run.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                run = None
+        if run is None:
+            out.append({"path": p.relative_to(root).as_posix(), "why": "not a run"})
+        elif run.get("status") == "ABANDONED" and (p / "ledger.jsonl").stat().st_mtime < cutoff:
+            out.append({"path": p.relative_to(root).as_posix(), "why": f"abandoned, idle more than {days} days"})
+    return out
+
+
+def cmd_tidy(a) -> dict:
+    root = repo_root(Path.cwd())
+    found = tidy_candidates(root, a.days)
+    if not a.yes:
+        return {"proposed": found, "next_action": "show the Owner this list; with their yes run `cf tidy --yes`"
+                if found else "nothing to tidy"}
+    moved = [_to_bin(root, root / f["path"]) for f in found]
+    write_index(root)
+    return {"moved": moved}
+
+
+def cmd_empty_bin(a) -> dict:
+    root = repo_root(Path.cwd())
+    b = root / BIN
+    names = sorted(p.name for p in b.glob("*")) if b.is_dir() else []
+    if not a.yes:
+        return {"would_delete": names, "next_action": "deleting is permanent: with the Owner's yes run "
+                "`cf empty-bin --yes`" if names else "bin/ is empty"}
+    shutil.rmtree(b, onerror=_writable_retry)
+    return {"deleted": names}
+
+
+def _writable_retry(func, path, _exc):
+    os.chmod(path, 0o700)  # git objects and run files can be read-only on Windows
+    func(path)
+
+
 def degraded(run: dict) -> list[str]:
     """Each Owner override and the guarantee it removed (invariant 7b); leads the final summary."""
     return [f"{o['item']} ({o['kind']}) skipped with Owner override: its acknowledgement, evidence keys and tool "
@@ -695,7 +784,7 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument("--from", dest="from_", required=True)
         if verb == "save-json":
             p.add_argument("--kind", required=True, choices=sorted(artifacts.VALIDATORS))
-    for verb in ("check", "dispatch", "next", "status"):
+    for verb in ("check", "mutate", "dispatch", "next", "status", "trash"):
         sub.add_parser(verb).add_argument("run")
     r = sub.add_parser("retry")
     r.add_argument("run")
@@ -715,6 +804,10 @@ def parser() -> argparse.ArgumentParser:
     re_.add_argument("--side-effects", choices=("done", "not-done", "unknown"))
     re_.add_argument("--break-lock", action="store_true")
     sub.add_parser("preflight").add_argument("run", nargs="?")
+    td = sub.add_parser("tidy", help="propose moving stray files and old abandoned runs to bin/")
+    td.add_argument("--days", type=int, default=30)
+    td.add_argument("--yes", action="store_true")
+    sub.add_parser("empty-bin", help="delete .councilflow/bin/").add_argument("--yes", action="store_true")
     fz = sub.add_parser("finalize")
     fz.add_argument("run")
     fz.add_argument("--skip", action="store_true")
@@ -753,9 +846,10 @@ def parser() -> argparse.ArgumentParser:
 
 
 VERBS = {"start": cmd_start, "packet": cmd_packet, "save-json": cmd_save_json, "check": cmd_check,
-         "dispatch": cmd_dispatch, "retry": cmd_retry, "end": cmd_end, "adapter": cmd_adapter, "next": cmd_next,
+         "mutate": cmd_mutate, "dispatch": cmd_dispatch, "retry": cmd_retry, "end": cmd_end, "adapter": cmd_adapter, "next": cmd_next,
          "status": cmd_status, "pause": cmd_pause, "resume": cmd_resume, "preflight": cmd_preflight,
-         "finalize": cmd_finalize, "init": cmd_init, "doctor": cmd_doctor, "skills": cmd_skills}
+         "finalize": cmd_finalize, "trash": cmd_trash, "tidy": cmd_tidy,
+         "empty-bin": cmd_empty_bin, "init": cmd_init, "doctor": cmd_doctor, "skills": cmd_skills}
 
 
 def main(argv=None) -> int:
