@@ -46,7 +46,7 @@ Both template wordings were tightened afterwards (`lead.SKILL.md`: instructions 
 | :--- | :--- | :--- |
 | Windows 11, Python 3.12.3 | `python -m unittest discover -s src/tests` | OK, includes adapters (count not captured; same discovery as WSL) [VERIFIED] |
 | WSL Ubuntu, Python 3.14.4 | `python3 -m unittest discover -s src/tests` | 41 tests OK [VERIFIED] |
-| CI matrix | `verify-portable-release.yml` on `m2-claude-code` | see PR |
+| CI matrix | `verify-portable-release.yml` on `m2-claude-code`, run 49095582572 | offline-tests windows, ubuntu, macos, release-archive, experiments all success [VERIFIED] |
 
 ## Not verified
 
