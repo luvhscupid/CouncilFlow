@@ -31,12 +31,14 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Verify seven test commands in a clean checkout
+      - name: Verify the test commands in a clean checkout
         shell: pwsh
         env:
           CF_SKIP_ZIP_CHECK: '1'  # the release-archive job checks the committed ZIP
         run: |
           python -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s src/tests -v  # 3.0 core (M1+)
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s demo/receipt -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

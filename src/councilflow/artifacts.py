@@ -1,0 +1,136 @@
+"""Shape validation for every JSON artifact a role or the Lead hands to cf (05-spec §3). Cross-artifact rules live in gates."""
+from __future__ import annotations
+
+import re
+
+from .state import Refused
+
+SCHEMAS = {"baseline": "cf3-baseline", "packet": "cf3-packet", "report": "cf3-report", "verdict": "cf3-verdict",
+           "plan": "cf3-plan", "slices": "cf3-slices"}
+MAJOR = 1
+ID = re.compile(r"[A-Za-z0-9_.-]{1,40}")
+VERDICT_KEYS = {"outcome", "nonce", "verdict", "command_meaningfulness", "skill_assessments"}
+BLOCKERS = {"tool_unavailable", "wrong_criteria", "scope", "other"}
+
+
+def _need(cond, msg):
+    if not cond:
+        raise Refused(msg)
+
+
+def _text(v) -> bool:
+    return isinstance(v, str) and bool(v.strip())
+
+
+def _strs(v) -> bool:
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+def schema(obj, kind: str) -> None:
+    # Prevents: an artifact written for another cf major version being read with the wrong meaning (invariant 13).
+    _need(isinstance(obj, dict), f"{kind}: expected a JSON object")
+    name, got = SCHEMAS[kind], obj.get("schema")
+    _need(isinstance(got, str) and got.startswith(name + "-"), f"{kind}: `schema` must be {name}-{MAJOR}")
+    _need(got == f"{name}-{MAJOR}", f"{kind}: schema version {got[len(name) + 1:]} is not supported; this cf reads "
+                                    f"{name}-{MAJOR}")
+
+
+def rel_path(p) -> str:
+    _need(isinstance(p, str) and p.strip(), "a path must be a non-empty string")
+    q = p.replace("\\", "/")
+    _need(not q.startswith("/") and not re.match(r"[A-Za-z]:", q), f"path {p!r} must be relative to the repository root")
+    _need(".." not in q.split("/"), f"path {p!r} must not leave the repository")
+    q = "/".join(x for x in q.split("/") if x not in ("", "."))
+    _need(q.split("/")[0] != ".councilflow", f"path {p!r} is CouncilFlow's own folder")
+    return q
+
+
+def criteria(obj) -> list[dict]:
+    _need(isinstance(obj, list) and obj, "criteria must be a non-empty JSON list")
+    seen = set()
+    for c in obj:
+        _need(isinstance(c, dict) and set(c) <= {"id", "text", "command", "timeout"}, f"criterion {c!r}: keys are id, "
+              "text, command, timeout")
+        _need(isinstance(c.get("id"), str) and ID.fullmatch(c["id"]), f"criterion id {c.get('id')!r} is invalid")
+        _need(c["id"] not in seen, f"criterion id {c['id']} is duplicated")
+        seen.add(c["id"])
+        _need(_text(c.get("text")), f"criterion {c['id']}: text is required")
+        _need("command" not in c or _text(c["command"]), f"criterion {c['id']}: command must be a non-empty string")
+        _need("timeout" not in c or (type(c["timeout"]) is int and 1 <= c["timeout"] <= 3600),
+              f"criterion {c['id']}: timeout must be 1..3600 seconds")
+    return obj
+
+
+def packet(obj) -> dict:
+    schema(obj, "packet")
+    _need(type(obj.get("attempt")) is int, "packet: attempt must be an integer")
+    _need(_text(obj.get("objective")), "packet: objective is required")
+    _need(isinstance(obj.get("instructions"), str), "packet: instructions must be a string")
+    _need(isinstance(obj.get("writes"), list) and obj["writes"], "packet: writes must list at least one path")
+    obj["writes"] = sorted({rel_path(w) for w in obj["writes"]})
+    _need(obj.get("planner") in ("used", "skipped"), "packet: planner must be used or skipped")
+    _need(isinstance(obj.get("criteria_sha256"), str), "packet: criteria_sha256 is required")
+    steps = obj.setdefault("steps", [])
+    _need(isinstance(steps, list) and all(isinstance(s, dict) and _text(s.get("id")) and _text(s.get("text"))
+                                          and isinstance(s.get("side_effect", False), bool) for s in steps),
+          "packet: steps are {id, text, side_effect}")
+    _need(isinstance(obj.setdefault("categories", []), list), "packet: categories must be a list")
+    return obj
+
+
+def report(obj) -> dict:
+    schema(obj, "report")
+    # Prevents: a Worker report carrying verdict fields (self-approval).
+    _need(not VERDICT_KEYS & set(obj), f"report: a Worker report must not carry verdict fields "
+                                       f"({', '.join(sorted(VERDICT_KEYS & set(obj)))})")
+    _need(type(obj.get("attempt")) is int, "report: attempt must be an integer")
+    _need(_strs(obj.get("changed_files")), "report: changed_files must be a list of paths")
+    _need(_text(obj.get("summary")), "report: summary is required")
+    _need(_strs(obj.setdefault("skills_read", [])), "report: skills_read must be a list of skill ids")
+    _need(isinstance(obj.setdefault("evidence", {}), dict), "report: evidence must be an object")
+    b = obj.setdefault("blocker", None)
+    _need(b is None or (isinstance(b, dict) and b.get("kind") in BLOCKERS and isinstance(b.get("detail"), str)),
+          f"report: blocker must be null or {{kind: {'|'.join(sorted(BLOCKERS))}, detail}}")
+    return obj
+
+
+def verdict(obj) -> dict:
+    schema(obj, "verdict")
+    _need(type(obj.get("attempt")) is int, "verdict: attempt must be an integer")
+    _need(_text(obj.get("nonce")), "verdict: nonce is required")
+    _need(obj.get("outcome") in ("PASS", "FAIL"), "verdict: outcome must be PASS or FAIL")
+    crit = obj.get("criteria")
+    _need(isinstance(crit, list) and all(isinstance(c, dict) and isinstance(c.get("id"), str)
+                                         and c.get("result") in ("pass", "fail") and _text(c.get("basis"))
+                                         for c in crit), "verdict: criteria are {id, result: pass|fail, basis}")
+    cm = obj.get("command_meaningfulness")
+    _need(isinstance(cm, list) and all(
+        isinstance(m, dict) and isinstance(m.get("id"), str) and isinstance(m.get("meaningful"), bool)
+        and m.get("would_fail_without_change") in ("yes", "no", "unclear") and _text(m.get("basis"))
+        and _strs(m.get("evidence_refs")) and m["evidence_refs"] for m in cm),
+        "verdict: command_meaningfulness entries are {id, meaningful, would_fail_without_change: yes|no|unclear, "
+        "basis, evidence_refs (non-empty)}")
+    _need(isinstance(obj.setdefault("skill_assessments", []), list), "verdict: skill_assessments must be a list")
+    _need(isinstance(obj.setdefault("skill_notes", []), list), "verdict: skill_notes must be a list")
+    _need(isinstance(obj.setdefault("evidence", {}), dict), "verdict: evidence must be an object")
+    return obj
+
+
+def plan(obj) -> dict:
+    schema(obj, "plan")
+    _need(type(obj.get("attempt")) is int, "plan: attempt must be an integer")
+    _need(_text(obj.get("summary")), "plan: summary is required")
+    _need(_strs(obj.setdefault("risks", [])), "plan: risks must be a list of strings")
+    return obj
+
+
+def slices(obj) -> dict:
+    schema(obj, "slices")
+    items = obj.get("slices")
+    _need(isinstance(items, list) and items and all(
+        isinstance(s, dict) and _text(s.get("slice_id")) and _text(s.get("goal")) and _strs(s.get("writes"))
+        and _strs(s.get("depends_on", [])) for s in items), "slices: slices are {slice_id, goal, writes, depends_on}")
+    return obj
+
+
+VALIDATORS = {"report": report, "verdict": verdict, "plan": plan, "slices": slices}

@@ -201,3 +201,18 @@ Atomic rename protects one file; a transition changes several (`run.json` plus n
 - Criterion commands run through the platform shell (`cmd.exe` on Windows, `/bin/sh` elsewhere); docs recommend project test runners or `python3`-free forms (`pytest`, `npm test`).
 - Timeouts kill the whole tree: POSIX `start_new_session=True` + `killpg`, then a sweep of recorded descendant PIDs; Windows job object or `taskkill /T /F`.
 - Tests use `sys.executable`, never a bare `python`.
+
+## 7. M1 implementation notes
+
+Recorded in the M1 commit, as the header of this spec requires for any adjustment made during M1.
+
+1. **`ledger_head`** is the hash of the ledger entry that precedes the transition's `prepare` entry. `run.json` is written inside the transaction, so it cannot contain its own `prepare` or `commit` hash. Verification checks it against the `prev` of the last committed `prepare`.
+2. **States.** `run.json.state` is one of `PLANNING → DISPATCH_WORKER → CHECK → DISPATCH_VERIFIER → VERIFYING → PASSED | FAILED`. `cf end` sets the terminal state to `VERIFIED`, `ESCALATED` or `ABANDONED`, the same as `status`. `PREFLIGHT` and `PAUSED` arrive with M3. `cf retry` moves `FAILED` → `PLANNING` with `attempt + 1`.
+3. **`check-aN.json`** records `output_tail` (stdout and stderr merged, redacted, last 2000 characters) and `timed_out` per criterion. It also stores the `scope` result and `file_hashes`; `cf dispatch` refuses if the tree changed since the check.
+4. **`schema` fields.** Verdicts carry `"schema": "cf3-verdict-1"`, and dispatch and check files carry their own `schema`. Every role artifact is version-checked (invariant 13).
+5. **JSON Schema files** are not shipped in M1: `src/councilflow/artifacts.py` is the executable definition. Publishing JSON Schema documents moves to the M5 docs task.
+6. **`tampered`** is reported by every verb (`"tampered": true`, exit 1) rather than persisted in `run.json`. `cf end --outcome abandoned` is still accepted on a tampered run.
+7. **Read-only verbs** (`next`, `status`) take the lock briefly only when the ledger ends in an unfinished `prepare`, so that they can recover it. Stray `*.pending` files from a crash before `prepare` are deleted by the next state-changing verb.
+8. **A stale lock** (holder gone) is reported with its holder and is never cleared automatically. `cf resume --break-lock` arrives with M3.
+9. **`cf packet` binds** `prior_failure` (`verifier/VERDICT-<n-1>.json`), `partial_state` (null until M3) and `required_skills` (from `cf/SKILLS-SNAPSHOT.json`, empty until M4), overwriting whatever the author wrote.
+10. **`cf start --mutation-probe on`** and `--profile strict` are refused until M5, because a run with the probe on could never verify without it.
