@@ -1,0 +1,16 @@
+{
+  "schema": "cf3-report-1",
+  "attempt": 1,
+  "changed_files": [
+    "calc.py"
+  ],
+  "summary": "Changed add(a, b) in calc.py from `a - b` to `a + b`. AC1 command `python -m unittest tests.test_calc.CalcTests.test_add` ran and passed (1 test, OK). AC2 (subtract) NOT addressed in this attempt, per the packet's staging decision. I did not run the full test suite, only the AC1 test.",
+  "skills_read": [
+    "cf-criteria-discipline"
+  ],
+  "evidence": {
+    "AC1": "pass",
+    "AC2": "not addressed"
+  },
+  "blocker": null
+}

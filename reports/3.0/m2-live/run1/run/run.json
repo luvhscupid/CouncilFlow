@@ -1,0 +1,27 @@
+{
+  "schema": "cf3-run-1",
+  "run_id": "001_2026-12-13_1642_fix-add-in-calc-py-so-that-it-returns-th",
+  "task": "Fix add in calc.py so that it returns the sum of its arguments.",
+  "status": "VERIFIED",
+  "state": "VERIFIED",
+  "attempt": 1,
+  "max_attempts": 3,
+  "attempts": [
+    {
+      "n": 1,
+      "result": "PASS"
+    }
+  ],
+  "pause": null,
+  "settings": {
+    "mutation_probe": false,
+    "strict_pins": false,
+    "skill_verification": "evidence"
+  },
+  "active_slice": null,
+  "gaps": [],
+  "overrides": [],
+  "cf_version": "2.6.0.dev0",
+  "ledger_head": "d419157bba75aa87f3131b38610dec49161dacb764126ef854fd30b6875570ee",
+  "updated_at": "2026-12-13T09:44:29+00:00"
+}
