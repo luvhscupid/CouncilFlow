@@ -235,3 +235,13 @@ Recorded in the M1 commit, as the header of this spec requires for any adjustmen
 3. **Completion** with `mutation_probe` on needs a mutation result whose `file_hashes` equal the dispatch's, `status: ran`, and `discriminates: true` for every command criterion. There is no per-criterion waiver: the probe is the Owner's opt-in, and a run that cannot satisfy it ends `escalated` or is restarted with the probe off.
 4. Note 10 of §7 no longer applies: `--mutation-probe on` and `--profile strict` are accepted.
 5. **`bin/`** is `.councilflow/bin/`. `cf trash <run>` moves a closed run there (refused for a `RUNNING` or `PAUSED` run). `cf tidy [--days 30]` only lists stray entries in the runs folder and `ABANDONED` runs whose ledger is older than `--days`; `--yes` moves them. `cf empty-bin` lists, and `--yes` deletes. The `--yes` flags are the Owner's answer: the Lead asks first.
+
+## 10. M7 implementation notes (sequential slices)
+
+1. `cf save-json --kind slices` is accepted once, on attempt 1 before the first packet. `cf` checks slice ids (unique; `integration` is reserved), that `depends_on` names only earlier slices, and that each slice names one or more pinned criteria ids (`criteria`, an addition to `[{slice_id, goal, writes, depends_on}]`).
+2. Per slice: the packet's `writes` must stay inside the slice's `writes`; `cf check`, `cf mutate`, the verdict and the completion gates use only the slice's criteria (the pinned `sha256` is unchanged). The attempt limit counts per slice (`slice_base`).
+3. Scope isolation: when a slice opens, `cf` records the hashes of every file changed since start (`slice_frozen`). A later slice that changes one of those files, or restores it to its start content, fails scope.
+4. `cf advance <run>` (state PASSED) runs the full completion gates for the slice, then opens the next slice as a new attempt. After the last slice it opens `integration`: every criterion, writes = union of the slices. `cf end --outcome verified` is refused until integration passes.
+5. `--reset` (retry/resume) is refused after the first slice passed, because it restores the run's start state.
+6. Not built: parallel slices (M8, flagged), per-slice Verifier models.
+

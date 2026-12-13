@@ -43,16 +43,22 @@ def planner_skip(baseline: dict, packet: dict, d: Path) -> None:
         need(all(c.get("command") for c in baseline["criteria"]) and len(packet["writes"]) <= 3,
              "the Planner may be skipped only when every criterion has a command and the packet names at most 3 files")
     else:
-        need(any((Path(d) / "planner").glob("PLAN-*.json")), "packet says planner: used but no plan was saved")
+        need(any((Path(d) / "planner").glob("PLAN-*.json")) or any((Path(d) / "planner").glob("SLICES-*.json")),
+             "packet says planner: used but no plan was saved")
 
 
-def scope(d: Path, packet: dict) -> dict:
-    """Changed paths since start vs the packet's writes, plus index/HEAD problems — from git and disk, not from a report."""
+def scope(d: Path, packet: dict, frozen: dict | None = None) -> dict:
+    """Changed paths since start vs the packet's writes, plus index/HEAD problems — from git and disk, not from a report.
+
+    `frozen` (sliced runs): path -> hash of files earlier slices changed, recorded when the active slice opened.
+    """
     root, snap = root_of(d), load(Path(d) / SNAPSHOT)
     changed = changes_since_start(root, snap)
-    writes = set(packet["writes"])
+    writes, frozen = set(packet["writes"]), frozen or {}
     # Prevents: unrequested edits outside the declared writes, caught from the tree rather than self-report.
-    outside = [f for f in changed if f not in writes]
+    outside = [f for f in changed if f not in writes and (f not in frozen or file_sha(root / f) != frozen[f])]
+    # Prevents: a slice silently undoing an earlier slice's file back to its start content (M7 scope isolation).
+    outside += [f for f in sorted(frozen) if f not in changed and f not in writes]
     problems = [f"changed outside the declared writes: {', '.join(outside)}"] if outside else []
     problems += [f"declared write {w!r} resolves outside the repository" for w in sorted(writes)
                  if not (root / w).resolve().is_relative_to(root)]
@@ -155,7 +161,7 @@ def completion(d: Path, run: dict, baseline: dict) -> list[str]:
             gate()
         except Refused as exc:
             errs.append(str(exc))
-    sc = scope(d, packet)
+    sc = scope(d, packet, run.get("slice_frozen"))
     errs += sc["problems"]
     need_(not check_failures(check), f"command checks failed: {', '.join(check_failures(check))}")
     try:
@@ -234,3 +240,61 @@ def evidence_hashes(d: Path, evidence: dict) -> dict:
                     out[k] = file_sha(p)
                     break
     return out
+
+
+# ---- M7 sequential slices -------------------------------------------------------------------------------------
+
+def slices_plan(baseline: dict, obj: dict) -> list[dict]:
+    """Normalized slices from an accepted `cf3-slices-1`; checks only what cf can know (ids, order, criteria)."""
+    ids, seen, out = {c["id"] for c in baseline["criteria"]}, set(), []
+    for s in obj["slices"]:
+        sid = s["slice_id"]
+        need(sid not in seen and sid != "integration", f"slice id {sid!r} is repeated or reserved")
+        # Prevents: a slice that depends on work scheduled after it (slices run strictly in order).
+        late = [x for x in s.get("depends_on", []) if x not in seen]
+        need(not late, f"slice {sid} depends on {', '.join(late)}, which is not an earlier slice")
+        crit = s.get("criteria") or []
+        # Prevents: a slice with nothing gated, or gated on criteria the Owner never pinned.
+        need(crit and set(crit) <= ids, f"slice {sid} must name one or more pinned criteria ids ({', '.join(sorted(ids))})")
+        seen.add(sid)
+        out.append({"slice_id": sid, "goal": s["goal"], "writes": list(s["writes"]),
+                    "depends_on": list(s.get("depends_on", [])), "criteria": list(crit)})
+    return out
+
+
+def active_slice(run: dict) -> dict | None:
+    """The active slice; after the last one, the integration slice (every criterion, union of writes); None unsliced."""
+    sl = run.get("slices")
+    if not sl:
+        return None
+    if run["active_slice"] < len(sl):
+        return sl[run["active_slice"]]
+    return {"slice_id": "integration", "goal": "integrate all slices: every pinned criterion holds together",
+            "writes": sorted({w for s in sl for w in s["writes"]}), "depends_on": [s["slice_id"] for s in sl],
+            "criteria": None}
+
+
+def criteria_view(run: dict, baseline: dict) -> dict:
+    """The baseline as the active slice is gated: its own criteria only (same pinned sha256); unsliced = all."""
+    s = active_slice(run)
+    if not s or s["criteria"] is None:
+        return baseline
+    return dict(baseline, criteria=[c for c in baseline["criteria"] if c["id"] in s["criteria"]])
+
+
+def slice_writes(run: dict, packet: dict) -> None:
+    s = active_slice(run)
+    if s:
+        # Prevents: one slice's packet reaching into files planned for another slice.
+        extra = sorted(set(packet["writes"]) - set(s["writes"]))
+        need(not extra, f"packet writes {', '.join(extra)} outside slice {s['slice_id']} ({', '.join(s['writes'])})")
+
+
+def changed_hashes(d: Path) -> dict:
+    root = root_of(d)
+    return {f: file_sha(root / f) for f in changes_since_start(root, load(Path(d) / SNAPSHOT))}
+
+
+def slice_attempt(run: dict) -> int:
+    """Attempt number within the active slice; the attempt limit applies per slice."""
+    return run["attempt"] - run.get("slice_base", 1) + 1
