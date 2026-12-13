@@ -47,7 +47,15 @@ class CrashTests(RepoCase):
             self.assertEqual(self.save_verdict(self.verdict_obj(outcome="FAIL"))[0], 0)
             return ["retry", self.d]
 
-        return {"packet": (packet, "PLANNING", "DISPATCH_WORKER"), "report": (report, "DISPATCH_WORKER", "CHECK"),
+        def pause():
+            self.start()
+            return ["pause", self.d, "--reason", "MCP stopped", "--item", "mcp"]
+
+        def resume():
+            self.ok(*pause())
+            return ["resume", self.d, "--decision", "retry"]
+
+        return {"pause": (pause, "PLANNING", "PAUSED"), "resume": (resume, "PAUSED", "PLANNING"),"packet": (packet, "PLANNING", "DISPATCH_WORKER"), "report": (report, "DISPATCH_WORKER", "CHECK"),
                 "check": (check, "CHECK", "DISPATCH_VERIFIER"), "dispatch": (dispatch, "DISPATCH_VERIFIER", "VERIFYING"),
                 "verdict": (verdict, "VERIFYING", "PASSED"), "retry": (retry, "FAILED", "PLANNING"),
                 "end": (end, "PASSED", "VERIFIED")}

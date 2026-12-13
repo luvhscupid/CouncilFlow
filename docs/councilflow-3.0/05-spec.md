@@ -216,3 +216,14 @@ Recorded in the M1 commit, as the header of this spec requires for any adjustmen
 8. **A stale lock** (holder gone) is reported with its holder and is never cleared automatically. `cf resume --break-lock` arrives with M3.
 9. **`cf packet` binds** `prior_failure` (`verifier/VERDICT-<n-1>.json`), `partial_state` (null until M3) and `required_skills` (from `cf/SKILLS-SNAPSHOT.json`, empty until M4), overwriting whatever the author wrote.
 10. **`cf start --mutation-probe on`** and `--profile strict` are refused until M5, because a run with the probe on could never verify without it.
+
+## 8. M3 implementation notes
+
+1. **States.** `PAUSED` is both the `status` and the `state` while paused; `run.json.pause.state_before` holds the state to return to. `PREFLIGHT` is not persisted: `cf start` runs preflight in-process and commits either `PLANNING` or `PAUSED`.
+2. **Exit 3** is returned by any verb refused because the run is `PAUSED`, and by `cf start` / `cf preflight` when they pause the run. `cf pause` itself exits 0.
+3. **`cf retry --reset`** exists (invariant 11d): the same all-or-nothing restore as `cf resume --reset`, run before the next attempt opens.
+4. **`partial_state`** is computed at `cf resume` (interrupted Worker, no `--reset`) and stored in `run.json` as `{from_attempt, attempt, changed[]}`; `cf packet` binds it only to that attempt. `prior_failure` is bound only when the previous attempt has a verdict.
+5. **`cf end --outcome escalated|abandoned`** is accepted on a `PAUSED` run; `verified` is not.
+6. **`--break-lock`** removes the lock file and records the holder in the ledger. It does not check whether the holder is alive; it is an explicit Owner action.
+7. **Required items** come from `cf/SKILLS-SNAPSHOT.json` (`roles.*[]` and `tools[]` with `required: true`). Until M4 fills the snapshot from a profile, tests stub `item_required` / `preflight_findings`; `cf preflight` with no run reports the host only. MCP presence is checked from the item's `configured` flag, which the M4 adapter sets.
+8. **Interrupted Verifier:** the old `DISPATCH-N.json` is copied to `rejected/DISPATCH-N-voided-<id>.json` and the next `cf dispatch` writes a new nonce over it.
