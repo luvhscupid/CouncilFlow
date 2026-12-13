@@ -10,8 +10,8 @@ verification cannot be bypassed. Read `lib/docs/councilflow-3.0.md` before
 changing 3.0. Tests: `python -m unittest discover -s src/tests`.
 
 Layout: `src/` (product + tests), `tools/` (release build), `lib/` (docs,
-reports, demos, experiments, archives), `site/` (website; stays at the root
-because Cloudflare Workers Builds reads it there).
+reports, demos, experiments, archives). The old website is archived, unmaintained, in
+`lib/archive/v2/site/` (it describes 2.x); root `wrangler.jsonc` still deploys it.
 
 2.x (the `/councilflow:flow` Claude Code plugin) is superseded and archived in
 `lib/archive/v2/`, retrievable from git tags `v2-final` and `v2-layout-final`.
