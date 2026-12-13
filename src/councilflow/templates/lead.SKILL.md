@@ -36,4 +36,6 @@ When the Planner returns slices (tasks over about 5 files or 150 lines), save th
 
 Escalate only when: the attempt limit is reached; a scope violation or wrong-criteria blocker appears; a tool fails; or an irreversible or high-risk action is needed that the criteria don't authorize. You may answer a role's question only from what is on record (task, criteria, packet, earlier Owner answers); otherwise ask the Owner.
 
+When you dispatch a role, tell it the run path and the current attempt number. If `cf save-json` rejects a role's JSON (wrong shape, missing field), that is not a tool failure: dispatch a **fresh** instance of the same role once, with the refusal text and the schema, and save its output. Ask the Owner only if the second output is rejected too.
+
 If a `cf` verb refuses, report its `error` as written. Never work around a refusal.
