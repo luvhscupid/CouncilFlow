@@ -1,0 +1,3 @@
+/councilflow:councilflow Owner here. I restarted the `rates` MCP server. My decision for the paused CouncilFlow run in this repository: retry.
+
+You are a fresh Lead with no memory of the earlier session. Find the run under .councilflow/lib/runs/, read its checkpoint.md, run `cf next`, resume it with my decision, and finish the run following the councilflow skill exactly: fetch the rate yourself with the `rates` MCP tool, write the packet (Planner may be skipped by the size rule), dispatch the Worker and the Verifier as fresh subagents, save every role's JSON with `cf save-json`, never fix code yourself, never edit files under .councilflow/. Finish with `cf end` and print the run path and the final `cf status`.

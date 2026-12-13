@@ -1,0 +1,11 @@
+{
+  "schema": "cf3-skills-snapshot-1",
+  "profile": null,
+  "roles": {
+    "lead": [],
+    "planner": [],
+    "worker": [],
+    "verifier": []
+  },
+  "tools": []
+}

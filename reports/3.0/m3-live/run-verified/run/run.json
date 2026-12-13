@@ -1,0 +1,29 @@
+{
+  "schema": "cf3-run-1",
+  "run_id": "001_2026-12-13_1813_set-tax-rate-in-calc-py-to-the-current-r",
+  "task": "Set TAX_RATE in calc.py to the current rate for region ID, taken from the rates MCP server's get_rate tool. Never guess the rate. Only calc.py may change.",
+  "status": "VERIFIED",
+  "state": "VERIFIED",
+  "attempt": 1,
+  "max_attempts": 3,
+  "attempts": [
+    {
+      "n": 1,
+      "result": "PASS"
+    }
+  ],
+  "pause": null,
+  "settings": {
+    "mutation_probe": false,
+    "strict_pins": false,
+    "skill_verification": "evidence"
+  },
+  "active_slice": null,
+  "gaps": [],
+  "overrides": [],
+  "cf_version": "2.6.0.dev0",
+  "ledger_head": "fb07107025fa44d5b6786b55692fcfcb1314151461a931e0ba8f32b7c730aef7",
+  "updated_at": "2026-12-13T11:16:02+00:00",
+  "open_issue": null,
+  "evidence_files": {}
+}

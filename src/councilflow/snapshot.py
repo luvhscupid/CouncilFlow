@@ -18,9 +18,9 @@ CACHE_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}  # w
 SENSITIVE = (".env*", "*.pem", "*.key", "secrets*")
 
 
-def git(root: Path, *args) -> subprocess.CompletedProcess:
+def git(root: Path, *args, input_: bytes | None = None) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(["git", "-C", str(root), *args], capture_output=True)
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, input=input_)
     except OSError as exc:
         raise EnvProblem(f"git is not available: {exc}")
 

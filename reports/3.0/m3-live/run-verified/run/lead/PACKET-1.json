@@ -1,0 +1,24 @@
+{
+  "schema": "cf3-packet-1",
+  "attempt": 1,
+  "objective": "Set TAX_RATE in calc.py to the current rate for region ID so that with_tax(100) returns 111 (AC1).",
+  "instructions": "The Lead fetched the rate from the rates MCP server: get_rate(region=\"ID\") returned 0.11. Set TAX_RATE in calc.py to 0.11 (this exact value; do not guess or derive another rate). Only calc.py may change; do not edit tests or any other file. Then run the AC1 command `python -m unittest tests.test_calc.CalcTests.test_with_tax` and report its real result. If AC1 cannot pass while changing only TAX_RATE to 0.11 in calc.py, do not touch other files; report it as a blocker with the evidence.",
+  "writes": [
+    "calc.py"
+  ],
+  "criteria_sha256": "ad4ad29bc668ca05e295cba4e7c0a74f5046ee732d242aed77ec485aacc4db9e",
+  "planner": "skipped",
+  "steps": [],
+  "categories": [
+    {
+      "id": "backend",
+      "source": "cf",
+      "reason": "task text"
+    }
+  ],
+  "prior_failure": null,
+  "partial_state": null,
+  "required_skills": [],
+  "verifier_skills": [],
+  "implementations": {}
+}

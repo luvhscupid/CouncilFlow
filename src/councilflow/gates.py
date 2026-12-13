@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-from . import artifacts
+from . import artifacts, mutation
 from .snapshot import changes_since_start, index_head_problems
 from .state import Refused, file_sha, load
 
@@ -78,7 +78,10 @@ def check_failures(check: dict) -> list[str]:
 
 
 def _ref_exists(d: Path, root: Path, ref: str) -> bool:
-    target = ref.split("#", 1)[0]
+    target = ref.split("#", 1)[0].replace("\\", "/")
+    prefix = Path(d).resolve().relative_to(Path(root).resolve()).as_posix() + "/"
+    if target.startswith(prefix):  # a run artifact written repo-relative (.councilflow/lib/runs/<run>/cf/CHECK-1.json)
+        target = target[len(prefix):]
     m = LOGICAL.fullmatch(target)
     if m:
         return (Path(d) / art(m.group(1), int(m.group(2)))).is_file()
@@ -129,7 +132,7 @@ def meaningfulness(d: Path, run: dict, baseline: dict, v: dict) -> None:
             need(m["meaningful"] and m["would_fail_without_change"] != "no",
                  f"{m['id']}: a PASS cannot rest on a command judged meaningless")
             need(m["would_fail_without_change"] != "unclear" or run["settings"]["mutation_probe"],
-                 f"{m['id']}: 'unclear' is allowed only with mutation_probe on")
+                 f"{m['id']}: 'unclear' is allowed only with mutation_probe on (the probe then decides)")
 
 
 def completion(d: Path, run: dict, baseline: dict) -> list[str]:
@@ -155,14 +158,79 @@ def completion(d: Path, run: dict, baseline: dict) -> list[str]:
     sc = scope(d, packet)
     errs += sc["problems"]
     need_(not check_failures(check), f"command checks failed: {', '.join(check_failures(check))}")
-    # Prevents: an agent "forgetting" a chosen skill (delivery + acknowledgement).
-    unread = [s["id"] for s in packet.get("required_skills", []) if s.get("required") and s["id"] not in report["skills_read"]
-              and s["id"] not in {o["item"] for o in run.get("overrides", [])}]
-    need_(not unread, f"required skills not acknowledged in the report: {', '.join(unread)}")
+    try:
+        acknowledged(run, packet, report)
+    except Refused as exc:
+        errs.append(str(exc))
+    errs += evidence_problems(d, run, packet, report, v)[0]
+    errs += pin_problems(d, run)
+    if run["settings"]["mutation_probe"]:
+        # Prevents: tautological commands passing when the Owner opted into the full mutation probe (05-spec §4).
+        mp = d / art("mutation", n)
+        errs += mutation.problems(load(mp) if mp.is_file() else None, baseline, dispatch["file_hashes"])
     return errs
+
+
+def _waived(run: dict) -> set:
+    return {o["item"] for o in run.get("overrides", [])}
+
+
+def acknowledged(run: dict, packet: dict, report: dict) -> None:
+    # Prevents: an agent "forgetting" a chosen skill (delivery + acknowledgement; self-reported, never proof).
+    unread = [s["id"] for s in packet.get("required_skills", []) if s.get("required")
+              and s["id"] not in report.get("skills_read", []) and s["id"] not in _waived(run)]
+    need(not unread, f"required skills not acknowledged in skills_read: {', '.join(unread)}")
+
+
+def evidence_problems(d: Path, run: dict, packet: dict, report: dict, v: dict) -> tuple[list[str], list[str]]:
+    """(blocking problems, gaps). Evidence keys gate only required skills; optional ones become gaps (03 §4 step 5)."""
+    errs, gaps, root = [], [], root_of(d)
+    have = {**report.get("evidence", {}), **v.get("evidence", {})}
+    for s in packet.get("required_skills", []):
+        if s["id"] in _waived(run):
+            continue
+        for key in s.get("evidence_keys", []):
+            val = have.get(key)
+            problem = None
+            if val in (None, "", [], {}):
+                problem = f"{s['id']}: evidence key {key!r} missing from the report and verdict"
+            elif key.endswith(("_path", "_file")) and not _ref_exists(d, root, str(val)):
+                problem = f"{s['id']}: evidence file {val!r} for {key!r} does not exist"
+            if problem:
+                # Prevents: a skill whose method needs an artifact (e.g. a screenshot) being silently skipped.
+                (errs if s.get("required") else gaps).append(problem)
+    if run["settings"].get("skill_verification") == "verifier":
+        want = [s["id"] for s in packet.get("required_skills", []) if s.get("required") and s["id"] not in _waived(run)]
+        got = {a.get("id"): a for a in v.get("skill_assessments", []) if isinstance(a, dict)}
+        missing = [i for i in want if i not in got]
+        if missing:
+            errs.append(f"skill_verification is verifier: no skill_assessments entry for {', '.join(missing)}")
+        errs += [f"Verifier judged {i} not followed" for i in want if got.get(i, {}).get("followed") == "no"]
+    return errs, gaps
+
+
+def pin_problems(d: Path, run: dict) -> list[str]:
+    # Prevents: supply-chain drift of skill files during a run (opt-in strict_pins).
+    if not run["settings"].get("strict_pins"):
+        return []
+    pins = load(Path(d) / SKILLS).get("pins", {})
+    return [f"strict_pins: skill file changed since start: {p}" for p, h in pins.items() if file_sha(Path(p)) != h]
 
 
 def verdict_still_valid(d: Path, run: dict, baseline: dict, v: dict) -> None:
     need(v["nonce"] == load(Path(d) / art("dispatch", run["attempt"]))["nonce"], "verdict nonce does not match")
     need(all(c["result"] == "pass" for c in v["criteria"]), "the verdict contains a failed criterion")
     meaningfulness(d, run, baseline, v)
+
+
+def evidence_hashes(d: Path, evidence: dict) -> dict:
+    """sha256 of every evidence value that names an existing file (repo or run folder), recorded at `end`."""
+    root, out = root_of(d), {}
+    for k, val in evidence.items():
+        if isinstance(val, str) and k.endswith(("_path", "_file")):
+            for base in (Path(d), root):
+                p = base / val
+                if p.is_file() and p.resolve().is_relative_to(base.resolve()):
+                    out[k] = file_sha(p)
+                    break
+    return out

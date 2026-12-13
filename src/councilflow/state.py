@@ -24,6 +24,10 @@ class EnvProblem(Exception):
     """Environment problem: lock held, git missing, unreadable file (exit 2)."""
 
 
+class Paused(Refused):
+    """The run is PAUSED; only `cf resume`, `cf status`, `cf next` or `cf end` apply (exit 3)."""
+
+
 class Tampered(Refused):
     """A hashed artifact or the ledger no longer matches what was recorded."""
 

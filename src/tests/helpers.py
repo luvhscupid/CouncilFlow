@@ -39,6 +39,11 @@ class RepoCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, onerror=_rm_readonly)
         self.repo = self.tmp / "repo"
         self.repo.mkdir()
+        self.home = self.tmp / "home"  # hermetic: no real ~/.claude skills or ~/.councilflow profile
+        self.home.mkdir()
+        old_home = os.environ.get("CF_HOME")
+        os.environ["CF_HOME"] = str(self.home)
+        self.addCleanup(lambda: os.environ.__setitem__("CF_HOME", old_home) if old_home else os.environ.pop("CF_HOME", None))
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.email", "t@example.invalid")
         self.git("config", "user.name", "t")

@@ -1,9 +1,11 @@
 # 08 — Migration from 2.x
 
+> Updated at M5 (3.0.0) to match what shipped; the original plan text differed on run paths and invocation.
+
 ## Compatibility stance
-- 3.0 writes to `.councilflow/v3/`; `.councilflow/v2/` runs are left untouched and never migrated (same policy as 2.x D-13).
+- 3.0 writes runs to `.councilflow/lib/runs/` (OD-2 layout); `.councilflow/v2/` runs are left untouched and never migrated (same policy as 2.x D-13).
 - `v2-final` is tagged before cutover, mirroring `v1-final`.
-- 2.x stays installable side-by-side until the Owner archives it. Rollback = keep invoking the 2.x entry point; no data migration either way.
+- **3.0 supersedes 2.x** (M5 task 4). 2.x stays installable side by side from the `v2-final` tag or its release zip: the 3.0 default install is the *user* layout (`~/.claude/skills/councilflow`, invoked as `/councilflow <task>`), which does not collide with the 2.x plugin (`/councilflow:flow <task>`). Do not load the 3.0 *plugin* layout together with the 2.x plugin: both are named `councilflow`. Rollback = keep invoking `/councilflow:flow`; no data migration either way.
 
 ## What is kept, changed, retired
 
@@ -22,12 +24,12 @@
 | ADHD nested planner | `agents/flow-planner-adhd.md` | **Out of core**; can return as a Claude-only optional skill |
 | `capability_application` in verdicts | contract | **Retired**; skills may declare evidence keys |
 | Dashboard | `cfdash.py` | **Out of core**; optional viewer later |
-| Plugin zip | `dist/` | **Continues** as v3.x; plus `cf init` install |
+| Plugin zip | `dist/` | **Replaced** by `councilflow-<version>.zip`, a GitHub Release asset with a `.sha256` (D12), installed with `install.py` (`cf init`) |
 | v1 and historical docs | `archive/v1/`, `docs/gate3/`, charter | **Untouched** |
 
 ## User-visible changes
 1. **Install:** `cf init` interview instead of `--plugin-dir` every session. Existing skills (karpathy-guidelines, antislop, ponytail…) are discovered and offered, not forced.
-2. **Invocation:** still `/councilflow:flow <task>`.
+2. **Invocation:** `/councilflow <task>` (user layout) or `/councilflow:councilflow <task>` (plugin layout); 2.x keeps `/councilflow:flow <task>`.
 3. **Evidence:** fewer files by default; `strict` restores mutation and pinning.
 4. **Missing tools:** pause + fix offer instead of hard block or silent skip.
 5. **Docs:** new `docs/councilflow-3.0.md` contract; 2.x contract kept for the 2.x line.

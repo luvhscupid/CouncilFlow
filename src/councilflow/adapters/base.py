@@ -30,15 +30,19 @@ FOOTER = {
 }
 
 
-def role_prompt(role: str) -> str:
-    return (TEMPLATES / f"{role}.md").read_text(encoding="utf-8").rstrip() + "\n" + FOOTER[role]
+def role_prompt(role: str, template: Path | None = None) -> str:
+    """Built-in template, or a role implementation's template, plus the canonical footer it cannot remove (03 §4b)."""
+    body = Path(template).read_text(encoding="utf-8") if template else (TEMPLATES / f"{role}.md").read_text(encoding="utf-8")
+    return body.rstrip() + "\n" + FOOTER[role]
 
 
-def shim_files(cmd_dir: Path, host: str) -> dict[Path, str]:
+def shim_files(cmd_dir: Path, host: str, manifest: Path | None = None) -> dict[Path, str]:
     """`cf` (POSIX sh, also used by Git Bash on Windows) and `cf.cmd`, calling the interpreter resolved now."""
     py, src = Path(sys.executable).resolve(), PKG.parent
-    sh = (f"#!/bin/sh\nCF_HOST={host} PYTHONPATH='{src.as_posix()}' exec '{py.as_posix()}' -m councilflow \"$@\"\n")
-    cmd = (f"@echo off\r\nsetlocal\r\nset \"CF_HOST={host}\"\r\nset \"PYTHONPATH={src}\"\r\n"
+    man_sh = f" CF_MANIFEST='{Path(manifest).as_posix()}'" if manifest else ""
+    man_cmd = f"set \"CF_MANIFEST={manifest}\"\r\n" if manifest else ""
+    sh = (f"#!/bin/sh\nCF_HOST={host}{man_sh} PYTHONPATH='{src.as_posix()}' exec '{py.as_posix()}' -m councilflow \"$@\"\n")
+    cmd = (f"@echo off\r\nsetlocal\r\nset \"CF_HOST={host}\"\r\n{man_cmd}set \"PYTHONPATH={src}\"\r\n"
            f"\"{py}\" -m councilflow %*\r\n")
     return {cmd_dir / "cf": sh, cmd_dir / "cf.cmd": cmd}
 
@@ -52,12 +56,31 @@ class Adapter:
     def capabilities(self) -> dict:
         raise NotImplementedError
 
-    def files(self, target: Path, layout: str, models: dict) -> tuple[dict[Path, str], Path]:
+    def files(self, target: Path, layout: str, models: dict, root: Path | None = None) -> tuple[dict[Path, str], Path]:
         """(path -> content to write, manifest path)."""
         raise NotImplementedError
 
-    def install(self, target: Path, layout: str = "user", models: dict | None = None) -> list[Path]:
-        files, manifest = self.files(Path(target), layout, models or {})
+    def implementations(self, root: Path | None) -> dict:
+        """{role: resolved implementation} from the skills profile; invalid ones are left to preflight to report."""
+        from .. import skills as sk
+        try:
+            prof = sk.load_profile(root)[0]
+        except Exception:  # an unreadable profile is reported by cf doctor; install the built-in templates
+            return {}
+        out = {}
+        for role in ROLES:
+            r = prof["roles"].get(role, {})
+            if r.get("implementation"):
+                impl, _ = sk.implementation(role, r["implementation"], r.get("implementation_path"))
+                if impl:
+                    out[role] = impl
+        return out
+
+    def installed(self, target: Path, layout: str = "user") -> bool:
+        return bool(self._manifest(self.files(Path(target), layout, {})[1]))
+
+    def install(self, target: Path, layout: str = "user", models: dict | None = None, root: Path | None = None) -> list[Path]:
+        files, manifest = self.files(Path(target), layout, models or {}, root)
         old = self._manifest(manifest)
         for p, text in files.items():
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -69,7 +92,9 @@ class Adapter:
         for p in gone:
             Path(p).unlink()
         manifest.parent.mkdir(parents=True, exist_ok=True)
+        impls = {r: i["template_sha256"] for r, i in self.implementations(root).items()}
         manifest.write_text(json.dumps({"host": self.host_id, "version": __version__, "layout": layout,
+                                        "implementations": impls,
                                         "files": {str(p): sha(t.encode("utf-8")) for p, t in files.items()}},
                                        indent=2), encoding="utf-8")
         return sorted(files)

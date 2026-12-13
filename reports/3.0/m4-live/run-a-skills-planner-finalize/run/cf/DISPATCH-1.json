@@ -1,0 +1,13 @@
+{
+  "schema": "cf3-dispatch-1",
+  "nonce": "af88d5199010424c944ad052e770f730",
+  "attempt": 1,
+  "file_hashes": {
+    "README.md": "efebaa4a8d6e9fbe56b073195c530f4c006299dade304a1eb53b355db07b6725",
+    "shop/cart.py": "ad4659645586eb994b0929f7ae911ac46d2a40fc25e5620017acee2b3f27b342",
+    "shop/pricing.py": "ffbed1e09cbcd4f1930fb1d07d48bd6ea9edcf4d56c7672e71826ff086a5103c",
+    "tests/test_pricing.py": "8538ea5262225331794e3af9af3482aeaf8be6ff01cf37dc65136fc34baa517e"
+  },
+  "criteria_sha256": "76ee084d981ea284b2e0279916292fdade03be6c94eeee4f4fd6608cbfacd5f2",
+  "created_at": "2026-12-13T18:25:50+07:00"
+}

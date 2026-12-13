@@ -1,0 +1,5 @@
+/councilflow:councilflow Add discount codes to the shop: `shop.pricing.apply_discount(total, code)` with SAVE10 (10% off), HALF (50% off) and no code (unchanged); an unknown code raises ValueError. `Cart.total(code=None)` applies it. Add the Worker's own unit tests in tests/test_pricing.py and document the codes in README.md.
+
+The owner's acceptance criteria are in owner-criteria.json at the repository root (AC1-AC5). Use that file as-is for `cf start --criteria`. Do not change tests/test_owner.py. This touches four files, so dispatch the Planner first and save its plan.
+
+Follow the councilflow skill exactly: dispatch Planner, Worker and Verifier as fresh subagents, save every role's JSON with `cf save-json`, never fix code yourself, never edit files under .councilflow/. After `cf end`, do the FINALIZE step with your Lead skills (report-only; do not ask me anything, write open questions into the review), then print the run path and the final `cf status`.
