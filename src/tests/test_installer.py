@@ -68,6 +68,12 @@ class InitTests(InstallerCase):
         self.ok("init", "--non-interactive", "--yes", "--host", "claude-code")
         self.assertTrue(sk.global_profile_path().with_name("skills-profile.json.bak").is_file())
 
+    def test_unknown_host_refused_before_anything_is_written(self):
+        self.refused("init", "--non-interactive", "--yes", "--host", "claude-code", "--host", "nope",
+                     contains="unknown host 'nope'")
+        self.assertFalse(sk.global_profile_path().exists())
+        self.assertFalse((sk.home() / ".councilflow/cmd/cf").exists())
+
     def test_conflict_refused_unless_allowed(self):
         self.skill("karpathy-guidelines", sidecar={"conflicts": ["tdd"]})
         self.skill("tdd")
