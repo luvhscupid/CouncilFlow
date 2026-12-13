@@ -96,5 +96,17 @@ class RecheckTests(RepoCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.ok("end", self.d, "--outcome", "verified")["status"], "VERIFIED")
 
+
+class RunsOverviewTests(RepoCase):
+    def test_runs_is_read_only_and_reports_tampering(self):
+        self.verified_run()
+        self.ok("end", self.d, "--outcome", "verified")
+        before = sorted((p.as_posix(), p.stat().st_mtime_ns) for p in self.d.rglob("*"))
+        rows = self.ok("runs")["runs"]
+        self.assertEqual([(r["status"], r["integrity"]) for r in rows], [("VERIFIED", "ok")])
+        self.assertEqual(sorted((p.as_posix(), p.stat().st_mtime_ns) for p in self.d.rglob("*")), before)
+        (self.d / "lead/PACKET-1.json").write_text("{}", encoding="utf-8")
+        self.assertIn("not verified", self.ok("runs")["runs"][0]["integrity"])
+
 if __name__ == "__main__":
     unittest.main()

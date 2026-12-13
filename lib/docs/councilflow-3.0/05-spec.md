@@ -245,3 +245,9 @@ Recorded in the M1 commit, as the header of this spec requires for any adjustmen
 5. `--reset` (retry/resume) is refused after the first slice passed, because it restores the run's start state.
 6. Not built: parallel slices (M8, flagged), per-slice Verifier models.
 
+
+## 11. M8 implementation notes
+
+1. `cf runs`: read-only overview of every run (status, state, attempt, active slice, gaps, degraded guarantees, ledger integrity). It never recovers, locks or writes; a run whose ledger does not verify is listed as `not verified`, not repaired. This is the "optional dashboard" item, as a verb rather than a server.
+2. Not built, by the roadmap's own bar: `--parallel` slices, cheap-model routing (`routes.json`) and a Lead context plugin. Each needs paired benchmark runs in `lib/experiments/` showing a CPAT improvement before it may exist even behind a flag as a candidate default; those live runs are outside the approved budget.
+3. From the M6 live run: `cf check` may run again in DISPATCH_VERIFIER (before the Verifier is dispatched); the superseded check is kept in `rejected/`. `cf dispatch` refuses a moved tree with that hint.

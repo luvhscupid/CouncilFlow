@@ -804,6 +804,27 @@ def cmd_status(a) -> dict:
     return {"summary": "\n".join(lines)}
 
 
+def cmd_runs(a) -> dict:
+    """M8 read-only overview of every run: never recovers, locks or writes; integrity is reported, not repaired."""
+    rows = []
+    for r in sorted(p for p in (repo_root(Path.cwd()) / RUNS).glob("*") if (p / "run.json").is_file()):
+        try:
+            run, integrity = verify(r), "ok"
+        except (Tampered, Refused) as exc:
+            integrity = f"not verified: {str(exc)[:160]}"
+            try:
+                run = load(r / "run.json")
+            except (OSError, ValueError):
+                rows.append({"run_id": r.name, "integrity": integrity})
+                continue
+        sl = gates.active_slice(run)
+        rows.append({"run_id": r.name, "status": run.get("status"), "state": run.get("state"),
+                     "attempt": run.get("attempt"), "slice": sl["slice_id"] if sl else None,
+                     "gaps": len(run.get("gaps", [])), "degraded": degraded(run) if integrity == "ok" else [],
+                     "integrity": integrity})
+    return {"runs": rows}
+
+
 def _read_only(arg: str):
     d = locate(arg)
     entries = read_ledger(d)
@@ -876,6 +897,7 @@ def parser() -> argparse.ArgumentParser:
     it.add_argument("--allow-conflicts", action="store_true")
     it.add_argument("--layout", choices=("user", "plugin"), default="user")
     it.add_argument("--target", help="home folder (user layout) or plugin folder (plugin layout)")
+    sub.add_parser("runs", help="read-only overview of every run in this repository")
     dc = sub.add_parser("doctor")
     dc.add_argument("--layout", choices=("user", "plugin"), default="user")
     dc.add_argument("--target")
@@ -896,7 +918,7 @@ def parser() -> argparse.ArgumentParser:
 
 VERBS = {"start": cmd_start, "packet": cmd_packet, "save-json": cmd_save_json, "check": cmd_check,
          "mutate": cmd_mutate, "dispatch": cmd_dispatch, "advance": cmd_advance, "retry": cmd_retry, "end": cmd_end, "adapter": cmd_adapter, "next": cmd_next,
-         "status": cmd_status, "pause": cmd_pause, "resume": cmd_resume, "preflight": cmd_preflight,
+         "status": cmd_status, "runs": cmd_runs, "pause": cmd_pause, "resume": cmd_resume, "preflight": cmd_preflight,
          "finalize": cmd_finalize, "trash": cmd_trash, "tidy": cmd_tidy,
          "empty-bin": cmd_empty_bin, "init": cmd_init, "doctor": cmd_doctor, "skills": cmd_skills}
 
