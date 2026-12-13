@@ -18,7 +18,13 @@ The plans disagreed here (Grok: one profile file, skills untouched; Gemini: a `s
 
 ### 2a. `skills-profile.json` — the user's choices (required)
 
-Location: `~/.councilflow/skills-profile.json` (global, default) with an optional repo override `.councilflow/skills-profile.json` (merge rule: repo keys replace global keys per role).
+Location: `~/.councilflow/skills-profile.json` (global, default) with an optional repo override `.councilflow/skills-profile.json`.
+
+**Merge rule (global + repo), applied per role:**
+- Scalars (`model`, `profile`, `strict_pins`, `mutation_probe`): repo value replaces global.
+- Lists (`skills`, `mcps`, `context`, `conditional`): **union by `id`**, repo entry wins on conflict (e.g. repo can flip `required`).
+- Removing a global item in one repo: list it in that role's `exclude: ["id", …]` in the repo file.
+- `cf skills explain <id>` shows which file each resolved entry came from. The merged result is what `cf start` snapshots.
 
 ```json
 {
@@ -48,7 +54,9 @@ Location: `~/.councilflow/skills-profile.json` (global, default) with an optiona
 ```
 
 - A bare string means `{"id": …, "required": false}`.
-- `profile`: `minimal` | `standard` | `strict` (strict turns on the mutation probe and `strict_pins`).
+- `profile`: `minimal` | `standard` | `strict` is only a **preset** for two independent switches, `mutation_probe` (D2) and `strict_pins` (D4). `strict` turns both on by default; either can be set explicitly and the explicit value wins.
+
+**Who decides the task category** (for `when_category` / `when_keyword`): `cf start` assigns categories deterministically from the task text and the packet's `writes` paths using `routes.json` tags (e.g. `*.tsx`, `tailwind.config.*` → `frontend`). The Planner (or the Lead, when the Planner is skipped) may **add** categories in the packet with a one-line reason; it may not remove a category `cf` assigned. Categories are recorded in the packet, so the Verifier and the ledger see exactly which conditional skills fired and why.
 - `model` values are passed to the adapter; hosts that can't set per-role models record that in `host.json` and the field becomes advisory.
 
 ### 2b. Skill sidecar — what a skill needs (optional)
@@ -62,7 +70,10 @@ Any existing `SKILL.md` works as-is. A skill *may* add a sidecar `councilflow.js
   "category": ["frontend", "ui"],
   "requires": { "cli": ["npx"], "mcp": ["playwright"] },
   "evidence_keys": ["screenshot_path"],
-  "conflicts": ["other-ui-skill"]
+  "conflicts": ["other-ui-skill"],
+  "contract": ">=1,<2",
+  "trust": "community",
+  "implements": null
 }
 ```
 
@@ -94,7 +105,15 @@ After the interview it briefs the user in plain words: what was added, what was 
 
 ## 4. How the workflow enforces chosen skills
 
-No tool can force a model to obey every line of a skill. What 3.0 enforces deterministically is **delivery, acknowledgement, required tools, and declared evidence** — and it says honestly which of those are checks and which are advice.
+No tool can force a model to obey every line of a skill. What 3.0 enforces deterministically is **delivery, acknowledgement, required tools, and declared evidence** — and it says honestly which of those are checks and which are advice:
+
+| Guarantee | Can CouncilFlow enforce it? | How |
+| :--- | :--- | :--- |
+| Selected skill is **delivered** to the role | Yes, structurally | Packet binding + host delivery |
+| Required skill is **acknowledged** | Yes, structurally — but the acknowledgement is self-reported | `skills_read` in the report |
+| Skill methodology is **followed** | Only through observable evidence + independent judgement | Declared evidence keys checked by `cf`; artifacts inspected by the Verifier |
+
+**Product language rule:** docs, release notes and `cf` output say "delivered" and "acknowledged", never "applied" or "enforced", unless a skill's declared evidence was checked. A self-reported acknowledgement is never presented as proof of application.
 
 1. **Snapshot** — `cf start` resolves the profile into `skills-snapshot.json`. The skill set can't drift mid-run.
 2. **Bind** — `cf packet` resolves base + conditional skills for this attempt and writes `required_skills: [{id, path, delivery}]` into `packet-aN.json`. The Lead never has to remember skill names; the Owner never copy-pastes them.
@@ -102,10 +121,31 @@ No tool can force a model to obey every line of a skill. What 3.0 enforces deter
    - Claude Code: role agents preload profile skills through `skills:` frontmatter; conditional skills are listed as paths the role must read first.
    - Codex / Cursor / Gemini / OpenCode: skill paths (or short inlined bodies) go into the dispatch prompt via the packet.
 4. **Acknowledge** — if `required_skills` is non-empty, `report-aN.json` must list `skills_read`; a missing required id makes the report invalid (`cf next` → `invalid_report`). This is a structural check, not proof of quality.
-5. **Evidence keys** — if an active skill's sidecar declares `evidence_keys`, the report or verdict must contain them before `end verified`. No sidecar → no extra keys.
+5. **Evidence keys** — if an active skill's sidecar declares `evidence_keys`, the report or verdict must contain them before `end verified`. No sidecar → no extra keys. Evidence keys are a **hard completion gate only for skills marked `required`**. For an optional skill that was delivered, missing evidence keys are recorded as a gap and shown to the Verifier and in the final summary, but do not block `verified`. A skill that was never delivered (optional and unavailable, or its condition didn't fire) contributes no keys at all — an optional skill can never silently become a mandatory gate. Where an evidence key names a file (e.g. `screenshot_path`), `cf` checks that the file exists inside the run dir or repo and records its hash; the Verifier inspects it.
 6. **Verifier** — receives `required_skills` and judges observable outcomes against them. Its judgement on skill application is advisory unless the profile is `strict`.
 
 Required tools missing at preflight or mid-run → pause (`02-architecture.md §4`).
+
+## 4b. Replaceable role implementations (proposal — pending D11)
+
+The four roles are **canonical contracts**: what goes in (packet, evidence paths), what comes out (report, verdict schemas), and what authority each has. *How* a role does its job is replaceable.
+
+```text
+Canonical Worker contract  (input: packet-aN.json · output: report-aN.json · authority: none over verdicts)
+   ├── Standard Worker     (built-in template)
+   ├── TDD Worker          (community)
+   ├── Frontend Worker     (community)
+   └── Custom Worker       (the Owner's own)
+```
+
+**Mechanism — deliberately thin:**
+- A role implementation is a skill whose sidecar declares `"implements": "worker"` (or planner / verifier) and supplies a role template that replaces the built-in one. At most one implementation per role per run; `cf init` and the profile choose it (`roles.worker.implementation: "<id>"`).
+- It may change prompts, method, skills it loads, and model. It may **not** change the input/output schemas, add roles, or gain authority: `cf` validates every artifact against the canonical schema regardless of which implementation wrote it, so a custom Worker still cannot write a verdict, edit criteria or bypass the scope gate.
+- **Verifier implementations** must keep independence: no access to Planner history or Worker reasoning, nonce echo required, meaningfulness assessment required (`05-spec.md` invariant 4). A Verifier implementation that is also the Worker implementation in the same run is refused.
+- **Compatibility contract:** every canonical artifact carries `schema` with a version (`cf3-packet-1`, …). A sidecar declares `"contract": ">=1,<2"`; `cf start` refuses an implementation whose range doesn't include the current contract version and says which version it needs.
+- **Trust modes** (sidecar `"trust"`, default `community`): `builtin` (ships with core), `owner` (the Owner's own), `community`. In 3.0 the mode only affects what `cf init` warns about and how the summary labels the run; it never grants extra authority. Anything heavier (signing, sandboxing) is out of scope until there is a real third-party ecosystem.
+
+Open (D11): GPT's review refers to earlier Owner decisions — shared orchestration ownership, hybrid role replacement, hybrid compatibility boundaries, open core control, multi-host ecosystem. These are not recorded in the repo or in this plan's sources. The design above is consistent with "swappable per-role skins" (Owner, Dec 7); the Owner confirms or corrects before M4.
 
 ## 5. Failure modes prevented
 

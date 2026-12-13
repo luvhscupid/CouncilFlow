@@ -12,6 +12,15 @@
 8. **The Lead dispatches everything.** No nested subagents in the core (Gemini CLI forbids them).
 9. **CouncilFlow stays a skill, not a runtime.** `cf` records and checks; the host's own session and subagents do the work. `cf` never calls a model.
 10. **Every gate names the failure it prevents** (table in §5). A gate without a named failure is removed.
+11. **CouncilFlow controls the guarantees, not the methods.** Three layers:
+
+| Layer | Owned by | Contents |
+| :--- | :--- | :--- |
+| 1 · Workflow integrity | CouncilFlow core | Criteria, state transitions, authority boundaries, evidence, verification, recovery |
+| 2 · Intelligence | Replaceable (user/community) | Role implementations, skills, model choice, methodology |
+| 3 · Host integration | Adapters | Claude Code, Codex, Cursor, Gemini CLI, OpenCode, future hosts |
+
+A different Worker implementation, a new skill or a new host must never require changing Layer 1, and nothing in Layers 2–3 can gain authority that Layer 1 withholds (e.g. a custom Worker still cannot produce a verdict `cf` will accept).
 
 ---
 
@@ -20,12 +29,14 @@
 | Role | Context | Does | Never |
 | :--- | :--- | :--- | :--- |
 | **Owner** | Human | Goal, constraints, skill choices, risk decisions, final acceptance | Relays messages between agents |
-| **Lead** | Main session (resumable) | Pins criteria, runs `cf` transitions, dispatches roles, passes pointers, decides retry/escalate, talks to Owner, answers routine role questions on the Owner's behalf | Writes Worker code, approves own work, edits `cf`-owned files, invents criteria |
+| **Lead** | Main session (resumable) | Pins criteria, runs `cf` transitions, dispatches roles, passes pointers, decides retry/escalate, talks to Owner, answers routine role questions on the Owner's behalf (see boundary below) | Writes Worker code, approves own work, edits `cf`-owned files, invents criteria, invents Owner decisions |
 | **Planner** | Fresh subagent, optional | Decomposes, surfaces risks, drafts packet (and `slices.json` from M7) | Talks to Owner, implements, verifies |
 | **Worker** | Fresh subagent per attempt | Implements the pinned packet inside its `writes` scope using the delivered skills; runs tests; reports | Edits criteria, issues verdicts |
 | **Verifier** | Fresh subagent, independent | Reruns/inspects evidence, judges each criterion, judges whether commands are meaningful, emits nonce-bound verdict | Edits code, sees Planner history, passes against a failing check |
 
 **Planner skip rule:** skip only when every criterion has a command *and* the packet names ≤ 3 files (configurable). The skip is recorded and re-checked at `end`.
+
+**Boundary for the Lead answering on the Owner's behalf.** The Lead may answer a role's question only from what is already on record: the task text, pinned criteria, the packet, the skill profile, or an earlier Owner answer in this run's ledger. Every such answer is written to `ledger.jsonl` as `lead_answer` with the source it relied on. If no recorded source covers the question, it is an Owner decision and the Lead escalates — it never fills the gap with its own preference.
 
 **Escalation to the Owner happens only when:**
 1. a preflight or mid-run tool/plugin failure pauses the run;
@@ -44,7 +55,7 @@
    (Owner: retry | skip | abort)  tool fails  │  │ attempt < max
                  │ cf resume                  ▼  │
                  └──────────────────────► CHECK (commands, real tree)
-                                              │  [strict: + MUTATION]
+                                              │  [mutation_probe: + MUTATION]
                                               ▼
                                        DISPATCH_VERIFIER (nonce)
                                          │            │
@@ -64,17 +75,22 @@ Terminal: `VERIFIED`, `ESCALATED`, `ABANDONED`. `PAUSED` is not terminal and pre
 | :--- | :--- | :--- |
 | `run.json` | `cf` only | Status, attempt, current step, pause reason/options, active slice |
 | `baseline.json` | `cf start` | Pinned criteria + `max_attempts` + SHA-256 |
+| `start-snapshot.json` | `cf start` | Repo state before any role ran: root, HEAD, every file already differing from HEAD (tracked-modified, staged, untracked) with its hash, ignored paths by name |
+| `start-files/` | `cf start` | Content of the already-dirty files, named by hash (size-capped), so the Owner's own uncommitted work can be told apart and, if ever needed, restored |
 | `skills-snapshot.json` | `cf start` | Frozen copy of the resolved skill profile for this run |
 | `host.json` | `cf start` | Host capability descriptor from the adapter (what this host can do) |
 | `packet-aN.json` | Lead/Planner via `cf packet` | Objective, `writes`, criteria (must match pin), `required_skills` |
 | `report-aN.json` | Worker via `cf save-json` | `changed_files`, summary, `skills_read`, blockers — no verdict fields |
 | `check-aN.json` | `cf check` | Command results on the real tree, `independent: false` |
-| `mutation-aN.json` | `cf mutate` | Strict profile only |
+| `mutation-aN.json` | `cf mutate` | Only when `mutation_probe` is on |
 | `dispatch-aN.json` | `cf dispatch` | Verifier nonce + file hashes |
 | `verdict-aN.json` | Verifier via `cf save-json` | Per-criterion result + basis, echoes nonce |
 | `ledger.jsonl` | `cf` only | Append-only events, `source: cf` |
 | `checkpoint.md` | `cf` on every transition | ≤ 2 KB handoff for a fresh Lead |
 | `rejected/` | `cf` | Invalid or superseded artifacts, kept for audit |
+| `.lock` | `cf` | Run lock held during every state-changing verb |
+
+**Writes are atomic and serialized.** Every `cf` write goes to a temp file in the same directory, is fsynced, then renamed over the target (`os.replace`). Every state-changing verb takes the run lock first (`O_CREAT|O_EXCL` lock file with PID + timestamp; a lock whose PID is gone is reported, not silently stolen — `cf status` shows it and `cf resume --break-lock` clears it). Read-only verbs (`next`, `status`) don't lock. This prevents two Lead sessions, or a crashed half-write, from corrupting `run.json`.
 
 ## 4. Pause, resume, and mid-run failure
 
@@ -89,6 +105,26 @@ Terminal: `VERIFIED`, `ESCALATED`, `ABANDONED`. `PAUSED` is not terminal and pre
 3. `cf resume <run> --decision retry|skip|abort` restores from `run.json` + `checkpoint.md` and prints the exact next action. Completed attempts are never re-run.
 4. The run never pretends a skipped skill was applied: `skip` is written into the ledger and shown in the final summary.
 
+### Recovery contract (what happens to work in flight)
+
+An attempt is in exactly one of three conditions when a pause happens:
+
+| Condition | Meaning | On `resume --decision retry` |
+| :--- | :--- | :--- |
+| **Not started** | Paused in `PREFLIGHT`/`PLANNING`, or before the Worker was dispatched | Continue from the same step; same attempt number |
+| **Completed** | The role returned a valid artifact (`report-aN`, `verdict-aN`) | Never re-run; continue to the next step |
+| **Interrupted** | A role was dispatched but returned no valid artifact (crash, tool died mid-edit) | See below |
+
+**Interrupted Worker.** `cf pause` records `interrupted: {role, attempt, tree_state_id}` where `tree_state_id` hashes the tree relative to `start-snapshot.json`. The half-finished edits stay on disk; nothing is reset automatically (resetting could destroy useful work or the Owner's own edits). On resume the Owner chooses:
+- `retry` (default) — the interrupted attempt is closed as `interrupted` and a **fresh Worker** starts the next attempt number, with a `partial_state` pointer listing the files changed since start. The same Worker is never "continued": host sessions can't be relied on to survive.
+- `retry --reset` — `cf` restores every path changed since start to its start-snapshot content (HEAD content, or the stored `start-files/` copy for files that were already dirty), then a fresh Worker starts. Refused if any changed path has no recoverable start content; `cf` lists those paths instead.
+
+An interrupted attempt **counts** toward `max_attempts` (it consumed a Worker), but the Owner may raise the limit by one at resume with `--extra-attempt`, recorded in the ledger. **Interrupted Verifier:** the dispatch nonce is voided and a new dispatch is created; the Worker's report stands.
+
+**External side effects** (deploys, API calls, migrations, emails) cannot be undone by `cf`. Packets mark such steps `side_effect: true`; the report must say whether each one ran. If a role is interrupted after a side-effecting step might have started, resume is refused until the Owner states what actually happened (`--side-effects done|not-done|unknown`); `unknown` escalates instead of retrying.
+
+**Skipping a required item** needs `cf resume --decision skip --override`; the override is recorded and shown in the final summary. Without `--override` the skip is refused.
+
 ## 5. Gate table (anti-bloat rule)
 
 | Gate | Failure it prevents | Status |
@@ -97,15 +133,19 @@ Terminal: `VERIFIED`, `ESCALATED`, `ABANDONED`. `PAUSED` is not terminal and pre
 | `check-aN.json` with `independent: false` | Treating exit-0 as Verifier approval | Kept |
 | Nonce + file hashes (`dispatch-aN.json`) | Stale, hand-written or cross-attempt verdicts; edits after verification | Kept |
 | `locked_outcome: "FAIL"` | Re-dispatching Verifiers to shop for PASS | Kept |
-| Scope gate (`writes` vs. real git diff) | Unrequested edits outside scope, caught from the tree not self-report | Kept, simplified (git diff + untracked; no case-alias/submodule special cases in default path) |
+| Start snapshot (`start-snapshot.json`) | Misattributing the Owner's pre-existing uncommitted, staged or untracked work to the Worker (or hiding the Worker's edit inside an already-dirty file) | Kept from 2.x (property preserved, edge cases trimmed) |
+| Scope gate (`writes` vs. changes **since the start snapshot**) | Unrequested edits outside scope, caught from the tree not self-report | Kept; compares the current tree to `start-snapshot.json`, not to HEAD. Already-dirty files count only if their hash changed. Case-alias and submodule special cases leave the default path (submodules: refuse to start, as 2.x did) |
+| Command-meaningfulness assessment | Tautological criterion commands passing without proving anything — the cheap default defence now that the mutation probe is opt-in | **New** in default path |
 | Attempt limit | Unbounded retries and spend | Kept |
 | Planner-skip re-check at `end` | Skipping planning on a task that grew | Kept |
 | Required-skill delivery (`required_skills` in packet, `skills_read` in report) | Agent "forgetting" a chosen skill; Owner copy-pasting skill names | **New** |
 | Skill evidence keys (only if a skill's sidecar declares them) | A skill whose method requires an artifact (e.g. screenshot) silently skipped | **New**, opt-in per skill |
 | Preflight + `PAUSED` + `cf resume` | Losing an hour of work, or silent degradation, when a tool breaks | **New** |
 | `checkpoint.md` ≤ 2 KB | Lead context rot on long runs; slow recovery after compaction | **New** |
-| Mutation probe | Tautological commands; test-only changes | **Demoted** to `strict` profile |
-| Skill hash-pinning | Supply-chain drift of skill files | **Demoted** to `strict_pins` |
+| Mutation probe | Tautological commands; test-only changes | **Demoted** to opt-in `mutation_probe` (independent of pinning) |
+| Skill hash-pinning | Supply-chain drift of skill files | **Demoted** to opt-in `strict_pins` (independent of mutation) |
+| Ledger hash chain | Silent edits to `cf`-owned files between verbs | **New**; tamper-evident only (see `05-spec.md §5`) |
+| Atomic writes + run lock | Corrupted state from a crash mid-write or two Lead sessions on one run | **New** |
 | 20 category agent files | — | **Removed**: 4 role templates + packet injection |
 | Mandatory Headroom hook gate | — | **Removed**: optional `context` plugin |
 | `capability_application` in verdicts | — | **Removed** from core; a skill may require evidence keys instead |

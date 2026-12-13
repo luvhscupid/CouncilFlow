@@ -11,8 +11,9 @@
 | :--- | :--- | :--- |
 | Lead/Planner/Worker/Verifier, Lead-only Owner contact | contract | **Same** |
 | Pin, nonce, locked FAIL, scope gate, retry causes | `cfcore/cfgates/cfevidence` | **Ported** into `councilflow/` (scope gate simplified) |
+| Start snapshot + start-files | `cfexec.start_snapshot`, `store_start_files` | **Ported**, trimmed: property kept (pre-existing work never attributed to the Worker), case-alias edge cases dropped |
 | Command runner + tree kill | `cfexec.py` | **Ported**, cross-platform |
-| Mutation probe + regression_guard | `cfmutation.py` | **Strict profile** |
+| Mutation probe + regression_guard | `cfmutation.py` | **Opt-in** `mutation_probe`; default path uses the mandatory meaningfulness assessment |
 | Deterministic routing | `routes.json` | **Kept** as optional raise-only risk floor (model/strictness) |
 | `/councilflow:brief` | `skills/brief/` | **Optional companion skill**, offered by `cf init` |
 | 21 capabilities + lock | `capabilities.json` | **Retired**; offered as an optional "2.x-like" recommended profile |

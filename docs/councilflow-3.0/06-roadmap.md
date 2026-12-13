@@ -8,7 +8,7 @@ Rules: working foundation → test → verify → add. A milestone starts only w
 | M1 | Boring core skeleton (offline) | 2.6 | M0 | D2, D8 |
 | M2 | Claude Code adapter + first live run | 2.7 | M1 | D10 |
 | M3 | Pause/resume + long-run checkpoints | 2.8 | M2 | D5 |
-| M4 | Skills profile + `cf init` + enforcement | 2.9 | M3 | D3, D4 |
+| M4 | Skills profile + `cf init` + enforcement + role implementations | 2.9 | M3 | D3, D4, D11 |
 | M5 | Hardening & 3.0.0 release | 3.0.0 | M4 | D9 |
 | M6 | Codex adapter | 3.1 | M5 | D7 |
 | M7 | Sequential slices for large changes | 3.2 | M5 | — |
@@ -17,6 +17,8 @@ Rules: working foundation → test → verify → add. A milestone starts only w
 ---
 
 ## M0 — Baseline & decisions
+**Timebox:** M0 establishes a reliable baseline; it is **not** a corrective-audit phase. Only the listed fixes are in scope. Any other 2.x issue found goes to `reports/3.0/open-issues.md` and is not fixed in M0 unless it blocks CI. Target: one short session.
+
 **Tasks**
 1. Owner answers D1–D10 (`07-risks-and-decisions.md`), recorded in `docs/decisions/ADR-002-councilflow-3.0.md`.
 2. Replace bare `python` in tests with `sys.executable` (`tests/test_flow_integrity.py` and any other hits from `grep -rn '"python ' tests`).
@@ -31,13 +33,14 @@ Rules: working foundation → test → verify → add. A milestone starts only w
 
 ## M1 — Boring core skeleton (offline)
 **Tasks**
-1. Create `councilflow/` per `05-spec.md §1`; port the verified essentials of `cfcore/cfgates/cfexec/cfevidence` — not the 2.x edge-case surface.
+1. Create `councilflow/` per `05-spec.md §1`; port the verified essentials of `cfcore/cfgates/cfexec/cfevidence` — not the 2.x edge-case surface. Port the 2.x **start snapshot** (`cfexec.start_snapshot`, `store_start_files`, `scope_changes`) in trimmed form: keep the property (pre-existing work is never attributed to the Worker), drop case-alias handling.
+1b. Atomic writes + run lock + ledger hash chain (`05-spec.md §5`).
 2. Implement verbs `start, packet, save-json, check, dispatch, next, retry, end, status` and the run directory.
 3. Write 4 neutral templates (Lead `SKILL.md`, planner, worker, verifier) and the `cf-criteria-discipline` built-in skill.
-4. Port the 2.x red-team cases as v3 tests: re-rolled PASS after FAIL, edited criteria, stale verdict, out-of-scope write, completion without verdict, attempt limit.
+4. Port the 2.x red-team cases as v3 tests: re-rolled PASS after FAIL, edited criteria, stale verdict, out-of-scope write, completion without verdict, attempt limit. Add: pre-existing dirty/staged/untracked files not attributed to the Worker; Worker edit to an already-dirty file detected; verdict missing / duplicating / inventing a meaningfulness entry refused; PASS with a meaningless command refused; hand-edited `run.json` detected.
 5. Every gate carries a `# Prevents: …` comment matching `02-architecture.md §5`.
 
-**Acceptance:** full offline lifecycle (start → packet → report → check → dispatch → PASS → end verified) and FAIL → retry → PASS both succeed with an **empty skill profile**; all §4 invariants 1–6, 8, 10 have passing tests; zero imports from `plugins/`.
+**Acceptance:** full offline lifecycle (start → packet → report → check → dispatch → PASS → end verified) and FAIL → retry → PASS both succeed with an **empty skill profile**; `05-spec.md §4` invariants 1–6, 10, 12, 13 and 14 have passing tests; zero imports from `plugins/`.
 **Test:** `python3 -m unittest discover -s tests/v3 -v` on the CI matrix.
 **Prevents:** reintroducing host or skill complexity before the skeleton is solid.
 
@@ -54,13 +57,14 @@ Rules: working foundation → test → verify → add. A milestone starts only w
 
 ## M3 — Pause/resume + long-run checkpoints
 **Tasks**
-1. `PAUSED` state, `cf pause`, `cf resume`, `cf preflight` (< 2 s; profile + host only).
+1. `PAUSED` state, `cf pause`, `cf resume` (all flags in `05-spec.md §2`), `cf preflight` (< 2 s; profile + host only).
+1b. Recovery contract from `02-architecture.md §4`: not-started / completed / interrupted attempts, `--reset`, `--extra-attempt`, `--override`, side-effect declarations.
 2. `checkpoint.md` on every transition; `cf next` pointer-only cap.
 3. Lead template: on `tool_unavailable` → pause → tell Owner once → wait → resume.
 4. Scripted test: attempt 1 FAIL → simulated tool failure → pause → kill the process → `cf resume --decision retry` in a fresh process → attempt 2 → `verified`.
 5. Live: one run where an MCP is stopped mid-run, the Owner picks retry, the run completes.
 
-**Acceptance:** invariants 7 and 9 pass; resume never re-runs a finished attempt; a fresh Lead session continues from `checkpoint.md` alone.
+**Acceptance:** invariants 7, 8, 9 and 11 pass; an interrupted Worker with 3 half-edited files resumes into a fresh Worker that receives `partial_state`, and `--reset` restores exactly the start content; resume never re-runs a finished attempt; a fresh Lead session continues from `checkpoint.md` alone.
 **Test:** `python3 -m unittest tests/v3/test_pause_resume.py -v`; one live pause/resume record.
 **Prevents:** losing an hour of work to a broken tool; context-rot dead ends.
 
@@ -70,16 +74,17 @@ Rules: working foundation → test → verify → add. A milestone starts only w
 2. `cf init` interactive + `--non-interactive`; `cf doctor`; `cf skills list/explain`.
 3. `cf start` snapshot; `cf packet` binding; `skills_read` and evidence-key checks; Verifier receives `required_skills`.
 4. Optional "2.x-like" recommended profile built from the old 21 capabilities.
+4b. Role implementations (`03-skills-and-installer.md §4b`), as finally decided in D11: `implements`, `contract` range check, `trust` labels; one example alternative Worker (e.g. TDD Worker) outside core.
 5. One external example pack outside the core (e.g. a tiny TDD pack with a sidecar).
 6. Live: one run with Owner-chosen skills (e.g. Owner's own karpathy-guidelines + ponytail-ultra on the Worker); one run that pauses on a deliberately missing required tool.
 
-**Acceptance:** fresh install → interview → profile → run delivers skills with no manual naming; overlap and conflict reported; missing required tool pauses (not ends); core contains no category agent files.
+**Acceptance:** fresh install → interview → profile → run delivers skills with no manual naming; overlap and conflict reported; missing required tool pauses (not ends); core contains no category agent files; an alternative Worker implementation runs through the same gates and cannot produce an accepted verdict; product text says "delivered/acknowledged", never "applied", unless evidence was checked.
 **Test:** `tests/v3/test_skills.py`, `test_installer.py`, `test_adapters.py`; two live records.
 **Prevents:** forgotten skills; copy-paste between chats; contradictory skill sets; skills baked into core.
 
 ## M5 — Hardening & 3.0.0
 **Tasks**
-1. Strict profile: port mutation probe into `mutation.py`, `strict_pins`.
+1. Opt-in `mutation_probe` (port into `mutation.py`) and opt-in `strict_pins`, independently switchable; `strict` preset turns both on.
 2. Docs: README, `docs/councilflow-3.0.md` contract, support matrix, migration guide (= `08-migration.md`), release notes.
 3. Packaging: Claude Code plugin zip v3.0.0 + checksums; `pipx`-free install path (`cf init` from a cloned repo or zip).
 4. Decide 2.x side-by-side vs superseded (both invocations documented).

@@ -23,3 +23,6 @@ Both plans reviewed `main` @ `e0c142f` on 2026-12-13 and agree on most of it: ke
 - Explicit "skip on a required item needs `--override`" rule so pausing can't be bypassed by habit.
 - Branch/PR rule for the executing agent (never push to `main`).
 - M0 fixes for the two Linux failure groups actually observed (zip bytes, ADHD capability).
+
+## Revised after GPT's review (Revision 2)
+Rows 1 and 7 above are superseded in detail: the "strict profile" is now only a preset over two independent switches, `mutation_probe` and `strict_pins`, and the Verifier's meaningfulness assessment became a `cf`-validated completion requirement. The merged plan had also dropped 2.x's start snapshot from the scope gate; it is restored. See `11-review-response.md`.

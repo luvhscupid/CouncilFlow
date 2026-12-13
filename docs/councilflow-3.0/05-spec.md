@@ -8,11 +8,12 @@ Normative for the 3.0 implementation once the Owner approves M1. Names may be ad
 councilflow/                    # 3.0 core, Python 3.11+ stdlib only
   __init__.py                   # __version__
   cli.py                        # argparse entry: `cf <verb>`
-  state.py                      # run.json, transitions, ledger, checkpoint
+  state.py                      # run.json, transitions, ledger hash chain, checkpoint, atomic write, run lock
+  snapshot.py                   # start-snapshot, start-files, changes-since-start, reset-to-start
   artifacts.py                  # schema validation for every JSON artifact
   gates.py                      # pin, scope, check, verdict, completion
   execcmd.py                    # cross-platform command runner + tree kill
-  mutation.py                   # strict profile only
+  mutation.py                   # only when mutation_probe is on
   skills.py                     # profile load/merge, sidecars, resolution, overlap
   preflight.py                  # profile + host checks, < 2 s
   installer.py                  # cf init interview + non-interactive flags
@@ -29,17 +30,17 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 
 | Verb | Milestone | Effect |
 | :--- | :--- | :--- |
-| `cf start --task <text> --criteria <file> [--max-attempts 3] [--profile minimal\|standard\|strict]` | M1 | Create run dir, pin criteria, snapshot skills, write `host.json`, run preflight → `PLANNING` or `PAUSED` |
+| `cf start --task <text> --criteria <file> [--max-attempts 3] [--profile minimal\|standard\|strict] [--mutation-probe on\|off] [--strict-pins on\|off]` | M1 | Create run dir, take start snapshot, pin criteria, assign categories, snapshot skills, write `host.json`, run preflight → `PLANNING` or `PAUSED`. Refuses a repo with submodules or no git (prints why) |
 | `cf packet <run> --from <file>` | M1 | Validate packet (criteria must equal pin), bind `required_skills`, apply Planner-skip rule → `DISPATCH_WORKER` |
 | `cf save-json <run> --kind report\|verdict\|plan\|slices --from <file>` | M1 | Validate and store a role output under its attempt name; invalid → `rejected/` |
 | `cf check <run>` | M1 | Run criterion commands on the real tree → `check-aN.json` |
-| `cf mutate <run>` | M5 | Strict profile: mutation probe → `mutation-aN.json` |
+| `cf mutate <run>` | M5 | When `mutation_probe` is on: mutation probe → `mutation-aN.json` |
 | `cf dispatch <run>` | M1 | Create nonce + file hashes → `dispatch-aN.json`, `DISPATCH_VERIFIER` |
 | `cf next <run>` | M1 | Pointer-only status: `{state, attempt, next_action, paths[]}` |
 | `cf retry <run>` | M1 | After FAIL, new attempt with `prior_failure` pointer; refuses at limit |
 | `cf end <run> --outcome verified\|escalated\|abandoned` | M1 | `verified` only if all completion conditions hold (§4) |
-| `cf pause <run> --reason <t> [--item <id>] [--offer <fix>]` | M3 | → `PAUSED`, record options |
-| `cf resume <run> [--decision retry\|skip\|abort]` | M3 | Restore and print next action |
+| `cf pause <run> --reason <t> [--item <id>] [--offer <fix>] [--interrupted worker\|verifier]` | M3 | → `PAUSED`, record options; with `--interrupted`, record the in-flight role and `tree_state_id` |
+| `cf resume <run> [--decision retry\|skip\|abort] [--reset] [--override] [--extra-attempt] [--side-effects done\|not-done\|unknown] [--break-lock]` | M3 | Restore and print next action. `--override` required to skip a `required` item; `--reset` restores changed paths to start-snapshot content; `--side-effects` required when an interrupted packet step had `side_effect: true` |
 | `cf preflight [<run>]` | M3 | Run checks; inside a run, may pause it |
 | `cf status [<run>]` | M1 | Human-readable summary (Lead may relay to Owner) |
 | `cf init [--host h …] [--scope global\|repo] [--non-interactive --yes]` | M4 | Installer |
@@ -54,18 +55,33 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
  "max_attempts":3,"profile":"standard","sha256":"<of canonical criteria+max_attempts>"}
 ```
 
+**`start-snapshot.json`**
+```json
+{"schema":"cf3-start-snapshot-1","root":"/abs/repo","head":"<sha or null for unborn>",
+ "files":{"src/api.py":"<sha256 of content at start>","notes.txt":"<sha256>","old.py":null},
+ "ignored":["node_modules/","dist/"],"start_files_kept":["<sha256>",…],"taken_at":"…"}
+```
+`files` lists every path that differed from HEAD at start — tracked-modified, staged, untracked (value = content hash) or deleted (value = `null`). Any path not listed equalled HEAD. Ignored paths are recorded by name only (directories collapsed). Uses `git status --porcelain=v2 -z --untracked-files=all` + `git ls-files -o -i --exclude-standard --directory -z`.
+
+**Changes since start** (used by the scope gate, `retry --reset` and `partial_state`): a path is changed if its current content hash ≠ its start value (start value = listed hash, or HEAD content if unlisted). A file that was already dirty at start and is untouched is therefore *not* the Worker's change; a Worker edit to an already-dirty file *is* (its hash moved).
+
 **`run.json`**
 ```json
 {"schema":"cf3-run-1","run_id":"…","status":"RUNNING|PAUSED|VERIFIED|ESCALATED|ABANDONED",
  "state":"PREFLIGHT|PLANNING|DISPATCH_WORKER|CHECK|DISPATCH_VERIFIER|…","attempt":1,
- "pause":{"reason":"…","item":"…","offer":"…","options":["retry","skip","abort"]},
- "active_slice":null,"gaps":[],"updated_at":"…"}
+ "pause":{"reason":"…","item":"…","offer":"…","options":["retry","skip","abort"],
+          "interrupted":{"role":"worker","attempt":2,"tree_state_id":"…"}},
+ "attempts":[{"n":1,"result":"FAIL"},{"n":2,"result":"interrupted"}],
+ "settings":{"mutation_probe":false,"strict_pins":false},
+ "active_slice":null,"gaps":[],"overrides":[],"ledger_head":"<sha256 of last ledger entry>","updated_at":"…"}
 ```
 
 **`packet-aN.json`**
 ```json
 {"schema":"cf3-packet-1","attempt":1,"objective":"…","writes":["src/x.py","tests/test_x.py"],
- "criteria_sha256":"<must equal baseline>","instructions":"…","prior_failure":null,
+ "criteria_sha256":"<must equal baseline>","instructions":"…","prior_failure":null,"partial_state":null,
+ "categories":[{"id":"frontend","source":"cf|planner|lead","reason":"…"}],
+ "steps":[{"id":"S1","text":"…","side_effect":false}],
  "required_skills":[{"id":"karpathy-guidelines","path":"…/SKILL.md","delivery":"preload|path|inline","required":true}],
  "planner":"used|skipped"}
 ```
@@ -76,7 +92,13 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 
 **`dispatch-aN.json`** — `{nonce, attempt, file_hashes:{path:sha256}, criteria_sha256, created_at}`.
 
-**`verdict-aN.json`** — `{nonce, attempt, outcome:"PASS|FAIL", criteria:[{id, result:"pass|fail", basis}], command_meaningfulness:[{id, ok, note}], skill_notes:[…], evidence:{…}}`.
+**`verdict-aN.json`** — `{nonce, attempt, outcome:"PASS|FAIL", criteria:[{id, result:"pass|fail", basis}], command_meaningfulness:[{id, meaningful:true|false, would_fail_without_change:"yes|no|unclear", basis, evidence_refs:[…]}], skill_notes:[…], evidence:{…}}`.
+
+`command_meaningfulness` rules (enforced by `cf save-json` and again at `end`):
+- exactly one entry per criterion that has a `command` — no missing ids, no duplicates, no ids that aren't in the baseline;
+- `basis` non-empty and `evidence_refs` non-empty, each ref pointing at an existing artifact or repo path (e.g. `check-a2.json#AC1`, `tests/test_x.py`);
+- `outcome: PASS` is refused if any entry has `meaningful: false` or `would_fail_without_change: "no"`; `"unclear"` is allowed only when `mutation_probe` is on and `mutation-aN.json` shows the command discriminates.
+`cf` checks presence, consistency and references; whether the reasoning is *good* stays the Verifier's judgement — `cf` cannot grade it.
 
 **`checkpoint.md`** — fixed sections: Task · Status/attempt · Last 3 events · Open issue · Next action · Key paths. Hard cap 2048 bytes; older events are dropped, never summarized by a model.
 
@@ -85,15 +107,34 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 1. Packet `criteria_sha256` ≠ baseline → refused.
 2. Verdict nonce ≠ dispatch nonce, or files changed since dispatch (hash mismatch) → refused, moved to `rejected/`.
 3. A FAIL verdict sets `locked_outcome: FAIL` for that attempt; a second verdict for the same attempt is refused.
-4. `end --outcome verified` requires: valid report; scope gate clean; every command criterion green in `check`; valid PASS verdict for the current attempt; every `required` skill acknowledged; every declared evidence key present; strict profile → mutation discriminates; Planner-skip still valid.
-5. Retry at `attempt == max_attempts` → refused; only `end --outcome escalated` allowed.
-6. Any write to a `cf`-owned file (`run.json`, `baseline.json`, `ledger.jsonl`, `dispatch-*`) not made by `cf` is detected by hash in the ledger and makes the run invalid (tamper-evident, not tamper-proof — D-10).
+4. `end --outcome verified` requires **all** of:
+   - a valid report for the current attempt;
+   - scope gate clean against **changes since `start-snapshot.json`** (not against HEAD);
+   - every command criterion green in `check`;
+   - a valid PASS verdict for the current attempt, whose `command_meaningfulness` covers every command criterion exactly once, references existing evidence, and marks none meaningless (§3 rules);
+   - every `required` skill acknowledged in `skills_read`;
+   - every evidence key declared by a **required** skill present (and, for file keys, the file exists and its hash is recorded); optional-skill keys only produce recorded gaps;
+   - `mutation_probe` on → mutation shows each command discriminates;
+   - Planner-skip still valid;
+   - ledger hash chain intact (§5).
+5. Retry at `attempt == max_attempts` → refused; only `end --outcome escalated` allowed (unless `resume --extra-attempt` raised the limit, which is recorded).
+6. A file already dirty at start and not touched by the Worker is never counted as the Worker's change; a Worker edit to that file is.
 7. `PAUSED` preserves attempt, packet and evidence byte-for-byte; `resume --decision skip` on a `required` item is refused without `--override`.
-8. `cf next` output never exceeds 1 KB and never includes file contents.
-9. `checkpoint.md` ≤ 2048 bytes for any run size.
-10. The test suite needs no network, no host, no third-party skill, and passes on Windows, Linux and macOS.
+8. A completed attempt is never re-run; an interrupted attempt is closed as `interrupted` and the next attempt uses a fresh Worker; `--reset` restores exactly the start-snapshot content or refuses and lists unrecoverable paths.
+9. Resume after an interrupted step with `side_effect: true` is refused without `--side-effects`; `unknown` forces escalation.
+10. `cf next` output never exceeds 1 KB and never includes file contents.
+11. `checkpoint.md` ≤ 2048 bytes for any run size.
+12. A state-changing verb on a locked run fails with exit 2 and names the lock holder; a crash between temp-write and rename leaves the previous valid file in place.
+13. Artifacts whose `schema` major version is not the one this `cf` supports are refused with a message naming both versions; role implementations whose `contract` range excludes it are refused at `cf start`.
+14. The test suite needs no network, no host, no third-party skill, and passes on Windows, Linux and macOS.
 
-## 5. Cross-platform command execution
+## 5. Tamper evidence (what it is and isn't)
+
+- Every `ledger.jsonl` entry includes `prev` = SHA-256 of the previous entry's bytes and `files` = SHA-256 of each `cf`-owned file it just wrote (`run.json`, `baseline.json`, `start-snapshot.json`, `dispatch-*`, accepted `report-*`/`verdict-*`). `run.json.ledger_head` holds the latest entry hash.
+- Every verb first re-hashes the `cf`-owned files and walks the chain; any mismatch → exit 1, run marked `tampered`, `end verified` impossible. The Owner can inspect and `cf end --outcome abandoned`.
+- **Limits (accepted, D-10):** anything with write access to `.councilflow/` can rewrite the whole chain consistently; there is no secret key. This detects accidental edits, stale copies and a role that hand-edits a state file — not a deliberate attacker with filesystem access. Docs must say so in these words.
+
+## 6. Cross-platform command execution
 
 - Criterion commands run through the platform shell (`cmd.exe` on Windows, `/bin/sh` elsewhere); docs recommend project test runners or `python3`-free forms (`pytest`, `npm test`).
 - Timeouts kill the whole tree: POSIX `start_new_session=True` + `killpg`, then a sweep of recorded descendant PIDs; Windows job object or `taskkill /T /F`.
