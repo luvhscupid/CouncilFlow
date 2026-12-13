@@ -10,6 +10,7 @@ from unittest import mock
 
 from helpers import RepoCase
 
+import councilflow
 from councilflow.adapters import ADAPTERS
 
 
@@ -59,7 +60,7 @@ class ClaudeCodeAdapterTests(RepoCase):
         argv = ["cmd", "/c", str(cmd / "cf.cmd"), "--version"] if os.name == "nt" else ["sh", str(cmd / "cf"), "--version"]
         r = subprocess.run(argv, capture_output=True, text=True, env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("2.", r.stdout)
+        self.assertEqual(r.stdout.strip(), councilflow.__version__)
 
     def test_start_records_host_capabilities_from_the_shim(self):
         with mock.patch.dict(os.environ, {"CF_HOST": "claude-code"}):

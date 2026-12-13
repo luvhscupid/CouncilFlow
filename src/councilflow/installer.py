@@ -22,28 +22,13 @@ WORK = {  # interview question 2 -> which discovered skills are suggested for wh
     "docs": {"worker": ("antislop-copywriting",)},
     "other": {},
 }
-TWO_X = Path(__file__).resolve().parents[2] / "plugins" / "councilflow" / "skills" / "flow" / "capabilities.json"
+# Derived once from the archived 2.x capabilities.json (lib/archive/v2/); vendored so zip installs have it.
+TWO_X = Path(__file__).resolve().parent / "presets" / "2x.json"
 
 
 def two_x_profile() -> dict:
     """The optional "2.x-like" profile from the old capability list: every entry optional, frontend ones conditional."""
-    roles = {r: {"skills": [], "mcps": [], "conditional": []} for r in sk.ROLES}
-    try:
-        caps = json.loads(TWO_X.read_text(encoding="utf-8"))["capabilities"]
-    except (OSError, ValueError, KeyError):
-        caps = []
-    for c in caps:
-        for role in c.get("roles", []):
-            if role not in roles:
-                continue
-            if c.get("type") == "infrastructure":
-                roles[role]["mcps"].append(c["id"])
-            elif c.get("kind") == "skill":
-                if c.get("categories") == ["frontend"]:
-                    roles[role]["conditional"].append({"when_category": "frontend", "skills": [c["id"]]})
-                else:
-                    roles[role]["skills"].append(c["id"])
-    return {"schema": sk.PROFILE_SCHEMA, "profile": "standard", "roles": roles, "skipped_recommendations": []}
+    return json.loads(TWO_X.read_text(encoding="utf-8"))
 
 
 def _ask(question: str, default: str, choices=None, interactive=True) -> str:
