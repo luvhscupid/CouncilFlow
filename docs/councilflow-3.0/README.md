@@ -6,6 +6,7 @@
 **Revision 2 (2026-12-13):** corrections from GPT's independent review (verbatim in `sources/gpt-review/`), mapped finding-by-finding in `11-review-response.md`.
 **Revision 3 (2026-12-13):** GPT's second-round findings on revision 2 (index/HEAD scope boundary, full artifact integrity inventory, override semantics, README wording, D11 recording) — `11-review-response.md` §Round 2.
 **Revision 4 (2026-12-13):** GPT round 3 — index restore on reset, refs boundary, write-ahead ledger commit protocol, role-implementation loading, separate `skill_verification`, category timing. **Plan frozen** pending Owner decisions; next review is against implementation and tests (`11-review-response.md` §Round 3).
+**Revision 5 (2026-12-13):** Owner additions OD-1 (Lead skills, `FINALIZE`) and OD-2 (clean layout) — `12-owner-additions.md`.
 
 ---
 
@@ -33,6 +34,7 @@ CouncilFlow controls the guarantees, not the methods: integrity is core-owned, i
 | `09-handoff.md` | Milestone-by-milestone instructions for the executing coding agent |
 | `10-merge-notes.md` | Where Grok and Gemini disagreed and how each conflict was resolved |
 | `11-review-response.md` | GPT's review findings and the exact change made for each |
+| `12-owner-additions.md` | Owner additions: Lead skills + `FINALIZE` stage (OD-1), clean folder layout (OD-2) |
 | `sources/` | The two original plans, unedited |
 
 ## Decisions the Owner makes before M1
@@ -51,6 +53,7 @@ Full table with options in `07-risks-and-decisions.md`. Short form:
 | D8 | Where 3.0 code lives | New `councilflow/` package on a `v3` line; tag `v2-final` first; 2.x untouched |
 | D9 | Dashboard | Out of core; optional read-only viewer later |
 | D10 | Live-run budget for M2/M5/M6 acceptance | Approve a small fixed budget up front (≈5–8 real runs total) |
+| D12 | Release package location | GitHub Release asset instead of a committed zip |
 | D11 | Extension model for replaceable role implementations (needed before M4) | Thin model in `03 §4b`, implementing existing direction ED1–ED5 (`07`); Owner confirms in one line |
 
 ## Versioning

@@ -19,7 +19,7 @@ Self-contained. Execute **one milestone at a time** from `06-roadmap.md`, using 
 
 **M0** — fix `python` → `sys.executable` in tests · make zip-reproducibility test robust · ADHD tests skip when capability absent · CI matrix ubuntu/macos/windows for offline tests · ADR-002 with Owner decisions · tag `v2-final` (Owner approval) · write `reports/3.0/m0-acceptance.md`.
 
-**M1** — scaffold `councilflow/` + `tests/v3/` · port start snapshot + changes-since-start · port pin/nonce/locked-FAIL/scope/check/attempt limit · meaningfulness validation in `save-json` and `end` · atomic writes, run lock, ledger hash chain · verbs start, packet, save-json, check, dispatch, next, retry, end, status · 4 templates + `cf-criteria-discipline` · port red-team cases · `python3 -m unittest discover -s tests/v3 -v` green on matrix · `m1-acceptance.md`.
+**M1** — scaffold `councilflow/` + `src/tests/` · port start snapshot + changes-since-start · port pin/nonce/locked-FAIL/scope/check/attempt limit · meaningfulness validation in `save-json` and `end` · atomic writes, run lock, ledger hash chain · verbs start, packet, save-json, check, dispatch, next, retry, end, status · 4 templates + `cf-criteria-discipline` · port red-team cases · `python3 -m unittest discover -s src/tests -v` green on matrix · `m1-acceptance.md`.
 
 **M2** — adapter base + `claude_code` + shim · Lead `SKILL.md` driving `cf` · role agents with per-role `model:` · 2 live runs on a throwaway repo (pass; fail→retry) · sanitized records · `m2-acceptance.md`.
 

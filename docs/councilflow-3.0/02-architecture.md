@@ -65,11 +65,11 @@ A different Worker implementation, a new skill or a new host must never require 
                                      VERIFIED            (Owner abort anywhere ─► ABANDONED)
 ```
 
-Terminal: `VERIFIED`, `ESCALATED`, `ABANDONED`. `PAUSED` is not terminal and preserves the attempt number and all evidence.
+After `VERIFIED` the run enters `FINALIZE` (Lead re-indexes the project and runs the architecture review in report-only mode — `12-owner-additions.md` OD-1), then `CLOSED`. Terminal: `CLOSED` (verified), `ESCALATED`, `ABANDONED`. `PAUSED` is not terminal and preserves the attempt number and all evidence.
 
 ## 3. Run directory
 
-`.councilflow/v3/<run-id>/` — a new root so 2.x runs (`v2/`) are never mixed or silently revalidated. Exact schemas in `05-spec.md`.
+`.councilflow/lib/runs/NNN_YYYY-MM-DD_HHMM_<slug>/` with one sub-folder per role (`cf/`, `lead/`, `planner/`, `worker/`, `verifier/`) — layout and naming in `12-owner-additions.md` OD-2. A new root, so 2.x runs (`.councilflow/v2/`) are never mixed or silently revalidated. The table below uses **logical names** (`packet-aN.json` …); their physical paths follow the OD-2 mapping (`packet-aN` → `lead/PACKET-N.json`, `report-aN` → `worker/REPORT-N.json`, `verdict-aN` → `verifier/VERDICT-N.json`, `check/dispatch/mutation-aN` and the start/host/skills snapshots → `cf/…`). Exact schemas in `05-spec.md`.
 
 | File | Written by | Purpose |
 | :--- | :--- | :--- |

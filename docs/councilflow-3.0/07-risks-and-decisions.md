@@ -15,7 +15,7 @@
 | Long-run context rot still happens | Medium (unproven) | High | Pointer-only Lead, fresh roles, checkpoint, model choice per role; no "2 h" claim until M7 records one. |
 | Windows vs POSIX shell differences in criterion commands | High | Medium | Platform-shell runner, tree kill per OS, CI on 3 OSes, examples use test runners. |
 | Tamper by an agent with filesystem access | Inherent | Low (accepted, D-10) | Tamper-evident hashes in ledger, not a sandbox. |
-| 2.x users stranded | Medium | Medium | `v2-final` tag, side-by-side install, `.councilflow/v3/` separate, migration guide. |
+| 2.x users stranded | Medium | Medium | `v2-final` tag, side-by-side install, `.councilflow/lib/` separate from `v2/`, migration guide. |
 | Live-run spend blocks acceptance (as D-14 did) | Medium | Medium | D10: approve a small fixed live budget up front. |
 
 ## 2. Undecided items — evaluation
@@ -42,6 +42,13 @@ Reported by GPT (review round 2) as Owner decisions from earlier CouncilFlow 3.0
 | ED4 | Open core control | Core contract, schemas and gate table are public and documented; gates are fixed by core, not by extensions — `02 §5`, `05` |
 | ED5 | Multi-host ecosystem | Portable core + thin adapters; host claimed only with live evidence — `04` |
 
+### Owner decisions added 2026-12-13 (stated by the Owner, `12-owner-additions.md`)
+
+| ID | Decision | Status |
+| :--- | :--- | :--- |
+| OD-1 | Lead always has skills; `FINALIZE` stage re-indexes the project and runs `improve-codebase-architecture` + `codebase-design` (report-only) | Decided by Owner |
+| OD-2 | Clean layout: root = `tools/ lib/ src/ bin/ README.md LICENSE`; council writes to dated, numbered, per-role folders under `lib/`; junk goes to `bin/` | Decided by Owner |
+
 ## 4. Owner decision log
 
 | ID | Question | Options | Recommendation | Owner decision | Date |
@@ -56,4 +63,5 @@ Reported by GPT (review round 2) as Owner decisions from earlier CouncilFlow 3.0
 | D8 | Code location | In-place / new `councilflow/` package | New package, `v2-final` tag first | | |
 | D9 | Dashboard | In core / optional viewer / drop | Optional read-only viewer (M8) | | |
 | D10 | Live budget | None / small fixed / open | Small fixed (≈5–8 runs through M5) | | |
+| D12 | Where the release package lives | GitHub Release asset / `src/dist/` in repo | Release asset (no committed zip; fixes the zip-bytes test failure class) | | |
 | D11 | Extension model form for ED1–ED5: replaceable role implementations, compatibility contract, trust labels (`03 §4b`) | Thin model in `03 §4b` / heavier trust model / none in 3.0 | Thin model; no signing/sandboxing in 3.0 | | |

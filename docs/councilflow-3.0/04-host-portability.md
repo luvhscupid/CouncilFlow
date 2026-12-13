@@ -53,7 +53,7 @@ class Adapter:
 
 ### The `cf` shim
 
-`cf init` writes `~/.councilflow/bin/cf` (POSIX sh) and `cf.cmd` (Windows) that call the interpreter it resolved (`sys.executable` at install time; fallback `python3` → `python` → `py -3`). Every generated file calls the shim.
+`cf init` writes `~/.councilflow/cmd/cf` (POSIX sh) and `cf.cmd` (Windows) that call the interpreter it resolved (`sys.executable` at install time; fallback `python3` → `python` → `py -3`). Every generated file calls the shim.
 
 ## 4. Rules for claiming a host
 

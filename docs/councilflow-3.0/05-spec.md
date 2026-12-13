@@ -4,8 +4,10 @@ Normative for the 3.0 implementation once the Owner approves M1. Names may be ad
 
 ## 1. Package layout
 
+Repo root target per `12-owner-additions.md` OD-2: `src/ tools/ lib/ bin/ README.md LICENSE`. Core package:
+
 ```text
-councilflow/                    # 3.0 core, Python 3.11+ stdlib only
+src/councilflow/                # 3.0 core, Python 3.11+ stdlib only
   __init__.py                   # __version__
   cli.py                        # argparse entry: `cf <verb>`
   state.py                      # run.json, transitions, ledger hash chain, checkpoint, atomic write, run lock
@@ -20,7 +22,7 @@ councilflow/                    # 3.0 core, Python 3.11+ stdlib only
   adapters/{base,claude_code,codex,agentskills}.py
   templates/{lead.SKILL.md,planner.md,worker.md,verifier.md}
   builtin_skills/cf-criteria-discipline/SKILL.md
-tests/v3/                       # all 3.0 tests; never imports plugins/councilflow
+src/tests/                       # all 3.0 tests; never imports plugins/councilflow
 plugins/councilflow/            # 2.x, untouched
 ```
 
@@ -43,6 +45,8 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 | `cf resume <run> [--decision retry\|skip\|abort] [--reset] [--override] [--extra-attempt] [--side-effects done\|not-done\|unknown] [--break-lock]` | M3 | Restore and print next action. `--override` required to skip a `required` item; `--reset` restores changed paths to start-snapshot content; `--side-effects` required when an interrupted packet step had `side_effect: true` |
 | `cf preflight [<run>]` | M3 | Run checks; inside a run, may pause it |
 | `cf status [<run>]` | M1 | Human-readable summary (Lead may relay to Owner) |
+| `cf finalize <run> [--skip]` | M4 | After `verified`: Lead re-index + report-only architecture review → `lead/ARCH-REVIEW-N.md`, proposals to `lib/backlog.md`; rejected if any code changed vs the verified dispatch hashes; gaps recorded, never un-verifies (OD-1) |
+| `cf trash <run>` · `cf empty-bin` · `cf tidy` | M5 | Move a closed run to `bin/`; delete `bin/`; propose moving stray files and old abandoned runs to `bin/` (asks first) (OD-2) |
 | `cf init [--host h …] [--scope global\|repo] [--non-interactive --yes]` | M4 | Installer |
 | `cf doctor` | M4 | Install health, < 2 s |
 | `cf skills list\|explain <id>` | M4 | Show resolved skills per role and why |
@@ -117,7 +121,7 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 
 **`checkpoint.md`** — fixed sections: Task · Status/attempt · Last 3 events · Open issue · Next action · Key paths. Hard cap 2048 bytes; older events are dropped, never summarized by a model.
 
-## 4. Invariants (each is a test in `tests/v3/`)
+## 4. Invariants (each is a test in `src/tests/`)
 
 1. Packet `criteria_sha256` ≠ baseline → refused.
 2. Verdict nonce ≠ dispatch nonce, or files changed since dispatch (hash mismatch) → refused, moved to `rejected/`.
@@ -188,7 +192,7 @@ Atomic rename protects one file; a transition changes several (`run.json` plus n
   - any target matching neither → run `tampered`.
 - no `prepare` and `*.pending` present → crash before step 3: delete them (**roll back**, nothing was authorized).
 
-**Test hook:** `CF_CRASH_AT=<point>` (test builds only, ignored unless `CF_TEST=1`) raises `SystemExit` at each named boundary in steps 2–5; `tests/v3/test_crash_consistency.py` runs every verb × every point and asserts invariant 12b.
+**Test hook:** `CF_CRASH_AT=<point>` (test builds only, ignored unless `CF_TEST=1`) raises `SystemExit` at each named boundary in steps 2–5; `src/tests/test_crash_consistency.py` runs every verb × every point and asserts invariant 12b.
 - Every verb first re-hashes the `cf`-owned files and walks the chain; any mismatch → exit 1, run marked `tampered`, `end verified` impossible. The Owner can inspect and `cf end --outcome abandoned`.
 - **Limits (accepted, D-10):** anything with write access to `.councilflow/` can rewrite the whole chain consistently; there is no secret key. This detects accidental edits, stale copies and a role that hand-edits a state file — not a deliberate attacker with filesystem access. Docs must say so in these words.
 

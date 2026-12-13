@@ -10,7 +10,7 @@
 
 The core ships **zero** third-party skills. It ships one tiny built-in reference skill, `cf-criteria-discipline` (how to write command criteria and report honestly), so a fresh install can complete a trivial task.
 
-Skills are never new roles. They decorate Planner, Worker and/or Verifier (and the Lead, for `context` plugins).
+Skills are never new roles. They decorate Planner, Worker, Verifier **and the Lead**. The Lead always has a skill slot; the recommended default profile pre-fills it with `codebase-memory`, `codebase-design` and `improve-codebase-architecture` for the `FINALIZE` stage (`12-owner-additions.md` OD-1). They remain user-owned profile entries, not core capabilities.
 
 ## 2. Two files, two jobs
 
