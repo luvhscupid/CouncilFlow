@@ -145,7 +145,7 @@ Canonical Worker contract  (input: packet-aN.json · output: report-aN.json · a
 - **Compatibility contract:** every canonical artifact carries `schema` with a version (`cf3-packet-1`, …). A sidecar declares `"contract": ">=1,<2"`; `cf start` refuses an implementation whose range doesn't include the current contract version and says which version it needs.
 - **Trust modes** (sidecar `"trust"`, default `community`): `builtin` (ships with core), `owner` (the Owner's own), `community`. In 3.0 the mode only affects what `cf init` warns about and how the summary labels the run; it never grants extra authority. Anything heavier (signing, sandboxing) is out of scope until there is a real third-party ecosystem.
 
-Open (D11): GPT's review refers to earlier Owner decisions — shared orchestration ownership, hybrid role replacement, hybrid compatibility boundaries, open core control, multi-host ecosystem. These are not recorded in the repo or in this plan's sources. The design above is consistent with "swappable per-role skins" (Owner, Dec 7); the Owner confirms or corrects before M4.
+This model implements the existing direction ED1–ED5 recorded in `07-risks-and-decisions.md` (hybrid role replacement: replace the **methodology**, never the **authority**). D11 only asks the Owner to confirm the thin form before M4. **A custom implementation of one role can never act as another role in the same run — in particular a Worker implementation can never be the Verifier.**
 
 ## 5. Failure modes prevented
 

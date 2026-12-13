@@ -4,14 +4,15 @@
 **Baseline:** `main` @ `e0c142f` (2.2.0), reviewed 2026-12-13.
 **Sources merged:** two independent plans, one from Grok and one from Gemini, kept verbatim in `sources/grok/` and `sources/gemini/`. Where they disagreed, the ruling and reasoning are in `10-merge-notes.md`.
 **Revision 2 (2026-12-13):** corrections from GPT's independent review (verbatim in `sources/gpt-review/`), mapped finding-by-finding in `11-review-response.md`.
+**Revision 3 (2026-12-13):** GPT's second-round findings on revision 2 (index/HEAD scope boundary, full artifact integrity inventory, override semantics, README wording, D11 recording) — `11-review-response.md` §Round 2.
 
 ---
 
 ## One-paragraph summary
 
-CouncilFlow 3.0 keeps the four roles (Lead, Planner, Worker, Verifier) and the rule that only the Lead talks to the Owner, but turns the *council* into a small, boring, host-portable state machine (`cf`, Python stdlib only). Everything clever moves out of the core: the 21 hardcoded capabilities, the 20 generated category agents, the mandatory Headroom gate and the bundled dashboard all leave the default path. Users bring their own skills; a short installer interview (`cf init`) discovers them, flags overlaps, and writes a `skills-profile.json` that the workflow then **delivers and checks on every run** so no agent has to remember to use a skill. A missing tool pauses the run with a fix offer instead of ending it, and long runs survive through on-disk checkpoints and `cf resume`, not through a bigger Lead context. Portability is "portable core + thin generated adapters per host": Claude Code first, Codex second, other hosts only once each has a recorded live run.
+CouncilFlow 3.0 keeps the four roles (Lead, Planner, Worker, Verifier) and the rule that only the Lead talks to the Owner, but turns the *council* into a small, boring, host-portable state machine (`cf`, Python stdlib only). Everything clever moves out of the core: the 21 hardcoded capabilities, the 20 generated category agents, the mandatory Headroom gate and the bundled dashboard all leave the default path. Users bring their own skills; a short installer interview (`cf init`) discovers them, flags overlaps, and writes a `skills-profile.json`. On every run the workflow **delivers** those skills, requires them to be **acknowledged**, and **checks** any evidence they declare, so no agent has to remember to use a skill. A missing tool pauses the run with a fix offer instead of ending it, and long runs survive through on-disk checkpoints and `cf resume`, not through a bigger Lead context. Portability is "portable core + thin generated adapters per host": Claude Code first, Codex second, other hosts only once each has a recorded live run.
 
-The council is boring. The skills plugged into it are not — they are there for a reason, and the workflow's job is to make sure they actually get used.
+The council is boring. The skills plugged into it are not — they are there for a reason, and the workflow's job is to make sure selected skills are delivered and acknowledged, and that their declared evidence requirements are checked.
 
 CouncilFlow controls the guarantees, not the methods: integrity is core-owned, intelligence (role implementations, skills, models) is replaceable, host integration is adapter-owned (`02-architecture.md`, principle 11).
 
@@ -49,7 +50,7 @@ Full table with options in `07-risks-and-decisions.md`. Short form:
 | D8 | Where 3.0 code lives | New `councilflow/` package on a `v3` line; tag `v2-final` first; 2.x untouched |
 | D9 | Dashboard | Out of core; optional read-only viewer later |
 | D10 | Live-run budget for M2/M5/M6 acceptance | Approve a small fixed budget up front (≈5–8 real runs total) |
-| D11 | Extension model for replaceable role implementations (needed before M4) | Thin model in `03 §4b`; Owner confirms the earlier decisions GPT cites |
+| D11 | Extension model for replaceable role implementations (needed before M4) | Thin model in `03 §4b`, implementing existing direction ED1–ED5 (`07`); Owner confirms in one line |
 
 ## Versioning
 

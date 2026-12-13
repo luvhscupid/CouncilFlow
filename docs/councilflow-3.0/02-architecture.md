@@ -75,7 +75,7 @@ Terminal: `VERIFIED`, `ESCALATED`, `ABANDONED`. `PAUSED` is not terminal and pre
 | :--- | :--- | :--- |
 | `run.json` | `cf` only | Status, attempt, current step, pause reason/options, active slice |
 | `baseline.json` | `cf start` | Pinned criteria + `max_attempts` + SHA-256 |
-| `start-snapshot.json` | `cf start` | Repo state before any role ran: root, HEAD, every file already differing from HEAD (tracked-modified, staged, untracked) with its hash, ignored paths by name |
+| `start-snapshot.json` | `cf start` | Repo state before any role ran: root, HEAD, branch, index fingerprint + differing index entries, every file already differing from HEAD (tracked-modified, staged, untracked) with its hash, ignored paths by name. Scope boundary in `05-spec.md §3` |
 | `start-files/` | `cf start` | Content of the already-dirty files, named by hash (size-capped), so the Owner's own uncommitted work can be told apart and, if ever needed, restored |
 | `skills-snapshot.json` | `cf start` | Frozen copy of the resolved skill profile for this run |
 | `host.json` | `cf start` | Host capability descriptor from the adapter (what this host can do) |
@@ -123,7 +123,13 @@ An interrupted attempt **counts** toward `max_attempts` (it consumed a Worker), 
 
 **External side effects** (deploys, API calls, migrations, emails) cannot be undone by `cf`. Packets mark such steps `side_effect: true`; the report must say whether each one ran. If a role is interrupted after a side-effecting step might have started, resume is refused until the Owner states what actually happened (`--side-effects done|not-done|unknown`); `unknown` escalates instead of retrying.
 
-**Skipping a required item** needs `cf resume --decision skip --override`; the override is recorded and shown in the final summary. Without `--override` the skip is refused.
+**Skipping a required item** needs `cf resume --decision skip --override`; without `--override` the skip is refused. What an override authorizes, exactly:
+- the original profile and `skills-snapshot.json` stay **unchanged** — the run never rewrites its own configuration;
+- `run.json.overrides` records `{item, kind: skill|tool|mcp, status: "skipped_with_owner_override", reason, at, attempt}`;
+- **only that item's** requirements are waived — its acknowledgement, its evidence keys, its tool presence. Nothing else is;
+- **never waivable:** criteria pin, start snapshot and scope gate, command checks, independent Verifier PASS with meaningfulness assessment, nonce, attempt limit, ledger integrity;
+- the final summary and `cf status` lead with a **"Degraded guarantees"** list naming each override and what it removed (e.g. "browser-verification skipped: no rendered-UI evidence checked").
+An override is per run; the next run starts from the unchanged profile.
 
 ## 5. Gate table (anti-bloat rule)
 

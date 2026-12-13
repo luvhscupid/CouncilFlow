@@ -30,7 +30,19 @@
 
 **Python 3.11+ on user machines.** Already the 2.x baseline, zero dependencies. → Keep; reconsider a single binary only if a real user is blocked.
 
-## 3. Owner decision log
+## 3. Existing direction carried into 3.0
+
+Reported by GPT (review round 2) as Owner decisions from earlier CouncilFlow 3.0 discussions held in GPT sessions; they are not yet written anywhere in this repo. Recorded here as **existing direction**, not reopened as new questions. Status: *carried forward — Owner confirmation pending* (a one-line "unchanged" closes it).
+
+| ID | Existing direction | Where 3.0 implements it |
+| :--- | :--- | :--- |
+| ED1 | Shared orchestration ownership | Core owns integrity (Layer 1); users/community own role implementations and skills (Layer 2) — `02` principle 11 |
+| ED2 | Hybrid role replacement | Canonical role contracts + replaceable implementations; methodology replaceable, authority not — `03 §4b` |
+| ED3 | Hybrid compatibility boundaries | Versioned canonical schemas + `contract` ranges on implementations — `03 §4b`, `05` invariant 13 |
+| ED4 | Open core control | Core contract, schemas and gate table are public and documented; gates are fixed by core, not by extensions — `02 §5`, `05` |
+| ED5 | Multi-host ecosystem | Portable core + thin adapters; host claimed only with live evidence — `04` |
+
+## 4. Owner decision log
 
 | ID | Question | Options | Recommendation | Owner decision | Date |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -44,4 +56,4 @@
 | D8 | Code location | In-place / new `councilflow/` package | New package, `v2-final` tag first | | |
 | D9 | Dashboard | In core / optional viewer / drop | Optional read-only viewer (M8) | | |
 | D10 | Live budget | None / small fixed / open | Small fixed (≈5–8 runs through M5) | | |
-| D11 | Extension model: replaceable role implementations, compatibility contract, trust labels (`03 §4b`); confirm or correct the five earlier decisions GPT's review cites (shared orchestration ownership, hybrid role replacement, hybrid compatibility boundaries, open core control, multi-host ecosystem) | Thin model in `03 §4b` / heavier trust model / none in 3.0 | Thin model; no signing/sandboxing in 3.0 | | |
+| D11 | Extension model form for ED1–ED5: replaceable role implementations, compatibility contract, trust labels (`03 §4b`) | Thin model in `03 §4b` / heavier trust model / none in 3.0 | Thin model; no signing/sandboxing in 3.0 | | |

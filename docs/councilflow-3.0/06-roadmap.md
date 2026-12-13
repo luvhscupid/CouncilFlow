@@ -4,7 +4,7 @@ Rules: working foundation → test → verify → add. A milestone starts only w
 
 | ID | Name | Release | Depends on | Decisions needed |
 | :--- | :--- | :--- | :--- | :--- |
-| M0 | Baseline & decisions | 2.2.x | — | D1–D10 recorded |
+| M0 | Baseline & decisions | 2.2.x | — | D1–D11 + ED1–ED5 recorded |
 | M1 | Boring core skeleton (offline) | 2.6 | M0 | D2, D8 |
 | M2 | Claude Code adapter + first live run | 2.7 | M1 | D10 |
 | M3 | Pause/resume + long-run checkpoints | 2.8 | M2 | D5 |
@@ -20,7 +20,7 @@ Rules: working foundation → test → verify → add. A milestone starts only w
 **Timebox:** M0 establishes a reliable baseline; it is **not** a corrective-audit phase. Only the listed fixes are in scope. Any other 2.x issue found goes to `reports/3.0/open-issues.md` and is not fixed in M0 unless it blocks CI. Target: one short session.
 
 **Tasks**
-1. Owner answers D1–D10 (`07-risks-and-decisions.md`), recorded in `docs/decisions/ADR-002-councilflow-3.0.md`.
+1. Owner answers D1–D11 and confirms ED1–ED5 (`07-risks-and-decisions.md`), recorded in `docs/decisions/ADR-002-councilflow-3.0.md`.
 2. Replace bare `python` in tests with `sys.executable` (`tests/test_flow_integrity.py` and any other hits from `grep -rn '"python ' tests`).
 3. Make the release-zip test tolerant of zlib differences or pin the compressor settings (currently fails on Linux/Py3.13).
 4. Make the ADHD capability tests skip (not fail) when the capability isn't installed, or provide a fixture.

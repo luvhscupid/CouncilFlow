@@ -31,3 +31,19 @@ Boring-core principle, four canonical roles, no nested subagents, portable core 
 
 ## Net effect on the plan
 Two guarantees restored that the merge had weakened (start snapshot, meaningfulness), one recovery contract written, one extension model drafted for Owner decision, several ambiguities removed. No new roles, no new mandatory dependencies, no host or long-run claims added.
+
+---
+
+# Round 2 — GPT's review of revision 2 (`94765b4`)
+
+GPT confirmed P1–P5 addressed and found four new issues in the revised text (verbatim: `sources/gpt-review/GPT-review-round2-2026-12-13.md`). Its status: direction, four roles, portable core approved; M0 may proceed; M1 needs the P0s closed.
+
+| # | Finding | Assessment | Status | Change |
+| :- | :--- | :--- | :--- | :--- |
+| R2-P0a | Snapshot stores content hashes, not Git index state; a Worker could change the index (or ignored paths) without changing tracked content | **Correct.** Also found a related gap while fixing it: "HEAD content if unlisted" didn't say *which* HEAD, so a Worker commit could have moved the baseline | Fixed | Explicit scope-boundary table (05 §3): working tree, **index** (`index_sha256` + differing entries → `index_changed`) and **HEAD/branch** (`head_moved`) are in scope; stash/config/hooks and ignored paths (except new sensitive-pattern paths) are documented as out of scope; comparisons use the *start* HEAD; wording rule against claiming complete attribution; invariant 11b |
+| R2-P0b | Ledger doesn't cover packet, check, mutation, skills-snapshot, host, checkpoint | **Correct** | Fixed | Complete artifact inventory with one integrity class per file (05 §5): immutable-after-start, immutable-once-written, immutable-once-accepted, `cf`-mutable, append-only. Files not in the inventory can't influence a transition. `checkpoint.md` deliberately classed as **derived and untrusted** — regenerated from `run.json` + ledger, never used as evidence — rather than hashed, because it is rewritten on every transition and must not carry authority. Invariant 11c |
+| R2-P1 | Override semantics ambiguous; an overridden required skill could still block completion | **Correct** — invariant 4 would have made the run impossible to finish | Fixed | GPT's recommendation adopted as written (02 §4): profile and snapshot immutable, `skipped_with_owner_override` record, waiver limited to that item, explicit never-waivable list, "Degraded guarantees" first in summary; invariant 7b |
+| R2-P1 | README overpromises ("make sure they actually get used") | **Correct** | Fixed | README now says delivered, acknowledged, declared evidence checked |
+| D11 | Record the five earlier decisions as existing direction rather than reopening them | Agreed in form. They are still not written in the repo, so they are recorded as **existing direction ED1–ED5**, mapped to where 3.0 implements each, with a one-line Owner confirmation pending — not as new questions | Fixed | `07 §3`; `03 §4b` now references ED1–ED5 and states that a Worker implementation can never be the Verifier |
+
+GPT's closing recommendation — freeze the M1 contract and make the next review against implementation and tests, not another architecture round — is adopted: after the Owner closes D1–D11, no further plan revisions before M1 except to fix a contradiction found while implementing.

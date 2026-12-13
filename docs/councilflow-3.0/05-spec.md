@@ -57,13 +57,28 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 
 **`start-snapshot.json`**
 ```json
-{"schema":"cf3-start-snapshot-1","root":"/abs/repo","head":"<sha or null for unborn>",
+{"schema":"cf3-start-snapshot-1","root":"/abs/repo","head":"<sha or null for unborn>","branch":"<name or null>",
+ "index_sha256":"<sha256 of `git ls-files -s -z` output>",
+ "index_entries":{"src/auth.py":"100644 <blob> 0"},
  "files":{"src/api.py":"<sha256 of content at start>","notes.txt":"<sha256>","old.py":null},
  "ignored":["node_modules/","dist/"],"start_files_kept":["<sha256>",…],"taken_at":"…"}
 ```
 `files` lists every path that differed from HEAD at start — tracked-modified, staged, untracked (value = content hash) or deleted (value = `null`). Any path not listed equalled HEAD. Ignored paths are recorded by name only (directories collapsed). Uses `git status --porcelain=v2 -z --untracked-files=all` + `git ls-files -o -i --exclude-standard --directory -z`.
 
-**Changes since start** (used by the scope gate, `retry --reset` and `partial_state`): a path is changed if its current content hash ≠ its start value (start value = listed hash, or HEAD content if unlisted). A file that was already dirty at start and is untouched is therefore *not* the Worker's change; a Worker edit to an already-dirty file *is* (its hash moved).
+**Changes since start** (used by the scope gate, `retry --reset` and `partial_state`): a path is changed if its current working-tree content hash ≠ its start value (start value = listed hash, or the content at the **start** HEAD recorded in the snapshot if unlisted — never the current HEAD). A file that was already dirty at start and is untouched is therefore *not* the Worker's change; a Worker edit to an already-dirty file *is* (its hash moved).
+
+**Scope boundary — what the guarantee covers, and what it doesn't:**
+
+| Repository state | In scope? | Rule |
+| :--- | :--- | :--- |
+| Working-tree content of tracked and untracked (non-ignored) files | **Yes** | Compared by content hash as above |
+| Git index (staging area) | **Yes** | `index_entries` holds `mode blob stage` for every path whose index entry differs from the start HEAD; `index_sha256` covers the whole index. At `check` and `end`, a changed `index_sha256` is a scope violation (`index_changed`) listing the differing entries — even if no working-tree byte changed. Roles must not stage; staging is not part of a Worker's job |
+| HEAD, current branch, refs | **Yes** | HEAD or branch different from the snapshot → scope violation (`head_moved`). Roles must not commit, reset, checkout or rebase. Committing verified work is a separate, Owner-requested Lead action **after** `end verified` |
+| Stash, other refs, git config, hooks dir | **No** | Not compared; documented limit |
+| Ignored paths (e.g. `node_modules/`, `dist/`, caches) | **No, except sensitive patterns** | Recorded by name only; edits inside them are **not attributed or enforced**. Exception, as in 2.x: a **new** ignored path matching a sensitive pattern (`.env*`, `*.pem`, `*.key`, `secrets*`, risk-rule paths) is a violation |
+| Files outside the repo root | **No** | Documented limit; packets must not authorize them |
+
+`cf` output, docs and release notes describe this as "scope enforcement for tracked/untracked files, index and HEAD"; they must not claim complete repository-change attribution.
 
 **`run.json`**
 ```json
@@ -120,17 +135,34 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 5. Retry at `attempt == max_attempts` → refused; only `end --outcome escalated` allowed (unless `resume --extra-attempt` raised the limit, which is recorded).
 6. A file already dirty at start and not touched by the Worker is never counted as the Worker's change; a Worker edit to that file is.
 7. `PAUSED` preserves attempt, packet and evidence byte-for-byte; `resume --decision skip` on a `required` item is refused without `--override`.
+7b. After `skip --override`, the waived item is marked `skipped_with_owner_override` in `run.json.overrides`; invariant 4 checks for that item (acknowledgement, evidence keys, tool presence) are waived **for that item only**; every other requirement, including core integrity and independent verification, still applies; the final summary lists each override and the guarantee it removed. `skills-snapshot.json` is not edited.
 8. A completed attempt is never re-run; an interrupted attempt is closed as `interrupted` and the next attempt uses a fresh Worker; `--reset` restores exactly the start-snapshot content or refuses and lists unrecoverable paths.
 9. Resume after an interrupted step with `side_effect: true` is refused without `--side-effects`; `unknown` forces escalation.
 10. `cf next` output never exceeds 1 KB and never includes file contents.
 11. `checkpoint.md` ≤ 2048 bytes for any run size.
+11b. Any change to the index or HEAD relative to `start-snapshot.json` blocks `end verified` (`index_changed` / `head_moved`); edits inside ignored paths do not, except new sensitive-pattern paths.
+11c. Any hashed artifact (§5 inventory) whose bytes change after it was recorded marks the run `tampered`; editing `checkpoint.md` has no effect on any decision.
 12. A state-changing verb on a locked run fails with exit 2 and names the lock holder; a crash between temp-write and rename leaves the previous valid file in place.
 13. Artifacts whose `schema` major version is not the one this `cf` supports are refused with a message naming both versions; role implementations whose `contract` range excludes it are refused at `cf start`.
 14. The test suite needs no network, no host, no third-party skill, and passes on Windows, Linux and macOS.
 
 ## 5. Tamper evidence (what it is and isn't)
 
-- Every `ledger.jsonl` entry includes `prev` = SHA-256 of the previous entry's bytes and `files` = SHA-256 of each `cf`-owned file it just wrote (`run.json`, `baseline.json`, `start-snapshot.json`, `dispatch-*`, accepted `report-*`/`verdict-*`). `run.json.ledger_head` holds the latest entry hash.
+- Every `ledger.jsonl` entry includes `prev` = SHA-256 of the previous entry's bytes and `files` = SHA-256 of each artifact it just created or accepted. `run.json.ledger_head` holds the latest entry hash.
+- **Artifact inventory** — every file in the run directory falls in exactly one class; a file not in this table is ignored by `cf` and can never influence a transition:
+
+| Artifact | Class | Integrity rule |
+| :--- | :--- | :--- |
+| `baseline.json`, `start-snapshot.json`, `start-files/*`, `skills-snapshot.json`, `host.json` | Immutable after `cf start` | Hashed in the `start` entry; re-verified on every verb |
+| `packet-aN.json`, `dispatch-aN.json`, `check-aN.json`, `mutation-aN.json` | Immutable once written by `cf` | Hashed in the entry that wrote them; re-verified on every verb |
+| `report-aN.json`, `verdict-aN.json`, `plan-aN.json`, `slices.json` | Immutable once accepted by `save-json` | Hashed at acceptance; re-verified on every verb |
+| `run.json` | Mutable by `cf` only | Its hash after each write is in that verb's ledger entry; must equal the latest entry |
+| `ledger.jsonl` | Append-only | Hash chain via `prev`; `ledger_head` in `run.json` |
+| `checkpoint.md` | **Derived, untrusted** | Regenerated from `run.json` + ledger on every transition; never read by `cf` as evidence. `cf resume` ignores its contents for decisions and rewrites it. A Lead reading it gets a summary, not authority |
+| `rejected/*` | Audit only | Hashed when moved there; never input to a gate |
+| `.lock` | Operational | Not hashed |
+
+- Every verb first re-hashes every hashed artifact and walks the chain; any mismatch → exit 1, run marked `tampered`, `end verified` impossible. The Owner can inspect and `cf end --outcome abandoned`.
 - Every verb first re-hashes the `cf`-owned files and walks the chain; any mismatch → exit 1, run marked `tampered`, `end verified` impossible. The Owner can inspect and `cf end --outcome abandoned`.
 - **Limits (accepted, D-10):** anything with write access to `.councilflow/` can rewrite the whole chain consistently; there is no secret key. This detects accidental edits, stale copies and a role that hand-edits a state file — not a deliberate attacker with filesystem access. Docs must say so in these words.
 
