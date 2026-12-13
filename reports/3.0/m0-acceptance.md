@@ -23,7 +23,8 @@
 
 The one Windows failure is environment-only (`open-issues.md` #1) and skips on CI, which has no antislop installed.
 
-## Not yet verified
+## CI and remaining gaps
 
-- **CI run 1 (PR #47, a0a4490):** ubuntu pass, windows pass, macos **fail** (1 test, `open-issues.md` #4) → test fix committed; CI run 2 result recorded below once green.
+- **CI run 1 (PR #47, a0a4490):** ubuntu pass, windows pass, macos **fail** (1 test, `open-issues.md` #4) → test fix committed.
+- **CI run 2 (PR #47, bfabdd3, run 49091962280):** offline-tests windows / ubuntu / macos **pass**, release-archive pass, experiments pass [VERIFIED]. **M0 accepted.**
 - The plan's reported Linux/Python 3.13 zip-byte failure did not reproduce on Python 3.14.4 [VERIFIED]; the fix is preventive.
