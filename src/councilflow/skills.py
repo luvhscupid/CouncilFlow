@@ -186,19 +186,30 @@ def skill_dirs(root: Path | None) -> list[tuple[str, Path]]:
         out += [("repo", Path(root) / ".claude" / "skills"), ("repo", Path(root) / ".agents" / "skills")]
     out += [("user", h / ".claude" / "skills"), ("user", h / ".agents" / "skills"), ("cursor", h / ".cursor" / "skills"),
             ("gemini", h / ".gemini" / "skills")]
-    plugins = h / ".claude" / "plugins"
-    if plugins.is_dir():
-        out += [("plugin", p) for p in sorted(plugins.glob("**/skills")) if p.is_dir()]
+    return out
+
+
+def installed_plugins() -> list[tuple[str, Path]]:
+    """(plugin name, install path) for plugins Claude Code lists as installed; marketplace clones are not loaded."""
+    try:
+        data = json.loads((home() / ".claude" / "plugins" / "installed_plugins.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    out = []
+    for key, installs in (data.get("plugins") or {}).items():
+        for inst in installs if isinstance(installs, list) else []:
+            if isinstance(inst, dict) and inst.get("installPath") and Path(inst["installPath"]).is_dir():
+                out.append((key.split("@", 1)[0], Path(inst["installPath"])))
     return out
 
 
 def discover(root: Path | None) -> dict[str, list[dict]]:
     """{skill id: [locations]} — the first location is the one the host loads."""
     found: dict[str, list[dict]] = {}
-    for label, base in skill_dirs(root):
-        if not base.is_dir():
-            continue
-        for md in sorted(base.glob("*/SKILL.md")):
+    sources = [(label, None, sorted(base.glob("*/SKILL.md"))) for label, base in skill_dirs(root) if base.is_dir()]
+    sources += [("plugin", name, sorted((path / "skills").glob("**/SKILL.md"))) for name, path in installed_plugins()]
+    for label, plugin, mds in sources:
+        for md in mds:
             try:
                 fm = frontmatter(md.read_text(encoding="utf-8", errors="replace"))
             except OSError:
@@ -209,6 +220,7 @@ def discover(root: Path | None) -> dict[str, list[dict]]:
             except Refused as exc:
                 side = {"invalid": str(exc)}
             found.setdefault(sid, []).append({"id": sid, "path": str(md), "source": label,
+                                              "host_name": f"{plugin}:{sid}" if plugin else sid,
                                               "description": fm.get("description", "")[:300], "sidecar": side})
             if md.parent.name != sid:  # plugin skills are also addressed by folder name
                 found.setdefault(md.parent.name, []).append(found[sid][-1])
@@ -228,9 +240,13 @@ def configured_mcps(root: Path | None) -> set[str]:
     except (OSError, ValueError, AttributeError):
         pass
     files = [Path(root) / ".mcp.json"] if root else []
-    plugins = h / ".claude" / "plugins"
-    if plugins.is_dir():
-        files += list(plugins.glob("**/.mcp.json"))
+    for name, path in installed_plugins():
+        files.append(path / ".mcp.json")
+        try:
+            names |= {f"plugin:{name}:{n}" for n in json.loads((path / ".claude-plugin" / "plugin.json").read_text(
+                encoding="utf-8")).get("mcpServers", {})}
+        except (OSError, ValueError, AttributeError):
+            pass
     for f in files:
         try:
             obj = json.loads(f.read_text(encoding="utf-8"))

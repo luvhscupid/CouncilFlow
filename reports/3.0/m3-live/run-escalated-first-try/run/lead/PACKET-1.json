@@ -1,0 +1,16 @@
+{
+  "schema": "cf3-packet-1",
+  "attempt": 1,
+  "objective": "Set TAX_RATE in calc.py to the current ID rate from the rates service so AC1 passes.",
+  "instructions": "The Lead fetched the rate with the rates MCP tool get_rate(region=ID) on 2026-12-13; it returned 0.11. In calc.py, change the line `TAX_RATE = None  # set from the rates service; never guess it` so TAX_RATE is 0.11 (keep a short comment noting it came from the rates service for region ID). Change nothing else and no other file. Then run `python -m unittest tests.test_calc.CalcTests.test_with_tax` and report its result. If the test fails for a reason that would require changing any file other than calc.py, or a value other than 0.11, stop and report a blocker; do not guess.",
+  "writes": [
+    "calc.py"
+  ],
+  "criteria_sha256": "b2d73991b738a455d9e7a40fc5ec87be3bbe61584426901073d25ccd6032a5d0",
+  "planner": "skipped",
+  "steps": [],
+  "categories": [],
+  "prior_failure": null,
+  "partial_state": null,
+  "required_skills": []
+}

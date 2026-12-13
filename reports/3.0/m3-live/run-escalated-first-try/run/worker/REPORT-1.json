@@ -1,0 +1,13 @@
+{
+  "schema": "cf3-report-1",
+  "attempt": 1,
+  "changed_files": [
+    "calc.py"
+  ],
+  "summary": "Set TAX_RATE = 0.11 in calc.py with a comment noting it came from the rates service for region ID. Nothing else changed. python -m unittest tests.test_calc.CalcTests.test_with_tax ran 1 test and passed (OK). I did not call the rates service myself. 0.11 is the value the Lead gave in the packet.",
+  "skills_read": [],
+  "evidence": {
+    "test": "python -m unittest tests.test_calc.CalcTests.test_with_tax -> Ran 1 test, OK"
+  },
+  "blocker": null
+}

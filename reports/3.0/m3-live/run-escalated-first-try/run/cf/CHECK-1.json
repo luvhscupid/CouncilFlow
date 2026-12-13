@@ -1,0 +1,25 @@
+{
+  "schema": "cf3-check-1",
+  "attempt": 1,
+  "independent": false,
+  "results": [
+    {
+      "id": "AC1",
+      "command": "python -m unittest tests.test_calc.CalcTests.test_with_tax",
+      "exit_code": 0,
+      "timed_out": false,
+      "duration_s": 0.12,
+      "output_tail": ".\n----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nOK\n"
+    }
+  ],
+  "scope": {
+    "changed": [
+      "calc.py"
+    ],
+    "outside": [],
+    "problems": []
+  },
+  "file_hashes": {
+    "calc.py": "43987242fcd54971541aee850f486428ccc800b4a15f05fbd0cc2dece51f6142"
+  }
+}

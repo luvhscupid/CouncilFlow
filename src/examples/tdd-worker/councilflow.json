@@ -1,0 +1,12 @@
+{
+  "schema": "cf-skill-1",
+  "implements": "worker",
+  "template": "templates/worker.md",
+  "contract": ">=1,<2",
+  "trust": "community",
+  "roles": ["worker"],
+  "category": ["tests"],
+  "evidence_keys": ["red_test_path"],
+  "requires": {"cli": [], "mcp": []},
+  "conflicts": []
+}

@@ -1,0 +1,24 @@
+{
+  "schema": "cf3-skills-snapshot-1",
+  "profile": null,
+  "settings": {},
+  "categories": [
+    {
+      "id": "backend",
+      "source": "cf",
+      "reason": "task text"
+    }
+  ],
+  "roles": {
+    "lead": [],
+    "planner": [],
+    "worker": [],
+    "verifier": []
+  },
+  "tools": [],
+  "implementations": {},
+  "conditional": {
+    "worker": [],
+    "verifier": []
+  }
+}

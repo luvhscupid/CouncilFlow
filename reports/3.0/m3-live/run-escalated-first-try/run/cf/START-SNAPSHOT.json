@@ -1,0 +1,43 @@
+{
+  "schema": "cf3-start-snapshot-1",
+  "root": "<scratch>\\live\\m3\\repo",
+  "head": "a6f1ebe646383f764446fd3364e504f2b79be52b",
+  "branch": "refs/heads/main",
+  "files": {},
+  "ignored": [],
+  "index_entries": [
+    [
+      "100644",
+      "2bee6dea8807822bf8bb38c5c19bd28bd8a8b885",
+      0,
+      ".gitignore"
+    ],
+    [
+      "100644",
+      "5a74e07ce6391a982def231841b1ceb32815704b",
+      0,
+      "calc.py"
+    ],
+    [
+      "100644",
+      "dfe52c94d09cddc5a62846d99f37711eed6969af",
+      0,
+      "owner-criteria.json"
+    ],
+    [
+      "100644",
+      "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      0,
+      "tests/__init__.py"
+    ],
+    [
+      "100644",
+      "bf4ada12f33eedb0f784cd2bd0c969dd4fe801d3",
+      0,
+      "tests/test_calc.py"
+    ]
+  ],
+  "index_entries_sha256": "234ecd9bd6ceb2a1b2e1706997a583680af8509ef17e784533accfa1f8ff6616",
+  "taken_at": "2026-12-13T11:06:07+00:00",
+  "start_files_kept": []
+}

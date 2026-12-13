@@ -17,7 +17,7 @@ import sys
 import time
 import uuid
 
-from . import __version__, artifacts, gates, skills as sk
+from . import __version__, artifacts, gates, installer, skills as sk
 from .adapters import ADAPTERS
 from .execcmd import redact, run_shell
 from .gates import BASELINE, HOST, SKILLS, SNAPSHOT, START_FILES, art, need
@@ -73,6 +73,12 @@ def _write_derived(p: Path, text: str) -> None:
 
 
 def next_action(run: dict) -> str:
+    if run["status"] == "VERIFIED" and run["state"] == "VERIFIED":
+        return ("FINALIZE (report-only, never edit code): re-index the project, run the architecture review into a file, "
+                "then `cf finalize <run> --review <file> [--backlog <file>] --reindexed done|unavailable`; "
+                "or `cf finalize <run> --skip`")
+    if run["status"] == "VERIFIED" and run["state"] == "FINALIZE":
+        return "finish the report-only review, then `cf finalize <run> --review <file> --reindexed done|unavailable`"
     if run["status"] in TERMINAL:
         return "none: the run is closed"
     if run["status"] == "PAUSED":
@@ -195,6 +201,8 @@ def cmd_start(a) -> dict:
     write_index(root)
     return {"run": str(d), "run_id": d.name, "state": run["state"], "dirty_at_start": len(snap["files"]),
             "preflight": {"required_missing": required, "optional_missing": optional},
+            "lead_skills": [{"id": s["id"], "path": s.get("path")} for s in snap_skills["roles"].get("lead", [])],
+            "lead_mcps": [t["id"] for t in snap_skills["tools"] if t.get("role") == "lead" and t["kind"] == "mcp"],
             "next_action": next_action(run), "_exit": 3 if run["status"] == "PAUSED" else 0}
 
 
@@ -217,10 +225,19 @@ def preflight_findings(skills: dict) -> tuple[list[dict], list[dict]]:
             ok, why = it.get("configured", True), f"{it['kind']} not configured: {it['id']}"
         if not ok:
             (required if it.get("required") else optional).append({"item": it["id"], "kind": it["kind"], "why": why})
+    installed = {}
+    if os.environ.get("CF_MANIFEST"):
+        try:
+            installed = json.loads(Path(os.environ["CF_MANIFEST"]).read_text(encoding="utf-8")).get("implementations", {})
+        except (OSError, ValueError):
+            installed = {}
     for role, impl in skills.get("implementations", {}).items():
         if (sk.file_sha(Path(impl["template"])) or "") != impl["template_sha256"]:
             required.append({"item": impl["id"], "kind": "implementation",
                              "why": f"{role} implementation template changed since the run started"})
+        elif os.environ.get("CF_MANIFEST") and installed.get(role) != impl["template_sha256"]:
+            required.append({"item": impl["id"], "kind": "implementation",
+                             "why": f"installed cf-{role} agent file is out of date: re-run `cf init`"})
     return required, optional
 
 
@@ -521,6 +538,83 @@ def cmd_end(a) -> dict:
     return {"status": run["status"], "run": str(d), "degraded_guarantees": degraded(run), "gaps": run["gaps"]}
 
 
+def cmd_finalize(a) -> dict:
+    """OD-1: after VERIFIED, a report-only stage. Never un-verifies; any code change since verification rejects it."""
+    with state_changing(a.run) as (d, run):
+        need(run["status"] == "VERIFIED" and run["state"] in ("VERIFIED", "FINALIZE"),
+             f"finalize needs a VERIFIED run that is not closed; it is {run['status']} / {run['state']}")
+        if a.skip:
+            run = commit(d, "finalize", "finalize skipped by the Lead", dict(run, state="CLOSED"))
+            write_index(gates.root_of(d))
+            return {"state": run["state"], "next_action": next_action(run)}
+        n = run["attempt"]
+        packet, disp = load(d / art("packet", n)), load(d / art("dispatch", n))
+        try:
+            # Prevents: a finalize skill editing code after independent verification described the tree.
+            gates.unchanged_since(d, packet, disp["file_hashes"], "verification")
+        except Refused as exc:
+            warn = f"finalize rejected, the run stays VERIFIED: {exc}"
+            run = commit(d, "finalize", warn[:300], dict(run, state="VERIFIED",
+                                                         warnings=run.get("warnings", []) + [warn]))
+            return {"rejected": True, "warning": warn, "state": run["state"], "_exit": 1}
+        if a.begin:
+            need(run["state"] == "VERIFIED", "finalize already began")
+            run = commit(d, "finalize", "finalize began (tree matches the verified dispatch)", dict(run, state="FINALIZE"))
+            return {"state": run["state"], "next_action": next_action(run)}
+        files, gaps = {}, []
+        if a.review:
+            text = Path(a.review).read_text(encoding="utf-8")
+            k = 1 + len(list((d / "lead").glob("ARCH-REVIEW-*.md")))
+            files[f"lead/ARCH-REVIEW-{k}.md"] = text.encode("utf-8")
+        else:
+            gaps.append({"item": "architecture-review", "why": "finalize ran without a review", "attempt": n})
+        if a.reindexed != "done":
+            gaps.append({"item": "re-index", "why": f"project re-index {a.reindexed}", "attempt": n})
+        gaps += [{"item": "finalize", "why": g, "attempt": n} for g in a.gap or []]
+        backlog = Path(a.backlog).read_text(encoding="utf-8").strip() if a.backlog else ""
+        if backlog:
+            files["lead/BACKLOG-PROPOSALS.md"] = (backlog + "\n").encode("utf-8")
+        run = commit(d, "finalize", f"finalize done: review {'saved' if a.review else 'missing'}, re-index "
+                     f"{a.reindexed}, {len(gaps)} gaps", dict(run, state="CLOSED", gaps=run["gaps"] + gaps), files)
+        root = gates.root_of(d)
+        if backlog:  # proposals only; each one the Owner wants becomes a new run with its own criteria
+            bl = root / ".councilflow" / "lib" / "backlog.md"
+            bl.parent.mkdir(parents=True, exist_ok=True)
+            with open(bl, "a", encoding="utf-8") as f:
+                f.write(f"\n## From {run['run_id']}\n\n{backlog}\n")
+        write_index(root)
+        return {"state": run["state"], "saved": sorted(files), "gaps": gaps, "next_action": next_action(run)}
+
+
+def cmd_init(a) -> dict:
+    try:
+        root = repo_root(Path.cwd())
+    except EnvProblem:
+        root = None
+    return installer.cmd_init(a, root)
+
+
+def cmd_doctor(a) -> dict:
+    try:
+        root = repo_root(Path.cwd())
+    except EnvProblem:
+        root = None
+    out = installer.doctor(root, a.layout, Path(a.target) if a.target else None)
+    out["_exit"] = 0 if out["healthy"] else 2
+    return out
+
+
+def cmd_skills(a) -> dict:
+    try:
+        root = repo_root(Path.cwd())
+    except EnvProblem:
+        root = None
+    if a.action == "list":
+        return installer.skills_list(root)
+    need(a.id, "cf skills explain needs a skill id")
+    return installer.skills_explain(root, a.id)
+
+
 def degraded(run: dict) -> list[str]:
     """Each Owner override and the guarantee it removed (invariant 7b); leads the final summary."""
     return [f"{o['item']} ({o['kind']}) skipped with Owner override: its acknowledgement, evidence keys and tool "
@@ -533,7 +627,11 @@ def cmd_adapter(a) -> dict:
     if a.action == "install":
         models = dict(m.split("=", 1) for m in a.model or [])
         need(set(models) <= {"planner", "worker", "verifier"}, "--model takes planner=, worker= or verifier=")
-        return {"installed": [str(p) for p in adapter.install(target, a.layout, models)]}
+        try:
+            root = repo_root(Path.cwd())
+        except EnvProblem:
+            root = None
+        return {"installed": [str(p) for p in adapter.install(target, a.layout, models, root=root)]}
     if a.action == "uninstall":
         return adapter.uninstall(target, a.layout)
     findings = adapter.doctor(target, a.layout)
@@ -617,6 +715,31 @@ def parser() -> argparse.ArgumentParser:
     re_.add_argument("--side-effects", choices=("done", "not-done", "unknown"))
     re_.add_argument("--break-lock", action="store_true")
     sub.add_parser("preflight").add_argument("run", nargs="?")
+    fz = sub.add_parser("finalize")
+    fz.add_argument("run")
+    fz.add_argument("--skip", action="store_true")
+    fz.add_argument("--begin", action="store_true", help="record that finalize started; the tree is checked now and again at the end")
+    fz.add_argument("--review", help="file with the report-only architecture review")
+    fz.add_argument("--backlog", help="file with proposals for .councilflow/lib/backlog.md")
+    fz.add_argument("--reindexed", choices=("done", "unavailable", "skipped"), default="skipped")
+    fz.add_argument("--gap", action="append")
+    it = sub.add_parser("init", help="interview, write the skills profile, install host files")
+    it.add_argument("--host", action="append")
+    it.add_argument("--scope", choices=("global", "repo"))
+    it.add_argument("--work", choices=tuple(installer.WORK))
+    it.add_argument("--preset", choices=("recommended", "2x", "empty"))
+    it.add_argument("--strictness", choices=("minimal", "standard", "strict"))
+    it.add_argument("--non-interactive", action="store_true")
+    it.add_argument("--yes", action="store_true")
+    it.add_argument("--allow-conflicts", action="store_true")
+    it.add_argument("--layout", choices=("user", "plugin"), default="user")
+    it.add_argument("--target", help="home folder (user layout) or plugin folder (plugin layout)")
+    dc = sub.add_parser("doctor")
+    dc.add_argument("--layout", choices=("user", "plugin"), default="user")
+    dc.add_argument("--target")
+    sk_ = sub.add_parser("skills")
+    sk_.add_argument("action", choices=("list", "explain"))
+    sk_.add_argument("id", nargs="?")
     ad = sub.add_parser("adapter", help="install, uninstall or check host-native files")
     ad.add_argument("action", choices=("install", "uninstall", "doctor"))
     ad.add_argument("--host", required=True, choices=sorted(ADAPTERS))
@@ -631,7 +754,8 @@ def parser() -> argparse.ArgumentParser:
 
 VERBS = {"start": cmd_start, "packet": cmd_packet, "save-json": cmd_save_json, "check": cmd_check,
          "dispatch": cmd_dispatch, "retry": cmd_retry, "end": cmd_end, "adapter": cmd_adapter, "next": cmd_next,
-         "status": cmd_status, "pause": cmd_pause, "resume": cmd_resume, "preflight": cmd_preflight}
+         "status": cmd_status, "pause": cmd_pause, "resume": cmd_resume, "preflight": cmd_preflight,
+         "finalize": cmd_finalize, "init": cmd_init, "doctor": cmd_doctor, "skills": cmd_skills}
 
 
 def main(argv=None) -> int:

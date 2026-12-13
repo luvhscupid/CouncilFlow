@@ -292,3 +292,12 @@ class ProductTests(SkillCase):
             for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
                 if pat.search(line) and "never" not in line.lower() and "not" not in line.lower():
                     self.fail(f"{p.name}:{i}: {line.strip()}")
+
+
+class ExamplePackTests(SkillCase):
+    def test_tdd_worker_example_is_a_valid_implementation_with_evidence_key(self):
+        pkg = SRC / "examples" / "tdd-worker"
+        impl, why = sk.implementation("worker", "tdd-worker", str(pkg))
+        self.assertIsNone(why)
+        self.assertEqual(impl["trust"], "community")
+        self.assertEqual(sk.read_sidecar(pkg)["evidence_keys"], ["red_test_path"])
