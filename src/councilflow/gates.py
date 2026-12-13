@@ -1,0 +1,168 @@
+"""Gates over the run directory. Each names the failure it prevents (02-architecture §5); no row there, no gate here."""
+from __future__ import annotations
+
+from pathlib import Path
+import re
+
+from . import artifacts
+from .snapshot import changes_since_start, index_head_problems
+from .state import Refused, file_sha, load
+
+# Logical artifact names (05-spec) -> run-relative paths (12-owner-additions OD-2).
+FOLDERS = {"packet": ("lead", "PACKET"), "report": ("worker", "REPORT"), "verdict": ("verifier", "VERDICT"),
+           "plan": ("planner", "PLAN"), "slices": ("planner", "SLICES"), "check": ("cf", "CHECK"),
+           "dispatch": ("cf", "DISPATCH"), "mutation": ("cf", "MUTATION")}
+SNAPSHOT, HOST, SKILLS, START_FILES, BASELINE = ("cf/START-SNAPSHOT.json", "cf/HOST.json", "cf/SKILLS-SNAPSHOT.json",
+                                                 "cf/start-files", "baseline.json")
+LOGICAL = re.compile(r"(packet|report|verdict|plan|slices|check|dispatch|mutation)-a(\d+)\.json")
+
+
+def art(kind: str, n: int) -> str:
+    folder, name = FOLDERS[kind]
+    return f"{folder}/{name}-{n}.json"
+
+
+def need(cond, msg):
+    if not cond:
+        raise Refused(msg)
+
+
+def root_of(d: Path) -> Path:
+    return Path(load(Path(d) / SNAPSHOT)["root"])
+
+
+def pin(baseline: dict, packet: dict) -> None:
+    # Prevents: a Worker or retry silently dropping or weakening the pinned criteria (invariant 1).
+    need(packet["criteria_sha256"] == baseline["sha256"],
+         "packet criteria_sha256 does not match the pinned criteria in baseline.json")
+
+
+def planner_skip(baseline: dict, packet: dict, d: Path) -> None:
+    # Prevents: skipping planning on a task that is too large or has criteria no command can check.
+    if packet["planner"] == "skipped":
+        need(all(c.get("command") for c in baseline["criteria"]) and len(packet["writes"]) <= 3,
+             "the Planner may be skipped only when every criterion has a command and the packet names at most 3 files")
+    else:
+        need(any((Path(d) / "planner").glob("PLAN-*.json")), "packet says planner: used but no plan was saved")
+
+
+def scope(d: Path, packet: dict) -> dict:
+    """Changed paths since start vs the packet's writes, plus index/HEAD problems — from git and disk, not from a report."""
+    root, snap = root_of(d), load(Path(d) / SNAPSHOT)
+    changed = changes_since_start(root, snap)
+    writes = set(packet["writes"])
+    # Prevents: unrequested edits outside the declared writes, caught from the tree rather than self-report.
+    outside = [f for f in changed if f not in writes]
+    problems = [f"changed outside the declared writes: {', '.join(outside)}"] if outside else []
+    problems += [f"declared write {w!r} resolves outside the repository" for w in sorted(writes)
+                 if not (root / w).resolve().is_relative_to(root)]
+    problems += index_head_problems(root, snap)
+    return {"changed": changed, "outside": outside, "problems": problems}
+
+
+def tree_hashes(d: Path, packet: dict) -> dict:
+    root, snap = root_of(d), load(Path(d) / SNAPSHOT)
+    names = sorted(set(changes_since_start(root, snap)) | set(packet["writes"]))
+    return {n: file_sha(root / n) for n in names}
+
+
+def unchanged_since(d: Path, packet: dict, recorded: dict, what: str) -> None:
+    # Prevents: edits after the check ran or after the Verifier was dispatched riding on an earlier result.
+    now_hashes = tree_hashes(d, packet)
+    moved = sorted(n for n in set(now_hashes) | set(recorded) if now_hashes.get(n) != recorded.get(n))
+    need(not moved, f"files changed since {what}: {', '.join(moved)}")
+
+
+def check_failures(check: dict) -> list[str]:
+    return [r["id"] for r in check["results"] if r["exit_code"] != 0]
+
+
+def _ref_exists(d: Path, root: Path, ref: str) -> bool:
+    target = ref.split("#", 1)[0]
+    m = LOGICAL.fullmatch(target)
+    if m:
+        return (Path(d) / art(m.group(1), int(m.group(2)))).is_file()
+    if (Path(d) / target).is_file() and ".." not in target.replace("\\", "/").split("/"):
+        return True
+    try:
+        return (root / artifacts.rel_path(target)).exists()
+    except Refused:
+        return False
+
+
+def verdict(d: Path, run: dict, baseline: dict, v: dict) -> None:
+    """Everything a verdict must satisfy to be accepted for the current attempt (invariants 2, 3, 4)."""
+    n = run["attempt"]
+    need(v["attempt"] == n, f"verdict is for attempt {v['attempt']}, the run is on attempt {n}")
+    # Prevents: re-dispatching Verifiers to shop for a PASS after a FAIL (locked outcome, invariant 3).
+    need(not (Path(d) / art("verdict", n)).exists(), f"attempt {n} already has a verdict; it is locked")
+    disp = Path(d) / art("dispatch", n)
+    need(disp.is_file(), f"no Verifier was dispatched for attempt {n}")
+    dispatch = load(disp)
+    # Prevents: stale, hand-written or cross-attempt verdicts (invariant 2).
+    need(v["nonce"] == dispatch["nonce"], "verdict nonce does not match the dispatch for this attempt")
+    packet = load(Path(d) / art("packet", n))
+    unchanged_since(d, packet, dispatch["file_hashes"], "the Verifier was dispatched")
+    ids = [c["id"] for c in baseline["criteria"]]
+    got = [c["id"] for c in v["criteria"]]
+    need(sorted(got) == sorted(ids), f"verdict must judge every criterion exactly once ({', '.join(ids)})")
+    if v["outcome"] == "PASS":
+        need(all(c["result"] == "pass" for c in v["criteria"]), "a PASS verdict cannot contain a failed criterion")
+        check = load(Path(d) / art("check", n))
+        # Prevents: treating a failing command as passed because a Verifier said so.
+        need(not check_failures(check), f"a PASS verdict cannot stand against failing command checks: "
+                                        f"{', '.join(check_failures(check))}")
+    meaningfulness(d, run, baseline, v)
+
+
+def meaningfulness(d: Path, run: dict, baseline: dict, v: dict) -> None:
+    # Prevents: tautological criterion commands passing without proving anything (05-spec §3).
+    command_ids = [c["id"] for c in baseline["criteria"] if c.get("command")]
+    got = [m["id"] for m in v["command_meaningfulness"]]
+    need(sorted(got) == sorted(command_ids), "command_meaningfulness must have exactly one entry per command criterion "
+         f"({', '.join(command_ids) or 'none'}); got {', '.join(got) or 'none'}")
+    root = root_of(d)
+    for m in v["command_meaningfulness"]:
+        missing = [r for r in m["evidence_refs"] if not _ref_exists(d, root, r)]
+        need(not missing, f"{m['id']}: evidence_refs point at nothing: {', '.join(missing)}")
+        if v["outcome"] == "PASS":
+            need(m["meaningful"] and m["would_fail_without_change"] != "no",
+                 f"{m['id']}: a PASS cannot rest on a command judged meaningless")
+            need(m["would_fail_without_change"] != "unclear" or run["settings"]["mutation_probe"],
+                 f"{m['id']}: 'unclear' is allowed only with mutation_probe on")
+
+
+def completion(d: Path, run: dict, baseline: dict) -> list[str]:
+    """Every condition `end --outcome verified` needs (invariant 4); empty list means verified may be recorded."""
+    d, n, errs = Path(d), run["attempt"], []
+
+    def need_(cond, msg):
+        if not cond:
+            errs.append(msg)
+    names = {k: d / art(k, n) for k in ("packet", "report", "check", "dispatch", "verdict")}
+    for k, p in names.items():
+        need_(p.is_file(), f"attempt {n} has no {k}")
+    if errs:
+        return errs
+    packet, report, check, dispatch, v = (load(names[k]) for k in ("packet", "report", "check", "dispatch", "verdict"))
+    need_(v["outcome"] == "PASS", f"attempt {n} verdict is {v['outcome']}")
+    for gate in (lambda: verdict_still_valid(d, run, baseline, v), lambda: planner_skip(baseline, packet, d),
+                 lambda: unchanged_since(d, packet, dispatch["file_hashes"], "the Verifier was dispatched")):
+        try:
+            gate()
+        except Refused as exc:
+            errs.append(str(exc))
+    sc = scope(d, packet)
+    errs += sc["problems"]
+    need_(not check_failures(check), f"command checks failed: {', '.join(check_failures(check))}")
+    # Prevents: an agent "forgetting" a chosen skill (delivery + acknowledgement).
+    unread = [s["id"] for s in packet.get("required_skills", []) if s.get("required") and s["id"] not in report["skills_read"]
+              and s["id"] not in {o["item"] for o in run.get("overrides", [])}]
+    need_(not unread, f"required skills not acknowledged in the report: {', '.join(unread)}")
+    return errs
+
+
+def verdict_still_valid(d: Path, run: dict, baseline: dict, v: dict) -> None:
+    need(v["nonce"] == load(Path(d) / art("dispatch", run["attempt"]))["nonce"], "verdict nonce does not match")
+    need(all(c["result"] == "pass" for c in v["criteria"]), "the verdict contains a failed criterion")
+    meaningfulness(d, run, baseline, v)

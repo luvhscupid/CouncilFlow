@@ -1,0 +1,138 @@
+"""Start snapshot and changes since start (ported from 2.x cfexec, case-alias handling dropped; 05-spec §3).
+
+In scope: working-tree content of tracked and untracked non-ignored files, git index entries, HEAD and the current
+branch. Not in scope: other refs, stash, reflog, config, hooks, ignored paths (except new sensitive ones), files outside
+the repository root.
+"""
+from __future__ import annotations
+
+import fnmatch
+from pathlib import Path
+import subprocess
+
+from .state import EnvProblem, file_sha, now, sha
+
+SCHEMA = "cf3-start-snapshot-1"
+START_FILE_CAP, START_FILES_CAP = 2_000_000, 20_000_000  # bytes per file, bytes in all; bigger files are not kept
+CACHE_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}  # written by test runs, never the Worker's work
+SENSITIVE = (".env*", "*.pem", "*.key", "secrets*")
+
+
+def git(root: Path, *args) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True)
+    except OSError as exc:
+        raise EnvProblem(f"git is not available: {exc}")
+
+
+def _names(r: subprocess.CompletedProcess) -> list[str]:
+    return [n for n in r.stdout.decode("utf-8", "replace").split("\0") if n]
+
+
+def repo_root(cwd: Path) -> Path:
+    r = git(cwd, "rev-parse", "--show-toplevel")
+    if r.returncode != 0:
+        raise EnvProblem(f"{cwd} is not inside a git repository; CouncilFlow needs git to tell your changes from the Worker's")
+    return Path(r.stdout.decode("utf-8", "replace").strip()).resolve()
+
+
+def _ok(r: subprocess.CompletedProcess, what: str) -> subprocess.CompletedProcess:
+    if r.returncode != 0:
+        raise EnvProblem(f"git failed reading {what}: {r.stderr.decode('utf-8', 'replace').strip()}")
+    return r
+
+
+def index_entries(root: Path) -> list[list]:
+    out = []
+    for rec in _names(_ok(git(root, "ls-files", "-s", "-z"), "the index")):
+        meta, path = rec.split("\t", 1)
+        mode, blob, stage = meta.split()
+        out.append([mode, blob, int(stage), path])
+    return out
+
+
+def head_state(root: Path) -> dict:
+    head = git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+    ref = git(root, "symbolic-ref", "-q", "HEAD")
+    branch = ref.stdout.decode().strip() if ref.returncode == 0 else None
+    return {"head": head.stdout.decode().strip() if head.returncode == 0 else None, "branch": branch}
+
+
+def repo_state(root: Path) -> dict:
+    """HEAD plus a sha256 (None if deleted) for every path that differs from HEAD, and ignored paths by name."""
+    hs = head_state(root)
+    runs = ([git(root, "diff", "--name-only", "--no-renames", "-z", "HEAD", "--"),
+             git(root, "diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD", "--")] if hs["head"]
+            else [git(root, "ls-files", "--cached", "-z")])  # unborn branch: everything staged differs
+    runs.append(git(root, "ls-files", "--others", "--exclude-standard", "-z"))
+    names = {n for r in runs for n in _names(_ok(r, "the working tree")) if n.split("/")[0] != ".councilflow"}
+    ign = _names(_ok(git(root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"), "ignores"))
+    return {**hs, "files": {n: file_sha(root / n) for n in sorted(names)}, "ignored": sorted(ign)}
+
+
+def refuse_reason(root: Path) -> str | None:
+    if (root / ".gitmodules").exists() or any(e[0] == "160000" for e in index_entries(root)):
+        return "the repository has submodules; their contents cannot be attributed, so CouncilFlow refuses to start"
+    return None
+
+
+def take(root: Path) -> tuple[dict, dict[str, bytes]]:
+    """(snapshot, start-file contents by sha) — the Owner's own uncommitted work, kept so it can be told apart."""
+    st = repo_state(root)
+    entries = index_entries(root)
+    snap = {"schema": SCHEMA, "root": str(root), **st, "index_entries": entries,
+            "index_entries_sha256": sha(_entries_bytes(entries)), "taken_at": now()}
+    kept, total = {}, 0
+    for name, h in st["files"].items():
+        p = root / name
+        if h is None or not p.is_file():
+            continue
+        size = p.stat().st_size
+        if size > START_FILE_CAP or total + size > START_FILES_CAP:
+            continue
+        data = p.read_bytes()
+        if sha(data) == h:
+            kept[h] = data
+            total += size
+    snap["start_files_kept"] = sorted(kept)
+    return snap, kept
+
+
+def _entries_bytes(entries) -> bytes:
+    return "\0".join(f"{m} {b} {s}\t{p}" for m, b, s, p in entries).encode("utf-8")
+
+
+def _sensitive(path: str) -> bool:
+    return any(fnmatch.fnmatch(part, pat) for part in path.split("/") for pat in SENSITIVE)
+
+
+def changes_since_start(root: Path, snap: dict) -> list[str]:
+    """Paths whose content differs from their start value, from git and the disk, never from a role's report.
+    Invariant 6: a file already dirty at start counts only if its hash moved."""
+    st = repo_state(root)
+    committed = set()
+    if snap.get("head") and snap["head"] != st["head"]:
+        committed = set(_names(_ok(git(root, "diff", "--name-only", "--no-renames", "-z", snap["head"], "HEAD", "--"),
+                                   "the start commit")))
+    changed = {f for f in committed | set(st["files"]) if f not in snap["files"]}
+    changed |= {f for f, h in snap["files"].items() if file_sha(root / f) != h}
+    # Prevents: a new secrets/key file hidden by .gitignore escaping the scope gate.
+    changed |= {f.rstrip("/") for f in set(st["ignored"]) - set(snap["ignored"]) if _sensitive(f.rstrip("/"))}
+    return sorted(f for f in changed if not CACHE_DIRS & set(f.split("/")) and f.split("/")[0] != ".councilflow")
+
+
+def index_head_problems(root: Path, snap: dict) -> list[str]:
+    """index_changed / head_moved relative to the snapshot (invariant 11b); other refs are deliberately not compared."""
+    out = []
+    entries = index_entries(root)
+    # Prevents: a role staging (or unstaging) content the Owner never sees in the working tree.
+    if sha(_entries_bytes(entries)) != snap["index_entries_sha256"]:
+        before = {tuple(e) for e in snap["index_entries"]}
+        after = {tuple(e) for e in entries}
+        diff = sorted({e[3] for e in before ^ after})
+        out.append(f"index_changed: index entries differ from the start snapshot: {', '.join(diff) or '(order)'}")
+    # Prevents: a role committing, resetting, checking out or rebasing during the run.
+    hs = head_state(root)
+    if (hs["head"], hs["branch"]) != (snap["head"], snap["branch"]):
+        out.append(f"head_moved: HEAD {snap['head']} on {snap['branch']} is now {hs['head']} on {hs['branch']}")
+    return out
