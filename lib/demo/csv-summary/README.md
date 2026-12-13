@@ -124,4 +124,4 @@ Validation failures raise `SummaryError`.
 ## Related
 
 - Overview of all demos: [../README.md](../README.md)
-- Repository overview: [../../README.md](../../README.md)
+- Repository overview: [../../README.md](../../../README.md)

@@ -1,7 +1,7 @@
 # CouncilFlow technical documentation
 
 This is the single index of technical documents in the repository. Start with the
-[main README](../../README.md) if you are new to CouncilFlow.
+[main README](../../../README.md) if you are new to CouncilFlow.
 
 Everything here describes the CouncilFlow workflow skill. CouncilFlow is not a
 standalone AI application. Its roles are workflow responsibilities carried out with
@@ -25,7 +25,7 @@ These technical pages explain the workflow. They do not replace the controlling 
 - The [Gate 3 Owner Charter](../gate3/CouncilFlow-Gate3-v0.2/01-OWNER-CHARTER.md), existing
   Owner decisions, and frozen specifications keep their authority.
 - The 2.x workflow, policy and scripts live in the plugin skill
-  [`plugins/councilflow/skills/flow/SKILL.md`](../../plugins/councilflow/skills/flow/SKILL.md).
+  [`plugins/councilflow/skills/flow/SKILL.md`](../../archive/v2/plugins/councilflow/skills/flow/SKILL.md).
   The retired v1 skill is described in [archive/v1/README.md](../../archive/v1/README.md).
 - [Research proposals](../research/README.md) are non-normative.
 - Historical planning material is in [docs/CouncilFlow-Full-Plan](../CouncilFlow-Full-Plan/README.md),
@@ -33,6 +33,6 @@ These technical pages explain the workflow. They do not replace the controlling 
 
 ## Release and evidence
 
-- [RELEASE.md](../../RELEASE.md): package contents, portability and release checks.
+- [RELEASE.md](../releases/RELEASE-2.x.md): package contents, portability and release checks.
 - [Requirements traceability](https://github.com/luvhscupid/CouncilFlow/blob/9c59bc3d0f98a818b01ad14d0165d92b236105b0/reports/requirements-traceability.md) and
   [final report](https://github.com/luvhscupid/CouncilFlow/blob/9c59bc3d0f98a818b01ad14d0165d92b236105b0/reports/final.md): what has been observed and what remains unverified.

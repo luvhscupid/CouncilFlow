@@ -10,7 +10,7 @@ This is a **non-normative development roadmap**, not a change to the skill, appr
 ## Where to start
 
 1. Read [findings register](00-findings-and-decisions.md), then the appropriate slice below.
-2. Read the controlling [Owner Charter](../../gate3/CouncilFlow-Gate3-v0.2/01-OWNER-CHARTER.md), the installed [SKILL.md](../../../.agents/skills/council-flow/SKILL.md), and [RELEASE.md](../../../RELEASE.md) before implementation.
+2. Read the controlling [Owner Charter](../../gate3/CouncilFlow-Gate3-v0.2/01-OWNER-CHARTER.md), the installed [SKILL.md](https://github.com/luvhscupid/CouncilFlow/blob/v1-final/.agents/skills/council-flow/SKILL.md), and [RELEASE.md](../../releases/RELEASE-2.x.md) before implementation.
 3. Before a run: check Git SHA, branch, dirty files, and installed host capabilities. Work in a dedicated task branch. Do **not** assume this planning branch contains any implementation.
 4. After a run: update only the slice's evidence/status and this index, with actual test commands, results, remaining risks, commit SHA, and Owner decision. Do not change a status based on an agent assertion alone.
 

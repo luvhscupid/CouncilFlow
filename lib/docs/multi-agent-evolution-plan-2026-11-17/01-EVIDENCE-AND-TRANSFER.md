@@ -54,7 +54,7 @@ Pinned source links are the evidence anchors. Upstream may have evolved since th
 
 ## CouncilFlow baseline and gap calibration
 
-Verified by reading [current README](../../README.md), [host packages](../technical/host-packages.md), [efficiency helpers](../technical/efficiency-helpers.md), [recovery rules](../../.agents/skills/council-flow/references/recovery.md) and [role policy](../../.agents/skills/council-flow/policies/roles.yaml). Existing structures already solve a subset of the problem:
+Verified by reading [current README](../../../README.md), [host packages](https://github.com/luvhscupid/CouncilFlow/blob/v1-final/docs/technical/host-packages.md), [efficiency helpers](https://github.com/luvhscupid/CouncilFlow/blob/v1-final/docs/technical/efficiency-helpers.md), [recovery rules](https://github.com/luvhscupid/CouncilFlow/blob/v1-final/.agents/skills/council-flow/references/recovery.md) and [role policy](https://github.com/luvhscupid/CouncilFlow/blob/v1-final/.agents/skills/council-flow/policies/roles.yaml). Existing structures already solve a subset of the problem:
 
 - **Already present:** stable acceptance IDs; exact source-fidelity and candidate SHA-256 checks; structured JSON envelopes; Worker, Tester, Reviewer separation; Reporter/Manager evidence; retry/rework instructions; Codebase Memory optional integration; digest/expand; offline token/usage capture.
 - **Partially supported, not established end-to-end:** native host invocation across versions, independent model assignment, reliable observed effective provider identity, actual subscription/quota attribution, measurable token/value effect.

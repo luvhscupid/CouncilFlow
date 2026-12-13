@@ -16,7 +16,9 @@ because Cloudflare Workers Builds reads it there).
 2.x (the `/councilflow:flow` Claude Code plugin) is superseded and archived in
 `lib/archive/v2/`, retrievable from git tags `v2-final` and `v2-layout-final`.
 v1 (the Codex-native `$council-flow` skill) is archived in `lib/archive/v1/`
-and git tag `v1-final`. Codex support for 3.0 is a planned adapter (M6).
+and git tag `v1-final`. The Codex adapter
+(`src/councilflow/adapters/codex.py`) is experimental: no live run has ended
+`verified` yet (`lib/reports/3.0/m6-m8.md`).
 
 CouncilFlow uses the host's existing models, tools, permissions and native agent
 delegation. The Lead, Planner, Worker and Verifier are workflow responsibilities

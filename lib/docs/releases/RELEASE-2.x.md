@@ -109,7 +109,7 @@ removed from this file. They remain in git history at tag `v1-final`;
 
 This section covers moving from an earlier 2.x install to 2.2.0. The version stays 2.2.0: a version
 bump is an Owner decision, not part of this change. Install and platform details are in
-[docs/technical/support.md](docs/technical/support.md).
+[docs/technical/support.md](../technical/support.md).
 
 - **`/councilflow:run` was removed.** It was the v1 command; the v1 archive is at git tag `v1-final`
   (see `archive/v1/README.md`). Use `/councilflow:flow`.

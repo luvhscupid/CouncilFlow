@@ -84,7 +84,7 @@ that candidate and assigned a fresh Worker to repair it, with the acceptance
 criteria unchanged. The current `sum_values.py` contains that repair.
 
 Original evidence is preserved in the local archive; see the
-[restoration archive pointer](../../reports/restoration/README.md). The artifact
+[restoration archive pointer](https://github.com/luvhscupid/CouncilFlow/blob/archive/records/reports/restoration/README.md). The artifact
 paths below resolve against that archive:
 
 - `reports/restoration/worker/` holds the initial source of the incomplete attempt.
@@ -102,4 +102,4 @@ This is a new execution. It is not the older receipt demonstration in
 ## Related
 
 - Overview of all demos: [../README.md](../README.md)
-- Repository overview: [../../README.md](../../README.md)
+- Repository overview: [../../README.md](../../../README.md)

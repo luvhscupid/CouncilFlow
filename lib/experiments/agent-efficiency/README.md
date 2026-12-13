@@ -89,13 +89,13 @@ not a result. Do not treat any output here as evidence of efficiency gains.
 ## Links
 
 - Installed skill interface and safeguards:
-  [`.agents/skills/council-flow/references/efficiency.md`](../../.agents/skills/council-flow/references/efficiency.md)
+  [`.agents/skills/council-flow/references/efficiency.md`](https://github.com/luvhscupid/CouncilFlow/blob/v1-final/.agents/skills/council-flow/references/efficiency.md)
 - Maintained runtime package:
-  [`.agents/skills/council-flow/scripts/efficiency/`](../../.agents/skills/council-flow/scripts/efficiency/)
+  [`.agents/skills/council-flow/scripts/efficiency/`](https://github.com/luvhscupid/CouncilFlow/tree/v1-final/.agents/skills/council-flow/scripts/efficiency)
 - Explicit CLI:
-  [`.agents/skills/council-flow/scripts/efficiency.py`](../../.agents/skills/council-flow/scripts/efficiency.py)
+  [`.agents/skills/council-flow/scripts/efficiency.py`](https://github.com/luvhscupid/CouncilFlow/blob/v1-final/.agents/skills/council-flow/scripts/efficiency.py)
 - Sanitized parser test data (test data, not captures):
-  [`tests/efficiency-fixtures/`](../../tests/efficiency-fixtures/)
+  [`tests/efficiency-fixtures/`](https://github.com/luvhscupid/CouncilFlow/tree/v1-final/tests/efficiency-fixtures)
 - Draft protocol: [PROTOCOL.md](evaluation/PROTOCOL.md),
   [RUNBOOK.md](evaluation/RUNBOOK.md),
   [protocol.draft.json](evaluation/protocol.draft.json)

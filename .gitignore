@@ -15,8 +15,7 @@ htmlcov/
 .DS_Store
 Thumbs.db
 # Local per-task host state; explicit fixtures and canonical reports stay tracked.
-.councilflow/runs/
-.councilflow/v2/
+.councilflow/
 
 # Dashboard build dependencies (the built app.js is committed).
 node_modules/
@@ -28,4 +27,3 @@ node_modules/
 
 # 3.0 release zips are GitHub Release assets (D12), never committed
 dist/councilflow-[0-9]*
-.councilflow/bin/

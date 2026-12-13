@@ -143,6 +143,6 @@ application.
 
 ## Related documents
 
-- Repository overview and how the CouncilFlow skill is used: [../README.md](../README.md)
-- Release contents and checks: [../RELEASE.md](../RELEASE.md)
+- Repository overview and how the CouncilFlow skill is used: [../README.md](../../README.md)
+- Release contents and checks: [../RELEASE.md](../docs/releases/RELEASE-2.x.md)
 - Final reports: [historical final report](https://github.com/luvhscupid/CouncilFlow/blob/9c59bc3d0f98a818b01ad14d0165d92b236105b0/reports/final.md)

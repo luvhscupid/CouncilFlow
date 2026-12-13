@@ -30,4 +30,4 @@ These documents are authoritative over this directory:
 
 Research does not redefine the approved architecture or responsibilities. Historical research and frozen Gate 3 records remain unchanged.
 
-Before proposing changes, read the [root project contract](../../AGENTS.md) and the [current skill](../../.agents/skills/council-flow/SKILL.md).
+Before proposing changes, read the [root project contract](../AGENTS.md) and the [current skill](https://github.com/luvhscupid/CouncilFlow/blob/v1-final/.agents/skills/council-flow/SKILL.md).

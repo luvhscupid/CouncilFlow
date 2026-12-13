@@ -13,9 +13,9 @@ This is a CouncilFlow-specific, evidence-led plan to learn from three mature *id
 **We are planning an improved installable workflow skill for Codex and Claude Code, NOT an autonomous product, replacement coding agent, model gateway, Kubernetes deployment, or change to the approved Council 001 architecture.** The role order, Owner authority, frozen acceptance and independent verification remain in force. The plan is not approval to code, install, buy model calls, change credentials, alter permissions, run benchmarks, push product code, or start a previously withheld implementation slice.
 
 The controlling documents override any conflict here:
-- [Root AGENTS.md](../../AGENTS.md), [current skill](../../.agents/skills/council-flow/SKILL.md), and [role policy](../../.agents/skills/council-flow/policies/roles.yaml).
+- [Root AGENTS.md](../AGENTS.md), [current skill](https://github.com/luvhscupid/CouncilFlow/blob/v1-final/.agents/skills/council-flow/SKILL.md), and [role policy](https://github.com/luvhscupid/CouncilFlow/blob/v1-final/.agents/skills/council-flow/policies/roles.yaml).
 - [Gate 3 Owner Charter](../gate3/CouncilFlow-Gate3-v0.2/01-OWNER-CHARTER.md), frozen Gate 3 experiment and existing Owner decisions.
-- [Current workflow](../../.agents/skills/council-flow/references/workflow.md), [communication contract](../../.agents/skills/council-flow/references/communication.md), [recovery rules](../../.agents/skills/council-flow/references/recovery.md), [source-fidelity rules](../../.agents/skills/council-flow/references/source-fidelity.md).
+- [Current workflow](https://github.com/luvhscupid/CouncilFlow/blob/v1-final/.agents/skills/council-flow/references/workflow.md), [communication contract](https://github.com/luvhscupid/CouncilFlow/blob/v1-final/.agents/skills/council-flow/references/communication.md), [recovery rules](https://github.com/luvhscupid/CouncilFlow/blob/v1-final/.agents/skills/council-flow/references/recovery.md), [source-fidelity rules](https://github.com/luvhscupid/CouncilFlow/blob/v1-final/.agents/skills/council-flow/references/source-fidelity.md).
 - [Research status index](../research/README.md): historical research remains non-normative.
 
 ## Read in this order

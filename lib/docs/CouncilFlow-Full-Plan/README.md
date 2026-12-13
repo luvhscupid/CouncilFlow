@@ -59,4 +59,4 @@ No CouncilFlow cloud repository files were available when this bundle was assemb
 
 This bundle is "older CouncilFlow documentation" for the purposes of the Gate 3 package. Where it conflicts with the Owner Charter or the frozen Gate 3 v0.2 specification, those controlling documents win. See [`../gate3/README.md`](../gate3/README.md). The research records in [`../research/README.md`](../research/README.md) are non-normative and do not change this bundle's content.
 
-For the root project contract, see [`../../AGENTS.md`](../../AGENTS.md).
+For the root project contract, see [`../../AGENTS.md`](../AGENTS.md).
