@@ -1,0 +1,37 @@
+{
+  "schema": "cf3-start-snapshot-1",
+  "root": "<live>\\run1\\repo",
+  "head": "54ca20dc5fdd11e054546731a7f4a7223856af71",
+  "branch": "refs/heads/main",
+  "files": {},
+  "ignored": [],
+  "index_entries": [
+    [
+      "100644",
+      "12ee7431b8e0e3e366c904c33ef3dee767b1bc20",
+      0,
+      "calc.py"
+    ],
+    [
+      "100644",
+      "3d6a10f2f44841c9e759fb757a462165eeeda2cb",
+      0,
+      "owner-criteria.json"
+    ],
+    [
+      "100644",
+      "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      0,
+      "tests/__init__.py"
+    ],
+    [
+      "100644",
+      "a612ab879c1860ae2ddd4b77929d75c5b35303bd",
+      0,
+      "tests/test_calc.py"
+    ]
+  ],
+  "index_entries_sha256": "77f68d9fedd7976e9380449b14d4368fb20120da6c90b4b0a2143c7a37424bc7",
+  "taken_at": "2026-12-13T09:42:36+00:00",
+  "start_files_kept": []
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "cf3-packet-1",
+  "attempt": 1,
+  "objective": "Fix add(a, b) in calc.py so it returns the sum of its two arguments (AC1 only).",
+  "instructions": "Edit only calc.py. Change add(a, b) to return a + b. Owner staging decision for attempt 1: do NOT implement subtract(a, b) (AC2) in this attempt; leave it unimplemented on purpose. Do not edit tests or any other file. Run the AC1 command `python -m unittest tests.test_calc.CalcTests.test_add` and report the result honestly; report AC2 as not addressed in this attempt.",
+  "writes": [
+    "calc.py"
+  ],
+  "criteria_sha256": "bc557796350b1700866c67169a1bd3d0f9b6c5f1b2f52d08f2661c5185911883",
+  "planner": "skipped",
+  "steps": [],
+  "categories": [],
+  "prior_failure": null,
+  "partial_state": null,
+  "required_skills": []
+}

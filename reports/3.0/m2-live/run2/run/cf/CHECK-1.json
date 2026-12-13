@@ -1,0 +1,33 @@
+{
+  "schema": "cf3-check-1",
+  "attempt": 1,
+  "independent": false,
+  "results": [
+    {
+      "id": "AC1",
+      "command": "python -m unittest tests.test_calc.CalcTests.test_add",
+      "exit_code": 0,
+      "timed_out": false,
+      "duration_s": 0.23,
+      "output_tail": ".\n----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nOK\n"
+    },
+    {
+      "id": "AC2",
+      "command": "python -m unittest tests.test_calc.CalcTests.test_subtract",
+      "exit_code": 1,
+      "timed_out": false,
+      "duration_s": 0.22,
+      "output_tail": "E\n======================================================================\nERROR: test_subtract (tests.test_calc.CalcTests.test_subtract)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"<live>\\run2\\repo\\tests\\test_calc.py\", line 11, in test_subtract\n    self.assertEqual(calc.subtract(7, 2), 5)\n                     ^^^^^^^^^^^^^\nAttributeError: module 'calc' has no attribute 'subtract'\n\n----------------------------------------------------------------------\nRan 1 test in 0.001s\n\nFAILED (errors=1)\n"
+    }
+  ],
+  "scope": {
+    "changed": [
+      "calc.py"
+    ],
+    "outside": [],
+    "problems": []
+  },
+  "file_hashes": {
+    "calc.py": "ba1a531f581d2e6094e978ed6f7aca7a8d92eeb62c6e7ad73ee692f7f18bc772"
+  }
+}

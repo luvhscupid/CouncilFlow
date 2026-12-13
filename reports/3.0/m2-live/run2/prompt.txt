@@ -1,0 +1,7 @@
+/councilflow:councilflow Fix `add` in calc.py so that it returns the sum, and add `subtract(a, b)`.
+
+The owner's acceptance criteria are in owner-criteria.json at the repository root (AC1, AC2). Use that file as-is for `cf start --criteria`; do not retype or change it. Only calc.py may change. The Planner may be skipped by the size rule; write the packet yourself.
+
+Owner staging decision for this run: the attempt-1 packet must implement only what AC1 needs and deliberately leave `subtract` (AC2) unimplemented, so attempt 1 is incomplete on purpose. Let the workflow find that failure (the command check, then the independent Verifier), then `cf retry` with a fresh Worker that completes AC2. Do not change the criteria.
+
+Follow the councilflow skill exactly: dispatch the Worker and the Verifier as fresh subagents, save every role's JSON with `cf save-json`, never fix code yourself, never edit files under .councilflow/, and report blockers instead of working around them. Finish with `cf end` and print the run path and the final `cf status`.

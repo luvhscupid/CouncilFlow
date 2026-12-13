@@ -17,6 +17,7 @@ import time
 import uuid
 
 from . import __version__, artifacts, gates
+from .adapters import ADAPTERS
 from .execcmd import redact, run_shell
 from .gates import BASELINE, HOST, SKILLS, SNAPSHOT, START_FILES, art, need
 from .snapshot import refuse_reason, repo_root, take
@@ -50,6 +51,17 @@ def locate(arg: str) -> Path:
     if len(hits) != 1:
         raise Refused(f"no single run matches {arg!r} under {runs}")
     return hits[0]
+
+
+def read_input(arg: str) -> tuple[object, bytes]:
+    """(parsed JSON, raw bytes) from a file path, or from stdin when the path is `-`."""
+    raw = sys.stdin.buffer.read() if arg == "-" else (Path(arg).read_bytes() if Path(arg).is_file() else b"")
+    if arg != "-" and not raw:
+        raise Refused(f"{arg} does not exist or is empty")
+    try:
+        return json.loads(raw.decode("utf-8-sig")), raw
+    except ValueError as exc:
+        raise Refused(f"{'stdin' if arg == '-' else arg} is not valid JSON: {exc}")
 
 
 def _write_derived(p: Path, text: str) -> None:
@@ -152,7 +164,7 @@ def cmd_start(a) -> dict:
                         "skill_verification": a.skill_verification},
            "active_slice": None, "gaps": [], "overrides": [], "cf_version": __version__}
     files = {BASELINE: dumps(base), SNAPSHOT: dumps(snap),
-             HOST: dumps({"schema": "cf3-host-1", "host": "none", "capabilities": {}}),
+             HOST: dumps({"schema": "cf3-host-1", **host_descriptor()}),
              SKILLS: dumps({"schema": "cf3-skills-snapshot-1", "profile": None,
                             "roles": {"lead": [], "planner": [], "worker": [], "verifier": []}}),
              **{f"{START_FILES}/{h}": data for h, data in kept.items()}}
@@ -163,11 +175,18 @@ def cmd_start(a) -> dict:
             "next_action": next_action(run)}
 
 
+def host_descriptor() -> dict:
+    """What the host can do, from the adapter named by CF_HOST (set by the shim); `none` when cf runs bare."""
+    host = os.environ.get("CF_HOST", "")
+    return {"host": host, "capabilities": ADAPTERS[host]().capabilities()} if host in ADAPTERS else \
+        {"host": "none", "capabilities": {}}
+
+
 def cmd_packet(a) -> dict:
     with state_changing(a.run) as (d, run):
         running(run, "PLANNING")
         baseline = load(d / BASELINE)
-        p = artifacts.packet(load(Path(a.from_)))
+        p = artifacts.packet(read_input(a.from_)[0])
         n = run["attempt"]
         need(p["attempt"] == n, f"packet is for attempt {p['attempt']}, the run is on attempt {n}")
         gates.pin(baseline, p)
@@ -182,10 +201,10 @@ def cmd_packet(a) -> dict:
 
 def cmd_save_json(a) -> dict:
     with state_changing(a.run) as (d, run):
-        raw = Path(a.from_).read_bytes() if Path(a.from_).is_file() else b""
-        n = run["attempt"]
+        n, raw = run["attempt"], b""
         try:
-            obj = artifacts.VALIDATORS[a.kind](load(Path(a.from_)))
+            obj, raw = read_input(a.from_)
+            obj = artifacts.VALIDATORS[a.kind](obj)
             need(obj["attempt"] == n, f"{a.kind} is for attempt {obj['attempt']}, the run is on attempt {n}")
             if a.kind == "verdict":
                 running(run, "VERIFYING")
@@ -279,6 +298,21 @@ def cmd_end(a) -> dict:
     return {"status": run["status"], "run": str(d)}
 
 
+def cmd_adapter(a) -> dict:
+    adapter = ADAPTERS[a.host]()
+    target = Path(a.target) if a.target else Path.home()
+    if a.action == "install":
+        models = dict(m.split("=", 1) for m in a.model or [])
+        need(set(models) <= {"planner", "worker", "verifier"}, "--model takes planner=, worker= or verifier=")
+        return {"installed": [str(p) for p in adapter.install(target, a.layout, models)]}
+    if a.action == "uninstall":
+        return adapter.uninstall(target, a.layout)
+    findings = adapter.doctor(target, a.layout)
+    if findings:
+        raise EnvProblem("; ".join(findings))
+    return {"healthy": True}
+
+
 def cmd_next(a) -> dict:
     d, run = _read_only(a.run)
     # Invariant 10: pointers only, never file contents; capped at 1 KB.
@@ -332,6 +366,12 @@ def parser() -> argparse.ArgumentParser:
             p.add_argument("--kind", required=True, choices=sorted(artifacts.VALIDATORS))
     for verb in ("check", "dispatch", "retry", "next", "status"):
         sub.add_parser(verb).add_argument("run")
+    ad = sub.add_parser("adapter", help="install, uninstall or check host-native files")
+    ad.add_argument("action", choices=("install", "uninstall", "doctor"))
+    ad.add_argument("--host", required=True, choices=sorted(ADAPTERS))
+    ad.add_argument("--target", help="home folder (user layout, default ~) or plugin folder (plugin layout)")
+    ad.add_argument("--layout", choices=("user", "plugin"), default="user")
+    ad.add_argument("--model", action="append", help="role=model, e.g. worker=sonnet (repeatable)")
     e = sub.add_parser("end")
     e.add_argument("run")
     e.add_argument("--outcome", required=True, choices=("verified", "escalated", "abandoned"))
@@ -339,7 +379,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 VERBS = {"start": cmd_start, "packet": cmd_packet, "save-json": cmd_save_json, "check": cmd_check,
-         "dispatch": cmd_dispatch, "retry": cmd_retry, "end": cmd_end, "next": cmd_next, "status": cmd_status}
+         "dispatch": cmd_dispatch, "retry": cmd_retry, "end": cmd_end, "adapter": cmd_adapter, "next": cmd_next, "status": cmd_status}
 
 
 def main(argv=None) -> int:

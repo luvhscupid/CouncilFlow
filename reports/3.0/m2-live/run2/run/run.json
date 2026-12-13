@@ -1,0 +1,31 @@
+{
+  "schema": "cf3-run-1",
+  "run_id": "001_2026-12-13_1650_fix-add-in-calc-py-so-that-it-returns-th",
+  "task": "Fix add in calc.py so that it returns the sum, and add subtract(a, b). Only calc.py may change.",
+  "status": "VERIFIED",
+  "state": "VERIFIED",
+  "attempt": 2,
+  "max_attempts": 3,
+  "attempts": [
+    {
+      "n": 1,
+      "result": "FAIL"
+    },
+    {
+      "n": 2,
+      "result": "PASS"
+    }
+  ],
+  "pause": null,
+  "settings": {
+    "mutation_probe": false,
+    "strict_pins": false,
+    "skill_verification": "evidence"
+  },
+  "active_slice": null,
+  "gaps": [],
+  "overrides": [],
+  "cf_version": "2.6.0.dev0",
+  "ledger_head": "9fd35dd85a77b91cafbd3a182b974a807949d419dd67e0732fa74fb7dce9236a",
+  "updated_at": "2026-12-13T09:52:57+00:00"
+}

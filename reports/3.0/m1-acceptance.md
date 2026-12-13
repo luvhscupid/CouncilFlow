@@ -44,6 +44,6 @@ Core total: 1,145 lines; tests 590 lines.
 
 ## Not verified
 
-- **CI matrix (Windows/Ubuntu/macOS) for `src/tests`:** NOT RUN, needs the M1 branch pushed.
+- **CI matrix (Windows/Ubuntu/macOS) for `src/tests`:** run 49093465509 on `m1-core`: offline-tests windows, ubuntu, macos, release-archive, experiments all success [VERIFIED].
 - **macOS:** not run locally.
 - **Live host runs:** none; M1 is offline by definition (M2).
