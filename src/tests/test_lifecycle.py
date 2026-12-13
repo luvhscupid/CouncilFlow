@@ -77,5 +77,24 @@ class LifecycleTests(RepoCase):
             self.assertIn("# Prevents:", body, fn)
 
 
+
+class RecheckTests(RepoCase):
+    def test_tree_moved_after_check_then_recheck_before_dispatch(self):
+        # M6 live finding: a Lead deleted helper files after `cf check`; the run must be recoverable by re-measuring.
+        self.start()
+        self.packet()
+        self.write("calc.py", FIXED)
+        self.report()
+        self.write("helper.json", "{}")
+        self.assertTrue(self.ok("check", self.d)["scope_problems"])
+        (self.repo / "helper.json").unlink()
+        self.refused("dispatch", self.d, contains="run `cf check <run>` again")
+        self.assertEqual(self.ok("check", self.d)["scope_problems"], [])
+        self.ok("dispatch", self.d)
+        self.assertEqual(len(list((self.d / "rejected").glob("CHECK-1-superseded-*.json"))), 1)
+        code, out = self.save_verdict(self.verdict_obj())
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.ok("end", self.d, "--outcome", "verified")["status"], "VERIFIED")
+
 if __name__ == "__main__":
     unittest.main()

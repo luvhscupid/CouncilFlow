@@ -475,7 +475,8 @@ def cmd_save_json(a) -> dict:
 
 def cmd_check(a) -> dict:
     with state_changing(a.run) as (d, run):
-        running(run, "CHECK")
+        # Re-measuring before the Verifier is dispatched is allowed: the tree may have moved since the last check.
+        running(run, "CHECK", "DISPATCH_VERIFIER")
         n, baseline, root = run["attempt"], load(d / BASELINE), gates.root_of(d)
         packet = load(d / art("packet", n))
         results = []
@@ -491,9 +492,11 @@ def cmd_check(a) -> dict:
         check = {"schema": "cf3-check-1", "attempt": n, "independent": False, "results": results, "scope": sc,
                  "file_hashes": gates.tree_hashes(d, packet)}
         failed = gates.check_failures(check)
+        old = d / art("check", n)
+        kept = {f"rejected/CHECK-{n}-superseded-{uuid.uuid4().hex[:8]}.json": old.read_bytes()} if old.is_file() else {}
         run = commit(d, "check", f"check attempt {n}: {len(results) - len(failed)}/{len(results)} commands green"
                      + (f", scope problems: {len(sc['problems'])}" if sc["problems"] else ""),
-                     dict(run, state="DISPATCH_VERIFIER", mutated=False), {art("check", n): dumps(check)})
+                     dict(run, state="DISPATCH_VERIFIER", mutated=False), {art("check", n): dumps(check), **kept})
         return {"check": art("check", n), "failed": failed, "scope_problems": sc["problems"], "state": run["state"],
                 "next_action": next_action(run)}
 
@@ -520,7 +523,10 @@ def cmd_dispatch(a) -> dict:
         running(run, "DISPATCH_VERIFIER")
         n = run["attempt"]
         packet, check = load(d / art("packet", n)), load(d / art("check", n))
-        gates.unchanged_since(d, packet, check["file_hashes"], "the check ran")
+        try:
+            gates.unchanged_since(d, packet, check["file_hashes"], "the check ran")
+        except Refused as exc:
+            raise Refused(f"{exc}; run `cf check <run>` again to re-measure") from None
         # Prevents: a Verifier dispatched before the opt-in mutation evidence it may rely on exists.
         need(not run["settings"]["mutation_probe"] or (d / art("mutation", n)).is_file(),
              "mutation_probe is on: run `cf mutate <run>` before dispatching the Verifier")
