@@ -30,8 +30,8 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 
 | Verb | Milestone | Effect |
 | :--- | :--- | :--- |
-| `cf start --task <text> --criteria <file> [--max-attempts 3] [--profile minimal\|standard\|strict] [--mutation-probe on\|off] [--strict-pins on\|off]` | M1 | Create run dir, take start snapshot, pin criteria, assign categories, snapshot skills, write `host.json`, run preflight → `PLANNING` or `PAUSED`. Refuses a repo with submodules or no git (prints why) |
-| `cf packet <run> --from <file>` | M1 | Validate packet (criteria must equal pin), bind `required_skills`, apply Planner-skip rule → `DISPATCH_WORKER` |
+| `cf start --task <text> --criteria <file> [--max-attempts 3] [--profile minimal\|standard\|strict] [--mutation-probe on\|off] [--strict-pins on\|off] [--skill-verification evidence\|verifier]` | M1 | Create run dir, take start snapshot, pin criteria, assign **provisional** categories from task text only, snapshot skills, write `host.json`, run preflight → `PLANNING` or `PAUSED`. Refuses a repo with submodules or no git (prints why) |
+| `cf packet <run> --from <file>` | M1 | Validate packet (criteria must equal pin); **resolve final categories** (task-text categories from `start` + `writes` paths + Planner/Lead additions); resolve conditional skills; run a packet-scoped preflight for newly selected skills' tools (may pause); bind `required_skills`; apply Planner-skip rule; freeze packet → `DISPATCH_WORKER` |
 | `cf save-json <run> --kind report\|verdict\|plan\|slices --from <file>` | M1 | Validate and store a role output under its attempt name; invalid → `rejected/` |
 | `cf check <run>` | M1 | Run criterion commands on the real tree → `check-aN.json` |
 | `cf mutate <run>` | M5 | When `mutation_probe` is on: mutation probe → `mutation-aN.json` |
@@ -58,8 +58,8 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 **`start-snapshot.json`**
 ```json
 {"schema":"cf3-start-snapshot-1","root":"/abs/repo","head":"<sha or null for unborn>","branch":"<name or null>",
- "index_sha256":"<sha256 of `git ls-files -s -z` output>",
- "index_entries":{"src/auth.py":"100644 <blob> 0"},
+ "index_entries_sha256":"<sha256 of `git ls-files -s -z` output>",
+ "index_entries":[["100644","<blob>",0,"src/auth.py"], …],
  "files":{"src/api.py":"<sha256 of content at start>","notes.txt":"<sha256>","old.py":null},
  "ignored":["node_modules/","dist/"],"start_files_kept":["<sha256>",…],"taken_at":"…"}
 ```
@@ -72,9 +72,9 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 | Repository state | In scope? | Rule |
 | :--- | :--- | :--- |
 | Working-tree content of tracked and untracked (non-ignored) files | **Yes** | Compared by content hash as above |
-| Git index (staging area) | **Yes** | `index_entries` holds `mode blob stage` for every path whose index entry differs from the start HEAD; `index_sha256` covers the whole index. At `check` and `end`, a changed `index_sha256` is a scope violation (`index_changed`) listing the differing entries — even if no working-tree byte changed. Roles must not stage; staging is not part of a Worker's job |
-| HEAD, current branch, refs | **Yes** | HEAD or branch different from the snapshot → scope violation (`head_moved`). Roles must not commit, reset, checkout or rebase. Committing verified work is a separate, Owner-requested Lead action **after** `end verified` |
-| Stash, other refs, git config, hooks dir | **No** | Not compared; documented limit |
+| Git index **entries** (staging area) | **Yes** | `index_entries` stores the full `git ls-files -s -z` list — `mode, blob, stage, path` for every index entry (blob ids only; blob content is already in the object store) — and `index_entries_sha256` hashes it. At `check` and `end`, a different hash is a scope violation (`index_changed`) listing the differing entries, even if no working-tree byte changed. Roles must not stage. **Covered:** which paths are in the index, with which mode, blob and merge stage. **Not covered:** stat cache, index extensions (split index, untracked cache, sparse-checkout, fsmonitor), skip-worktree/assume-unchanged bits, index format version. Docs call this "index entries", never "the whole index" |
+| HEAD and the current branch | **Yes** | The snapshot records `head` (commit id), `branch` (symbolic ref name, or `null` when detached) and that branch's target. Different HEAD, a switch to another branch/detached HEAD, or the current branch pointing elsewhere → scope violation (`head_moved`). Roles must not commit, reset, checkout or rebase. Committing verified work is a separate, Owner-requested Lead action **after** `end verified` |
+| **All other refs** (other branches, tags, remotes, notes), stash, reflog, git config, hooks dir | **No** | Not snapshotted or compared — a Worker moving another branch or a tag is **not detected**. Documented limit, chosen to keep the default gate small |
 | Ignored paths (e.g. `node_modules/`, `dist/`, caches) | **No, except sensitive patterns** | Recorded by name only; edits inside them are **not attributed or enforced**. Exception, as in 2.x: a **new** ignored path matching a sensitive pattern (`.env*`, `*.pem`, `*.key`, `secrets*`, risk-rule paths) is a violation |
 | Files outside the repo root | **No** | Documented limit; packets must not authorize them |
 
@@ -87,7 +87,7 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
  "pause":{"reason":"…","item":"…","offer":"…","options":["retry","skip","abort"],
           "interrupted":{"role":"worker","attempt":2,"tree_state_id":"…"}},
  "attempts":[{"n":1,"result":"FAIL"},{"n":2,"result":"interrupted"}],
- "settings":{"mutation_probe":false,"strict_pins":false},
+ "settings":{"mutation_probe":false,"strict_pins":false,"skill_verification":"evidence"},
  "active_slice":null,"gaps":[],"overrides":[],"ledger_head":"<sha256 of last ledger entry>","updated_at":"…"}
 ```
 
@@ -107,7 +107,7 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 
 **`dispatch-aN.json`** — `{nonce, attempt, file_hashes:{path:sha256}, criteria_sha256, created_at}`.
 
-**`verdict-aN.json`** — `{nonce, attempt, outcome:"PASS|FAIL", criteria:[{id, result:"pass|fail", basis}], command_meaningfulness:[{id, meaningful:true|false, would_fail_without_change:"yes|no|unclear", basis, evidence_refs:[…]}], skill_notes:[…], evidence:{…}}`.
+**`verdict-aN.json`** — `{nonce, attempt, outcome:"PASS|FAIL", criteria:[{id, result:"pass|fail", basis}], command_meaningfulness:[{id, meaningful:true|false, would_fail_without_change:"yes|no|unclear", basis, evidence_refs:[…]}], skill_assessments:[{id, followed:"yes|no|not_observable", basis, evidence_refs:[…]}], skill_notes:[…], evidence:{…}}`. `skill_assessments` is required only when `skill_verification: verifier` (see `03 §4`).
 
 `command_meaningfulness` rules (enforced by `cf save-json` and again at `end`):
 - exactly one entry per criterion that has a `command` — no missing ids, no duplicates, no ids that aren't in the baseline;
@@ -129,6 +129,7 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
    - a valid PASS verdict for the current attempt, whose `command_meaningfulness` covers every command criterion exactly once, references existing evidence, and marks none meaningless (§3 rules);
    - every `required` skill acknowledged in `skills_read`;
    - every evidence key declared by a **required** skill present (and, for file keys, the file exists and its hash is recorded); optional-skill keys only produce recorded gaps;
+   - `skill_verification: verifier` → one `skill_assessments` entry per required (non-overridden) skill, none `followed: "no"`; `not_observable` is allowed but listed in the summary;
    - `mutation_probe` on → mutation shows each command discriminates;
    - Planner-skip still valid;
    - ledger hash chain intact (§5).
@@ -140,9 +141,11 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 9. Resume after an interrupted step with `side_effect: true` is refused without `--side-effects`; `unknown` forces escalation.
 10. `cf next` output never exceeds 1 KB and never includes file contents.
 11. `checkpoint.md` ≤ 2048 bytes for any run size.
-11b. Any change to the index or HEAD relative to `start-snapshot.json` blocks `end verified` (`index_changed` / `head_moved`); edits inside ignored paths do not, except new sensitive-pattern paths.
+11b. Any change to index entries, HEAD or the current branch relative to `start-snapshot.json` blocks `end verified` (`index_changed` / `head_moved`); changes to other refs, and edits inside ignored paths (except new sensitive-pattern paths), do not.
+11d. A stage-only change (`git add` with no working-tree change) is detected as `index_changed`; `retry --reset` then restores index entries to exactly `index_entries` (hash re-checked), or refuses with the manual recovery steps.
 11c. Any hashed artifact (§5 inventory) whose bytes change after it was recorded marks the run `tampered`; editing `checkpoint.md` has no effect on any decision.
-12. A state-changing verb on a locked run fails with exit 2 and names the lock holder; a crash between temp-write and rename leaves the previous valid file in place.
+12. A state-changing verb on a locked run fails with exit 2 and names the lock holder.
+12b. **Crash consistency:** for a crash injected at each boundary of the commit protocol (§5a) — before prepare, during prepare append, after prepare, after each temp write, after each rename, during commit append, after commit — the next verb's recovery ends in exactly one of: the old state (rolled back, `abort` entry) or the new state (rolled forward, `commit` entry), never a mix, and never `tampered` unless bytes match neither.
 13. Artifacts whose `schema` major version is not the one this `cf` supports are refused with a message naming both versions; role implementations whose `contract` range excludes it are refused at `cf start`.
 14. The test suite needs no network, no host, no third-party skill, and passes on Windows, Linux and macOS.
 
@@ -162,7 +165,30 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 | `rejected/*` | Audit only | Hashed when moved there; never input to a gate |
 | `.lock` | Operational | Not hashed |
 
-- Every verb first re-hashes every hashed artifact and walks the chain; any mismatch → exit 1, run marked `tampered`, `end verified` impossible. The Owner can inspect and `cf end --outcome abandoned`.
+- Every verb first runs recovery (§5a), then re-hashes every hashed artifact and walks the chain; any mismatch → exit 1, run marked `tampered`, `end verified` impossible. The Owner can inspect and `cf end --outcome abandoned`.
+
+### 5a. Commit protocol (write-ahead ledger)
+
+Atomic rename protects one file; a transition changes several (`run.json` plus new artifacts) and the ledger. The **ledger is the commit point**: a state exists only once its `commit` entry is durably in the ledger.
+
+1. Take the run lock.
+2. Write every new/changed file to `<name>.pending` in the run dir; fsync each.
+3. Append a `prepare` entry: `{txn, verb, prev, targets:{name: {old_sha, new_sha}}}`; fsync the ledger.
+4. Rename each `.pending` over its target (`os.replace`); fsync the directory.
+5. Append a `commit` entry `{txn, prev}`; fsync; update nothing else. (`run.json.ledger_head` is checked against the last **commit** entry, so `run.json` never has to be rewritten after the commit.)
+6. Release the lock.
+
+**Ledger append rule:** each entry is one JSON line written with a single `write` + fsync. On read, a final line that is not valid JSON or lacks a newline is a torn append and is truncated — only the final line, only in that case; an invalid line anywhere else is tampering.
+
+**Recovery** (start of every verb, under the lock), looking at the last entry:
+- `commit` or `abort` → nothing to do; delete stray `*.pending`.
+- `prepare` without `commit`: for each target compare disk to `old_sha`/`new_sha`, and `.pending` to `new_sha`.
+  - all targets at `new_sha` (or their `.pending` is intact at `new_sha` → finish the rename) → append `commit` (**roll forward**);
+  - all targets still at `old_sha` → delete `.pending`, append `abort` (**roll back**);
+  - any target matching neither → run `tampered`.
+- no `prepare` and `*.pending` present → crash before step 3: delete them (**roll back**, nothing was authorized).
+
+**Test hook:** `CF_CRASH_AT=<point>` (test builds only, ignored unless `CF_TEST=1`) raises `SystemExit` at each named boundary in steps 2–5; `tests/v3/test_crash_consistency.py` runs every verb × every point and asserts invariant 12b.
 - Every verb first re-hashes the `cf`-owned files and walks the chain; any mismatch → exit 1, run marked `tampered`, `end verified` impossible. The Owner can inspect and `cf end --outcome abandoned`.
 - **Limits (accepted, D-10):** anything with write access to `.councilflow/` can rewrite the whole chain consistently; there is no secret key. This detects accidental edits, stale copies and a role that hand-edits a state file — not a deliberate attacker with filesystem access. Docs must say so in these words.
 

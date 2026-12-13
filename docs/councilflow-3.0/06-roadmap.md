@@ -34,13 +34,14 @@ Rules: working foundation → test → verify → add. A milestone starts only w
 ## M1 — Boring core skeleton (offline)
 **Tasks**
 1. Create `councilflow/` per `05-spec.md §1`; port the verified essentials of `cfcore/cfgates/cfexec/cfevidence` — not the 2.x edge-case surface. Port the 2.x **start snapshot** (`cfexec.start_snapshot`, `store_start_files`, `scope_changes`) in trimmed form: keep the property (pre-existing work is never attributed to the Worker), drop case-alias handling.
-1b. Atomic writes + run lock + ledger hash chain (`05-spec.md §5`).
+1b. Run lock + ledger hash chain + **write-ahead commit protocol with recovery** (`05-spec.md §5, §5a`), and the crash-injection test harness (`CF_CRASH_AT`).
+1c. Index-entry and HEAD/current-branch snapshot; `index_changed` / `head_moved`.
 2. Implement verbs `start, packet, save-json, check, dispatch, next, retry, end, status` and the run directory.
 3. Write 4 neutral templates (Lead `SKILL.md`, planner, worker, verifier) and the `cf-criteria-discipline` built-in skill.
 4. Port the 2.x red-team cases as v3 tests: re-rolled PASS after FAIL, edited criteria, stale verdict, out-of-scope write, completion without verdict, attempt limit. Add: pre-existing dirty/staged/untracked files not attributed to the Worker; Worker edit to an already-dirty file detected; verdict missing / duplicating / inventing a meaningfulness entry refused; PASS with a meaningless command refused; hand-edited `run.json` detected.
 5. Every gate carries a `# Prevents: …` comment matching `02-architecture.md §5`.
 
-**Acceptance:** full offline lifecycle (start → packet → report → check → dispatch → PASS → end verified) and FAIL → retry → PASS both succeed with an **empty skill profile**; `05-spec.md §4` invariants 1–6, 10, 12, 13 and 14 have passing tests; zero imports from `plugins/`.
+**Acceptance:** full offline lifecycle (start → packet → report → check → dispatch → PASS → end verified) and FAIL → retry → PASS both succeed with an **empty skill profile**; `05-spec.md §4` invariants 1–6, 10, 11b, 12, 12b, 13 and 14 have passing tests, including a stage-only mutation and every crash-injection point; zero imports from `plugins/`.
 **Test:** `python3 -m unittest discover -s tests/v3 -v` on the CI matrix.
 **Prevents:** reintroducing host or skill complexity before the skeleton is solid.
 
@@ -64,7 +65,7 @@ Rules: working foundation → test → verify → add. A milestone starts only w
 4. Scripted test: attempt 1 FAIL → simulated tool failure → pause → kill the process → `cf resume --decision retry` in a fresh process → attempt 2 → `verified`.
 5. Live: one run where an MCP is stopped mid-run, the Owner picks retry, the run completes.
 
-**Acceptance:** invariants 7, 8, 9 and 11 pass; an interrupted Worker with 3 half-edited files resumes into a fresh Worker that receives `partial_state`, and `--reset` restores exactly the start content; resume never re-runs a finished attempt; a fresh Lead session continues from `checkpoint.md` alone.
+**Acceptance:** invariants 7, 7b, 8, 9, 11 and 11d pass; an interrupted Worker with 3 half-edited files resumes into a fresh Worker that receives `partial_state`, and `--reset` restores exactly the start content; resume never re-runs a finished attempt; a fresh Lead session continues from `checkpoint.md` alone.
 **Test:** `python3 -m unittest tests/v3/test_pause_resume.py -v`; one live pause/resume record.
 **Prevents:** losing an hour of work to a broken tool; context-rot dead ends.
 

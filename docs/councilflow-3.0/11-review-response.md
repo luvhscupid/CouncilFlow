@@ -47,3 +47,20 @@ GPT confirmed P1–P5 addressed and found four new issues in the revised text (v
 | D11 | Record the five earlier decisions as existing direction rather than reopening them | Agreed in form. They are still not written in the repo, so they are recorded as **existing direction ED1–ED5**, mapped to where 3.0 implements each, with a one-line Owner confirmation pending — not as new questions | Fixed | `07 §3`; `03 §4b` now references ED1–ED5 and states that a Worker implementation can never be the Verifier |
 
 GPT's closing recommendation — freeze the M1 contract and make the next review against implementation and tests, not another architecture round — is adopted: after the Owner closes D1–D11, no further plan revisions before M1 except to fix a contradiction found while implementing.
+
+---
+
+# Round 3 — GPT's review of revision 3 (`b8d1051`)
+
+GPT: architecture approved; M0 may proceed; M1 not to be authorized until the first three items (integrity and recovery) are settled; the other three close as contract details. Verbatim: `sources/gpt-review/GPT-review-round3-2026-12-13.md`.
+
+| # | Finding | Assessment | Status | Change |
+| :- | :--- | :--- | :--- | :--- |
+| R3-P0 | `retry --reset` restored files but not the index, so a stage-only change survives the reset; `index_sha256` overstated coverage | **Correct** on both | Fixed | Snapshot now stores the full index-entry list (`mode, blob, stage, path`) so it can be restored: `read-tree --reset <start head>` + `update-index --index-info`, hash re-checked, reverted from a backup if the check fails, refused with manual steps if a blob is missing. HEAD changes are never auto-rewritten (commands printed instead). Renamed to `index_entries_sha256`; covered vs not-covered index state listed explicitly (02 §4, 05 §3; invariant 11d; stage-only test in M1) |
+| R3-P1 | Refs boundary contradicted itself | **Correct** | Fixed | GPT's recommended option: only HEAD and the current branch are enforced; all other refs, tags, stash, reflog explicitly out of scope and stated as "not detected" (05 §3) |
+| R3-P1 | `run.json` rename and ledger append are two writes; a crash between them leaves unauthorized state | **Correct** — atomic rename only covered single files | Fixed | Write-ahead commit protocol with the ledger as commit point: `.pending` files → `prepare` entry → renames → `commit` entry; deterministic roll-forward / roll-back recovery at the start of every verb; torn-final-line rule; `CF_CRASH_AT` test hook covering every boundary; invariant 12b (05 §5a, 02 §3, M1) |
+| R3-P1 | Role implementation has no loading mechanism | **Correct** | Fixed | Minimal package layout, resolution rule via profile + recorded path, `cf`-appended canonical contract footer the implementation can't remove, delivery into host agent files with hash check at `cf start`, enumerated preflight failures (03 §4b) |
+| R3-P1 | "Advisory unless strict" mixed skill verification into the strictness preset | **Correct** | Fixed | Separate `skill_verification: evidence (default) \| verifier`; `verifier` adds required `skill_assessments` in the verdict; documented guarantees follow the setting (03 §4 step 6, 05 §3–4) |
+| R3-P2 | Categories assigned at `start` but depend on `writes` from the later packet | **Correct** | Fixed | Provisional categories at `start` (task text, drives Planner skills); final categories and Worker/Verifier conditional skills resolved and frozen at `cf packet`, with a packet-scoped preflight (03 §2a, 05 §2) |
+
+**Plan freeze.** With these closed, GPT's three M1 blockers are resolved in the text. Per both reviewers' recommendation, the plan is now frozen pending the Owner's decisions (D1–D11, ED1–ED5). The next review targets the M0/M1 implementation and its tests — especially snapshot/reset, the commit protocol under crash injection, and the adversarial cases — not the architecture.

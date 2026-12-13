@@ -5,6 +5,7 @@
 **Sources merged:** two independent plans, one from Grok and one from Gemini, kept verbatim in `sources/grok/` and `sources/gemini/`. Where they disagreed, the ruling and reasoning are in `10-merge-notes.md`.
 **Revision 2 (2026-12-13):** corrections from GPT's independent review (verbatim in `sources/gpt-review/`), mapped finding-by-finding in `11-review-response.md`.
 **Revision 3 (2026-12-13):** GPT's second-round findings on revision 2 (index/HEAD scope boundary, full artifact integrity inventory, override semantics, README wording, D11 recording) — `11-review-response.md` §Round 2.
+**Revision 4 (2026-12-13):** GPT round 3 — index restore on reset, refs boundary, write-ahead ledger commit protocol, role-implementation loading, separate `skill_verification`, category timing. **Plan frozen** pending Owner decisions; next review is against implementation and tests (`11-review-response.md` §Round 3).
 
 ---
 
