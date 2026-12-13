@@ -1,0 +1,145 @@
+{
+  "schema": "cf-skills-profile-1",
+  "profile": "standard",
+  "roles": {
+    "lead": {
+      "skills": [],
+      "mcps": [],
+      "conditional": []
+    },
+    "planner": {
+      "skills": [
+        "adhd"
+      ],
+      "mcps": [
+        "headroom",
+        "codebase-memory"
+      ],
+      "conditional": []
+    },
+    "worker": {
+      "skills": [
+        "ponytail-ultra",
+        "karpathy-guidelines",
+        "antislop",
+        "antislop-code",
+        "antislop-copywriting"
+      ],
+      "mcps": [
+        "headroom",
+        "codebase-memory"
+      ],
+      "conditional": [
+        {
+          "when_category": "frontend",
+          "skills": [
+            "frontend-design"
+          ]
+        },
+        {
+          "when_category": "frontend",
+          "skills": [
+            "impeccable"
+          ]
+        },
+        {
+          "when_category": "frontend",
+          "skills": [
+            "ui-ux-pro-max"
+          ]
+        },
+        {
+          "when_category": "frontend",
+          "skills": [
+            "website-stack"
+          ]
+        },
+        {
+          "when_category": "frontend",
+          "skills": [
+            "tailwind"
+          ]
+        },
+        {
+          "when_category": "frontend",
+          "skills": [
+            "react"
+          ]
+        },
+        {
+          "when_category": "frontend",
+          "skills": [
+            "antislop-ui"
+          ]
+        },
+        {
+          "when_category": "frontend",
+          "skills": [
+            "antislop-human"
+          ]
+        },
+        {
+          "when_category": "frontend",
+          "skills": [
+            "antislop-layoutmobile"
+          ]
+        },
+        {
+          "when_category": "frontend",
+          "skills": [
+            "antislop-pixel"
+          ]
+        }
+      ]
+    },
+    "verifier": {
+      "skills": [
+        "antislop",
+        "antislop-copywriting"
+      ],
+      "mcps": [
+        "headroom",
+        "codebase-memory"
+      ],
+      "conditional": [
+        {
+          "when_category": "frontend",
+          "skills": [
+            "impeccable"
+          ]
+        },
+        {
+          "when_category": "frontend",
+          "skills": [
+            "web-design-guidelines"
+          ]
+        },
+        {
+          "when_category": "frontend",
+          "skills": [
+            "antislop-ui"
+          ]
+        },
+        {
+          "when_category": "frontend",
+          "skills": [
+            "antislop-human"
+          ]
+        },
+        {
+          "when_category": "frontend",
+          "skills": [
+            "antislop-layoutmobile"
+          ]
+        },
+        {
+          "when_category": "frontend",
+          "skills": [
+            "antislop-pixel"
+          ]
+        }
+      ]
+    }
+  },
+  "skipped_recommendations": []
+}

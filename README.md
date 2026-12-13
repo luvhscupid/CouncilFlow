@@ -8,16 +8,16 @@ runtime, provider, or service.
 
 The active product is **3.0**: four roles (**Lead, Planner, Worker, Verifier**) driven by
 `cf`, a small stdlib-Python state machine that records every step and refuses steps without
-evidence. The full contract is [docs/councilflow-3.0.md](docs/councilflow-3.0.md); release
-notes are in [docs/releases/3.0.0.md](docs/releases/3.0.0.md).
+evidence. The full contract is [docs/councilflow-3.0.md](lib/docs/councilflow-3.0.md); release
+notes are in [docs/releases/3.0.0.md](lib/docs/releases/3.0.0.md).
 
 **2.x** (the Claude Code plugin invoked as `/councilflow:flow <task>`) is superseded but
 still installable side by side, from git tag `v2-final`. Its contract is
-[docs/councilflow-2.0.md](docs/councilflow-2.0.md). Migration:
-[docs/councilflow-3.0/08-migration.md](docs/councilflow-3.0/08-migration.md).
+[docs/councilflow-2.0.md](lib/docs/councilflow-2.0.md). Migration:
+[docs/councilflow-3.0/08-migration.md](lib/docs/councilflow-3.0/08-migration.md).
 
 **v1 archive.** The earlier Codex-native skill `$council-flow` is archived and
-unmaintained. Its source is at git tag `v1-final`; see [archive/v1/README.md](archive/v1/README.md).
+unmaintained. Its source is at git tag `v1-final`; see [archive/v1/README.md](lib/archive/v1/README.md).
 
 ## 3.0 in two minutes
 
@@ -57,12 +57,12 @@ install and `~/.councilflow/cmd/cf skills list` to see what each role gets.
 
 | If you want to... | Read |
 | --- | --- |
-| Use or understand 3.0 | [docs/councilflow-3.0.md](docs/councilflow-3.0.md) |
-| Use the superseded 2.x | [docs/councilflow-2.0.md](docs/councilflow-2.0.md) |
+| Use or understand 3.0 | [docs/councilflow-3.0.md](lib/docs/councilflow-3.0.md) |
+| Use the superseded 2.x | [docs/councilflow-2.0.md](lib/docs/councilflow-2.0.md) |
 | Try a small, offline example | [Demonstrations](#demonstrations) below |
-| Find every technical document and its authority | [Documentation index](docs/technical/README.md) |
-| Check release contents and verification commands | [RELEASE.md](RELEASE.md) |
-| Find the retired v1 skill | [archive/v1/README.md](archive/v1/README.md) (git tag `v1-final`) |
+| Find every technical document and its authority | [Documentation index](lib/docs/technical/README.md) |
+| Check release contents and verification commands | [RELEASE.md](lib/docs/releases/RELEASE-2.x.md) |
+| Find the retired v1 skill | [archive/v1/README.md](lib/archive/v1/README.md) (git tag `v1-final`) |
 | Look up an internal term (Gate 3, Pin, Nonce, ...) | [Glossary](#glossary) below |
 
 ## Why it exists
@@ -83,10 +83,10 @@ application.
   python3 -m unittest discover -s demo/receipt -p 'test_*.py' -v
   ```
 
-  See [demo instructions](demo/README.md) for limits and error handling.
+  See [demo instructions](lib/demo/README.md) for limits and error handling.
 - **Starter fixture (intentionally incomplete):** `demo/starter/`. Its sample calculation test is
   expected to fail. It is kept as baseline evidence, not as a finished application.
-- **CSV summarizer:** [demo/csv-summary/README.md](demo/csv-summary/README.md).
+- **CSV summarizer:** [demo/csv-summary/README.md](lib/demo/csv-summary/README.md).
 
   ```sh
   python3 demo/csv-summary/csv_summarizer.py demo/csv-summary/sample.csv --column amount --column quantity
@@ -94,7 +94,7 @@ application.
   ```
 
   It uses only the standard library, does not modify its input, and works offline.
-- **Gate 3 column-sum example:** [demo/gate3-demo/README.md](demo/gate3-demo/README.md).
+- **Gate 3 column-sum example:** [demo/gate3-demo/README.md](lib/demo/gate3-demo/README.md).
 
   ```sh
   python demo/gate3-demo/app.py demo/gate3-demo/inputs/amount.csv amount
@@ -103,7 +103,7 @@ application.
 
   Historical Run 01 remains NATIVE_ROLE_WORKFLOW_PARTIAL: seven E-checks passed, and E1, E2 and E4
   remain UNVERIFIED.
-- **Structured-flow demo:** [demo/structured-flow/README.md](demo/structured-flow/README.md). It
+- **Structured-flow demo:** [demo/structured-flow/README.md](lib/demo/structured-flow/README.md). It
   shows a mandatory failure and rework path.
 
 Running a demo does not prove that the skill was activated natively. Host evidence is reported
@@ -121,12 +121,12 @@ python3 -m unittest discover -s tests -v        # 2.x plugin
 The 2.x suite covers the 2.x plugin: `cf.py` and its gates, the capability registry, the
 dashboard, the release contract and the plugin archive. It does not establish live host
 behaviour or real role independence; the contract in
-[docs/councilflow-2.0.md](docs/councilflow-2.0.md) records what live runs showed.
+[docs/councilflow-2.0.md](lib/docs/councilflow-2.0.md) records what live runs showed.
 
 The offline experiment prototypes have their own tests beside them (`python3 -m unittest discover -s experiments/multi-agent-evolution -v`). In CI the committed plugin
 archive is checked in a job of its own, so a source edit without a rebuilt ZIP does not hide other failures.
 
-Release packaging and portability checks are described in [RELEASE.md](RELEASE.md).
+Release packaging and portability checks are described in [RELEASE.md](lib/docs/releases/RELEASE-2.x.md).
 
 ## Glossary
 
@@ -142,20 +142,20 @@ Release packaging and portability checks are described in [RELEASE.md](RELEASE.m
 
 ## Authority and status
 
-The [Gate 3 Owner Charter](docs/gate3/CouncilFlow-Gate3-v0.2/01-OWNER-CHARTER.md),
+The [Gate 3 Owner Charter](lib/docs/gate3/CouncilFlow-Gate3-v0.2/01-OWNER-CHARTER.md),
 existing Owner decisions, frozen specifications and role policies keep their authority.
 This page clarifies identity only. It does not simplify or change the approved
-architecture. [Research proposals](docs/research/README.md) are non-normative and do not
+architecture. [Research proposals](lib/docs/research/README.md) are non-normative and do not
 authorize implementation or experiments on their own.
 
 This Git repository contains the 3.0 source (`src/`), the superseded 2.x source and its
 installable `dist/councilflow-claude-plugin.zip`, and regression tests for both. Current host evidence and historical archive navigation are
-indexed in [reports/README.md](reports/README.md). Earlier integration and audit records
+indexed in [reports/README.md](lib/reports/README.md). Earlier integration and audit records
 remain historical in the verified local archive.
 Round 6 and Gate 3b reports describe earlier workspaces and are kept unchanged, so they
 do not show how this checkout is activated or configured.
 
 ## Where to go next
 
-- [Documentation index](docs/technical/README.md): every technical document, with its purpose.
+- [Documentation index](lib/docs/technical/README.md): every technical document, with its purpose.
 - [Requirements traceability](https://github.com/luvhscupid/CouncilFlow/blob/9c59bc3d0f98a818b01ad14d0165d92b236105b0/reports/requirements-traceability.md) and [final report](https://github.com/luvhscupid/CouncilFlow/blob/9c59bc3d0f98a818b01ad14d0165d92b236105b0/reports/final.md).
