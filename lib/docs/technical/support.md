@@ -3,7 +3,7 @@
 This page states what the 2.x Claude Code plugin supports, how to install it from this repository,
 how to move from an earlier 2.x install, and what it does not do. The plugin version is the
 `version` field of `plugins/councilflow/.claude-plugin/plugin.json`: `2.2.0`. Release contents and
-checks are in [RELEASE.md](../../RELEASE.md).
+checks are in [RELEASE.md](../releases/RELEASE-2.x.md).
 
 ## Supported platforms
 
@@ -86,7 +86,7 @@ From an earlier 2.x install to 2.2.0:
    open runs before upgrading.
 4. The criterion `timeout` key is additive: a criterion without it keeps the 120 second default.
 5. A custom capability registry written for 2.1 needs the `observation` and `application` fields on
-   every entry. See the upgrade notes in [RELEASE.md](../../RELEASE.md#upgrade).
+   every entry. See the upgrade notes in [RELEASE.md](../releases/RELEASE-2.x.md#upgrade).
 
 No upgrade from an earlier 2.x release was run as a test; the steps above are documented, not
 exercised.

@@ -27,17 +27,17 @@ an original outcome record, its hash and the verified archival commit.
 
 | Collection | Historical conclusion |
 | --- | --- |
-| [councilflow-hardening](councilflow-hardening/README.md) | PARTIAL; formal Gate 3 not run. |
-| [councilflow-final-release-audit](councilflow-final-release-audit/README.md) | Controlled-use software audit; native Gate 3 and host limits remain separate. |
-| [engineering-recovery](engineering-recovery/README.md) | Local source-fidelity/recovery repairs verified; formal native activation not certified. |
-| [councilflow-finalization](councilflow-finalization/README.md) | Consolidation complete; separately governed Gate 3 observation not executed. |
-| [package-check-verified](package-check-verified/README.md) | Historical extracted release snapshot, not current installation source. |
-| [integration-gate3-efficiency](integration-gate3-efficiency/README.md) | Historical integration Planner check passed; no live adapter/billing certification. |
-| [restoration](restoration/README.md) | CONTRACT_RESTORED — NATIVE_ACTIVATION_UNVERIFIED; recorded invocation hit HTTP 401. |
-| [reliability-repair](reliability-repair/README.md) | Engineering repair verified; native workflow unverified at that checkpoint. |
-| [gate3-next](gate3-next/README.md) | Preparation drafts/disposable workspaces; no executed Gate 3 result inferred. |
-| [gate3-preflight-2026-11-12](gate3-preflight-2026-11-12/README.md) | BLOCKED_WITH_EXACT_PREREQUISITES; preparation only, Gate 3 NOT RUN. |
-| [councilflow-e10](councilflow-e10/README.md) | Historical remediation; Gate 3 NOT RUN, E1/E2/E4 host evidence UNVERIFIED. |
+| [councilflow-hardening](https://github.com/luvhscupid/CouncilFlow/blob/archive/records/reports/councilflow-hardening/README.md) | PARTIAL; formal Gate 3 not run. |
+| [councilflow-final-release-audit](https://github.com/luvhscupid/CouncilFlow/blob/archive/records/reports/councilflow-final-release-audit/README.md) | Controlled-use software audit; native Gate 3 and host limits remain separate. |
+| [engineering-recovery](https://github.com/luvhscupid/CouncilFlow/blob/archive/records/reports/engineering-recovery/README.md) | Local source-fidelity/recovery repairs verified; formal native activation not certified. |
+| [councilflow-finalization](https://github.com/luvhscupid/CouncilFlow/blob/archive/records/reports/councilflow-finalization/README.md) | Consolidation complete; separately governed Gate 3 observation not executed. |
+| [package-check-verified](https://github.com/luvhscupid/CouncilFlow/blob/archive/records/reports/package-check-verified/README.md) | Historical extracted release snapshot, not current installation source. |
+| [integration-gate3-efficiency](https://github.com/luvhscupid/CouncilFlow/blob/archive/records/reports/integration-gate3-efficiency/README.md) | Historical integration Planner check passed; no live adapter/billing certification. |
+| [restoration](https://github.com/luvhscupid/CouncilFlow/blob/archive/records/reports/restoration/README.md) | CONTRACT_RESTORED — NATIVE_ACTIVATION_UNVERIFIED; recorded invocation hit HTTP 401. |
+| [reliability-repair](https://github.com/luvhscupid/CouncilFlow/blob/archive/records/reports/reliability-repair/README.md) | Engineering repair verified; native workflow unverified at that checkpoint. |
+| [gate3-next](https://github.com/luvhscupid/CouncilFlow/blob/archive/records/reports/gate3-next/README.md) | Preparation drafts/disposable workspaces; no executed Gate 3 result inferred. |
+| [gate3-preflight-2026-11-12](https://github.com/luvhscupid/CouncilFlow/blob/archive/records/reports/gate3-preflight-2026-11-12/README.md) | BLOCKED_WITH_EXACT_PREREQUISITES; preparation only, Gate 3 NOT RUN. |
+| [councilflow-e10](https://github.com/luvhscupid/CouncilFlow/blob/archive/records/reports/councilflow-e10/README.md) | Historical remediation; Gate 3 NOT RUN, E1/E2/E4 host evidence UNVERIFIED. |
 
 The archive includes the entire original reports tree to preserve internal
 relationships; copies of retained main records are context snapshots, not
