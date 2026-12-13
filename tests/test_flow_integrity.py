@@ -24,7 +24,10 @@ spec = importlib.util.spec_from_file_location("cf_under_test", CF_PATH)
 cf = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cf)
 
-PY = f'"{sys.executable}"'  # the running interpreter: bare `python` is not on PATH everywhere (e.g. Linux with only python3)
+# The running interpreter by bare name, its folder first on PATH: bare `python` is not on PATH everywhere (Linux with
+# only python3), and a full path would leak words like `Library` (macOS) into 2.x keyword classification.
+os.environ["PATH"] = os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", "")
+PY = Path(sys.executable).stem if os.name == "nt" else Path(sys.executable).name
 CRITERIA = [{"id": "AC1", "text": "script prints OK", "command": PY + " -c \"print('OK')\""},
             {"id": "AC2", "text": "script exits cleanly", "command": PY + " -c \"pass\""}]
 PROSE = [{"id": "AC1", "text": "script prints OK"}, {"id": "AC2", "text": "docs mention the flag"}]

@@ -25,6 +25,5 @@ The one Windows failure is environment-only (`open-issues.md` #1) and skips on C
 
 ## Not yet verified
 
-- **CI matrix green on GitHub** (the M0 acceptance bar): NOT RUN, needs the branch pushed.
-- **macOS:** NOT RUN locally; only via CI.
+- **CI run 1 (PR #47, a0a4490):** ubuntu pass, windows pass, macos **fail** (1 test, `open-issues.md` #4) → test fix committed; CI run 2 result recorded below once green.
 - The plan's reported Linux/Python 3.13 zip-byte failure did not reproduce on Python 3.14.4 [VERIFIED]; the fix is preventive.
