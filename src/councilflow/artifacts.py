@@ -129,7 +129,8 @@ def slices(obj) -> dict:
     items = obj.get("slices")
     _need(isinstance(items, list) and items and all(
         isinstance(s, dict) and _text(s.get("slice_id")) and _text(s.get("goal")) and _strs(s.get("writes"))
-        and _strs(s.get("depends_on", [])) for s in items), "slices: slices are {slice_id, goal, writes, depends_on}")
+        and s.get("writes") and _strs(s.get("depends_on", [])) and _strs(s.get("criteria", [])) for s in items),
+        "slices: slices are {slice_id, goal, writes (non-empty), depends_on, criteria}")
     return obj
 
 

@@ -118,6 +118,9 @@ def cmd_init(a, root: Path | None) -> dict:
         raise Refused("conflicting skills chosen: " + "; ".join(conf) + ". Remove one, or pass --allow-conflicts")
     if conf:
         prof["allow_conflicts"] = True
+    unknown = [h for h in hosts if h not in ADAPTERS]  # refuse before writing anything: no partial install
+    if unknown:
+        raise Refused(f"unknown host {unknown[0]!r}; known: {', '.join(ADAPTERS)}")
     target = sk.global_profile_path() if scope == "global" else sk.repo_profile_path(root)
     if target.exists() and not a.yes:
         if not interactive or _ask(f"{target} exists. Replace it (a .bak copy is kept)?", "no", ("yes", "no")) != "yes":
@@ -128,8 +131,6 @@ def cmd_init(a, root: Path | None) -> dict:
     target.write_bytes(dumps(prof))
     installed = {}
     for h in hosts:
-        if h not in ADAPTERS:
-            raise Refused(f"unknown host {h!r}; known: {', '.join(ADAPTERS)}")
         models = {r: prof["roles"][r]["model"] for r in ("planner", "worker", "verifier") if prof["roles"][r].get("model")}
         paths = ADAPTERS[h]().install(Path(a.target) if a.target else sk.home(), a.layout, models, root=root)
         installed[h] = len(paths)

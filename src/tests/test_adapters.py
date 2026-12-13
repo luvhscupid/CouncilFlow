@@ -82,3 +82,36 @@ class ClaudeCodeAdapterTests(RepoCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CodexAdapterTests(RepoCase):
+    def setUp(self):
+        super().setUp()
+        self.home = self.tmp / "home"
+        self.cx = ADAPTERS["codex"]()
+
+    def test_user_install_writes_skill_toml_agents_and_own_shim(self):
+        import tomllib
+        out = self.ok("adapter", "install", "--host", "codex", "--target", self.home,
+                      "--model", "worker=gpt-5-codex", "--model", "verifier=opus")
+        self.assertEqual(len(out["installed"]), 7)
+        worker = tomllib.loads((self.home / ".codex/agents/cf_worker.toml").read_text(encoding="utf-8"))
+        self.assertEqual((worker["name"], worker["model"]), ("cf_worker", "gpt-5-codex"))
+        self.assertIn("Contract (appended by CouncilFlow", worker["developer_instructions"])
+        verifier = tomllib.loads((self.home / ".codex/agents/cf_verifier.toml").read_text(encoding="utf-8"))
+        self.assertNotIn("model", verifier)  # a Claude alias never reaches Codex
+        self.assertIn("read-only by contract", verifier["developer_instructions"])
+        lead = (self.home / ".agents/skills/councilflow/SKILL.md").read_text(encoding="utf-8")
+        self.assertTrue(lead.startswith("---\nname: councilflow\n"))
+        self.assertIn((self.home / ".councilflow/cmd/codex/cf").as_posix(), lead)
+        self.assertIn("`cf_verifier`", lead)
+        self.assertEqual([f for f in self.cx.doctor(self.home) if "not found on PATH" not in f], [])
+
+    def test_codex_and_claude_code_installs_coexist(self):
+        ADAPTERS["claude-code"]().install(self.home)
+        self.cx.install(self.home)
+        self.assertIn("CF_HOST=claude-code", (self.home / ".councilflow/cmd/cf").read_text(encoding="utf-8"))
+        self.assertIn("CF_HOST=codex", (self.home / ".councilflow/cmd/codex/cf").read_text(encoding="utf-8"))
+        self.cx.uninstall(self.home)
+        self.assertTrue((self.home / ".claude/agents/cf-worker.md").exists())
+        self.assertFalse((self.home / ".codex/agents/cf_worker.toml").exists())

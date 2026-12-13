@@ -77,5 +77,36 @@ class LifecycleTests(RepoCase):
             self.assertIn("# Prevents:", body, fn)
 
 
+
+class RecheckTests(RepoCase):
+    def test_tree_moved_after_check_then_recheck_before_dispatch(self):
+        # M6 live finding: a Lead deleted helper files after `cf check`; the run must be recoverable by re-measuring.
+        self.start()
+        self.packet()
+        self.write("calc.py", FIXED)
+        self.report()
+        self.write("helper.json", "{}")
+        self.assertTrue(self.ok("check", self.d)["scope_problems"])
+        (self.repo / "helper.json").unlink()
+        self.refused("dispatch", self.d, contains="run `cf check <run>` again")
+        self.assertEqual(self.ok("check", self.d)["scope_problems"], [])
+        self.ok("dispatch", self.d)
+        self.assertEqual(len(list((self.d / "rejected").glob("CHECK-1-superseded-*.json"))), 1)
+        code, out = self.save_verdict(self.verdict_obj())
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.ok("end", self.d, "--outcome", "verified")["status"], "VERIFIED")
+
+
+class RunsOverviewTests(RepoCase):
+    def test_runs_is_read_only_and_reports_tampering(self):
+        self.verified_run()
+        self.ok("end", self.d, "--outcome", "verified")
+        before = sorted((p.as_posix(), p.stat().st_mtime_ns) for p in self.d.rglob("*"))
+        rows = self.ok("runs")["runs"]
+        self.assertEqual([(r["status"], r["integrity"]) for r in rows], [("VERIFIED", "ok")])
+        self.assertEqual(sorted((p.as_posix(), p.stat().st_mtime_ns) for p in self.d.rglob("*")), before)
+        (self.d / "lead/PACKET-1.json").write_text("{}", encoding="utf-8")
+        self.assertIn("not verified", self.ok("runs")["runs"][0]["integrity"])
+
 if __name__ == "__main__":
     unittest.main()

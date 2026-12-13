@@ -65,9 +65,10 @@ Profiles: `~/.councilflow/skills-profile.json` (global) and `.councilflow/skills
 
 | Host | Status | Evidence |
 | :--- | :--- | :--- |
-| Claude Code (Windows) | Supported | Live runs in `reports/3.0/m2-live`, `m3-live`, `m4-live`; unit and crash suites |
+| Claude Code (Windows) | Supported | Live runs in `lib/reports/3.0/m2-live`, `m3-live`, `m4-live`; unit and crash suites |
 | Claude Code (Linux, macOS) | Supported for `cf` and install; no live host run recorded | CI on ubuntu and macOS runs the full v3 suite, including install from the release zip |
-| Codex, Cursor, Gemini CLI, OpenCode | Not supported | No adapter shipped (Codex adapter planned for 3.1) |
+| Codex CLI | Experimental (adapter after 3.0.0) | Adapter tests; three live runs reached check/dispatch but none ended `verified` (`lib/reports/3.0/m6-m8.md`). Limits: no skill preload, no per-agent sandbox (read-only roles are read-only by contract and hash gates) |
+| Cursor, Gemini CLI, OpenCode | Not supported | No adapter |
 
 ## Records
 

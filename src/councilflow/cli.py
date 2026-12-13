@@ -89,8 +89,15 @@ def next_action(run: dict) -> str:
         return (f"tell the Owner once what failed ({p['reason'][:200]})" +
                 (f" and the proposed fix ({p['offer'][:150]})" if p.get("offer") else "") +
                 "; wait for their choice; then `cf resume <run> --decision retry|skip|abort`" + extra)
-    if run["state"] == "FAILED" and run["attempt"] >= run["max_attempts"]:
+    if run["state"] == "FAILED" and gates.slice_attempt(run) >= run["max_attempts"]:
         return "attempt limit reached: run `cf end <run> --outcome escalated`"
+    sl = gates.active_slice(run)
+    if sl and run["state"] == "PASSED" and sl["slice_id"] != "integration":
+        return f"run `cf advance <run>` to close slice {sl['slice_id']} and open the next one"
+    if sl and run["state"] == "PLANNING":
+        k, total = run["active_slice"] + 1, len(run["slices"]) + 1
+        return (f"slice {sl['slice_id']} ({k}/{total}, goal: {sl['goal'][:150]}): write its packet with writes inside "
+                f"{', '.join(sl['writes'])[:300]}, then `cf packet <run> --from <file>`")
     if run["state"] == "DISPATCH_VERIFIER" and run["settings"]["mutation_probe"] and not run.get("mutated"):
         return "run `cf mutate <run>` (mutation_probe is on), then `cf dispatch <run>`"
     return NEXT[run["state"]]
@@ -352,8 +359,9 @@ def cmd_resume(a) -> dict:
                     write_index(root)
                     return {"status": run["status"], "next_action": next_action(run)}
             # Prevents: re-running a finished attempt or continuing a dead Worker session (invariant 8).
-            need(n < max_a, f"interrupted attempt {n} was the last allowed; resume with --extra-attempt, "
+            need(gates.slice_attempt(run) < max_a, f"interrupted attempt {n} was the last allowed; resume with --extra-attempt, "
                             "or --decision abort")
+            need(not (a.reset and run.get("active_slice")), "--reset would undo slices that already passed")
             restored = reset_to_start(root, snap, d / START_FILES) if a.reset else []
             partial = None if a.reset else {"from_attempt": n, "attempt": n + 1,
                                             "changed": changes_since_start(root, snap)}
@@ -398,6 +406,7 @@ def cmd_packet(a) -> dict:
         need(p["attempt"] == n, f"packet is for attempt {p['attempt']}, the run is on attempt {n}")
         gates.pin(baseline, p)
         gates.planner_skip(baseline, p, d)
+        gates.slice_writes(run, p)
         snap = load(d / SKILLS)
         cats, chosen = sk.resolve_packet(snap, run["task"], p["writes"], [dict(c, source=c.get("source", "lead"))
                                                                            for c in p.get("categories", [])])
@@ -415,7 +424,11 @@ def cmd_packet(a) -> dict:
             run = apply_preflight(run, [], optional)
         # bound by cf, never taken from the author
         ps = run.get("partial_state")
-        p.update(prior_failure=art("verdict", n - 1) if n > 1 and (d / art("verdict", n - 1)).is_file() else None,
+        sl = gates.active_slice(run)
+        if sl:
+            p["slice"] = {"slice_id": sl["slice_id"], "goal": sl["goal"], "criteria": sl["criteria"]}
+        first = n == run.get("slice_base", 1)  # a passed earlier slice's verdict is not a prior failure
+        p.update(prior_failure=art("verdict", n - 1) if not first and (d / art("verdict", n - 1)).is_file() else None,
                  partial_state=ps if ps and ps["attempt"] == n else None, categories=cats,
                  required_skills=sk.bound(chosen["worker"]), verifier_skills=sk.bound(chosen["verifier"]),
                  implementations={r: {k: v for k, v in i.items() if k in ("id", "trust", "template_sha256")}
@@ -436,15 +449,21 @@ def cmd_save_json(a) -> dict:
                 gates.acknowledged(run, load(d / art("packet", n)), obj)
             if a.kind == "verdict":
                 running(run, "VERIFYING")
-                gates.verdict(d, run, load(d / BASELINE), obj)
+                gates.verdict(d, run, gates.criteria_view(run, load(d / BASELINE)), obj)
                 state = "PASSED" if obj["outcome"] == "PASS" else "FAILED"
                 attempts = run["attempts"] + [{"n": n, "result": obj["outcome"]}]
                 run = commit(d, "save-json", f"verdict {obj['outcome']} for attempt {n}",
                              dict(run, state=state, attempts=attempts), {art("verdict", n): dumps(obj)})
             else:
                 running(run, {"report": "DISPATCH_WORKER", "plan": "PLANNING", "slices": "PLANNING"}[a.kind])
-                state = "CHECK" if a.kind == "report" else run["state"]
-                run = commit(d, "save-json", f"{a.kind} accepted for attempt {n}", dict(run, state=state),
+                state, extra = ("CHECK" if a.kind == "report" else run["state"]), {}
+                if a.kind == "slices":
+                    # Prevents: re-slicing mid-run, which would re-scope work that was already verified.
+                    need(n == 1 and not run.get("slices") and not (d / art("packet", 1)).exists(),
+                         "slices are accepted once, on attempt 1 before the first packet")
+                    extra = {"slices": gates.slices_plan(load(d / BASELINE), obj), "active_slice": 0,
+                             "slice_base": 1, "slice_frozen": {}}
+                run = commit(d, "save-json", f"{a.kind} accepted for attempt {n}", dict(run, state=state, **extra),
                              {art(a.kind, n): dumps(obj)})
         except Refused as exc:
             if raw and run["status"] == "RUNNING":  # invalid role output is kept as audit evidence, never as gate input
@@ -456,11 +475,12 @@ def cmd_save_json(a) -> dict:
 
 def cmd_check(a) -> dict:
     with state_changing(a.run) as (d, run):
-        running(run, "CHECK")
+        # Re-measuring before the Verifier is dispatched is allowed: the tree may have moved since the last check.
+        running(run, "CHECK", "DISPATCH_VERIFIER")
         n, baseline, root = run["attempt"], load(d / BASELINE), gates.root_of(d)
         packet = load(d / art("packet", n))
         results = []
-        for c in baseline["criteria"]:
+        for c in gates.criteria_view(run, baseline)["criteria"]:
             if not c.get("command"):
                 continue
             t0 = time.monotonic()
@@ -468,13 +488,15 @@ def cmd_check(a) -> dict:
             results.append({"id": c["id"], "command": c["command"], "exit_code": code if code is not None else -1,
                             "timed_out": timed_out, "duration_s": round(time.monotonic() - t0, 2),
                             "output_tail": redact(out)[-TAIL:]})
-        sc = gates.scope(d, packet)
+        sc = gates.scope(d, packet, run.get("slice_frozen"))
         check = {"schema": "cf3-check-1", "attempt": n, "independent": False, "results": results, "scope": sc,
                  "file_hashes": gates.tree_hashes(d, packet)}
         failed = gates.check_failures(check)
+        old = d / art("check", n)
+        kept = {f"rejected/CHECK-{n}-superseded-{uuid.uuid4().hex[:8]}.json": old.read_bytes()} if old.is_file() else {}
         run = commit(d, "check", f"check attempt {n}: {len(results) - len(failed)}/{len(results)} commands green"
                      + (f", scope problems: {len(sc['problems'])}" if sc["problems"] else ""),
-                     dict(run, state="DISPATCH_VERIFIER", mutated=False), {art("check", n): dumps(check)})
+                     dict(run, state="DISPATCH_VERIFIER", mutated=False), {art("check", n): dumps(check), **kept})
         return {"check": art("check", n), "failed": failed, "scope_problems": sc["problems"], "state": run["state"],
                 "next_action": next_action(run)}
 
@@ -486,7 +508,7 @@ def cmd_mutate(a) -> dict:
         n = run["attempt"]
         packet, check = load(d / art("packet", n)), load(d / art("check", n))
         gates.unchanged_since(d, packet, check["file_hashes"], "the check ran")
-        res = mutation.probe(gates.root_of(d), load(d / SNAPSHOT), d / START_FILES, load(d / BASELINE)["criteria"])
+        res = mutation.probe(gates.root_of(d), load(d / SNAPSHOT), d / START_FILES, gates.criteria_view(run, load(d / BASELINE))["criteria"])
         res.update(attempt=n, file_hashes=gates.tree_hashes(d, packet))
         good = sum(r["discriminates"] is True for r in res["criteria"])
         run = commit(d, "mutate", f"mutation probe attempt {n}: {res['status']}, {good}/{len(res['criteria'])} "
@@ -501,7 +523,10 @@ def cmd_dispatch(a) -> dict:
         running(run, "DISPATCH_VERIFIER")
         n = run["attempt"]
         packet, check = load(d / art("packet", n)), load(d / art("check", n))
-        gates.unchanged_since(d, packet, check["file_hashes"], "the check ran")
+        try:
+            gates.unchanged_since(d, packet, check["file_hashes"], "the check ran")
+        except Refused as exc:
+            raise Refused(f"{exc}; run `cf check <run>` again to re-measure") from None
         # Prevents: a Verifier dispatched before the opt-in mutation evidence it may rely on exists.
         need(not run["settings"]["mutation_probe"] or (d / art("mutation", n)).is_file(),
              "mutation_probe is on: run `cf mutate <run>` before dispatching the Verifier")
@@ -516,12 +541,33 @@ def cmd_dispatch(a) -> dict:
                 "skill_verification": run["settings"]["skill_verification"], "next_action": next_action(run)}
 
 
+def cmd_advance(a) -> dict:
+    """M7: close a passed slice under the full completion gates and open the next (the last opens integration)."""
+    with state_changing(a.run) as (d, run):
+        running(run, "PASSED")
+        sl = gates.active_slice(run)
+        need(sl and sl["slice_id"] != "integration", "only a sliced run with a passed slice (not integration) advances")
+        errs = gates.completion(d, run, gates.criteria_view(run, load(d / BASELINE)))
+        need(not errs, f"refusing to close slice {sl['slice_id']}: " + "; ".join(errs))
+        n = run["attempt"]
+        run = dict(run, state="PLANNING", attempt=n + 1, slice_base=n + 1, active_slice=run["active_slice"] + 1,
+                   slice_frozen=gates.changed_hashes(d), partial_state=None, mutated=False,
+                   slices_done=run.get("slices_done", []) + [{"slice_id": sl["slice_id"], "attempt": n}])
+        nxt = gates.active_slice(run)["slice_id"]
+        run = commit(d, "advance", f"slice {sl['slice_id']} closed at attempt {n}; slice {nxt} opened", run)
+        return {"closed": sl["slice_id"], "active_slice": nxt, "attempt": run["attempt"], "state": run["state"],
+                "next_action": next_action(run)}
+
+
 def cmd_retry(a) -> dict:
     with state_changing(a.run) as (d, run):
         running(run, "FAILED")
         n = run["attempt"]
         # Prevents: unbounded retries and spend (invariant 5).
-        need(n < run["max_attempts"], f"attempt limit {run['max_attempts']} reached; only `cf end --outcome escalated`")
+        need(gates.slice_attempt(run) < run["max_attempts"],
+             f"attempt limit {run['max_attempts']} reached; only `cf end --outcome escalated`")
+        # Prevents: --reset (back to the run's start) wiping slices that already passed.
+        need(not (a.reset and run.get("active_slice")), "--reset would undo slices that already passed")
         restored = reset_to_start(gates.root_of(d), load(d / SNAPSHOT), d / START_FILES) if a.reset else []
         run = commit(d, "retry", f"attempt {n + 1} opened after FAIL"
                      + (f"; reset {len(restored)} paths to start" if a.reset else ""),
@@ -542,8 +588,11 @@ def cmd_end(a) -> dict:
             run = load(d / "run.json")  # the Owner may always abandon a tampered run
         need(run["status"] in ("RUNNING", "PAUSED"), f"the run is already {run['status']}")
         need(run["status"] == "RUNNING" or a.outcome != "verified", "a PAUSED run cannot end verified; resume it first")
+        sl = gates.active_slice(run)
+        need(a.outcome != "verified" or not sl or sl["slice_id"] == "integration",
+             "a sliced run ends verified only after its integration slice passes; run `cf advance <run>`")
         if a.outcome == "verified":
-            errs = gates.completion(d, run, load(d / BASELINE)) if run["state"] == "PASSED" else \
+            errs = gates.completion(d, run, gates.criteria_view(run, load(d / BASELINE))) if run["state"] == "PASSED" else \
                 [f"the run is in {run['state']}; verified needs a PASS verdict for the current attempt"]
             need(not errs, "refusing `end verified`: " + "; ".join(errs))
             n = run["attempt"]
@@ -755,6 +804,27 @@ def cmd_status(a) -> dict:
     return {"summary": "\n".join(lines)}
 
 
+def cmd_runs(a) -> dict:
+    """M8 read-only overview of every run: never recovers, locks or writes; integrity is reported, not repaired."""
+    rows = []
+    for r in sorted(p for p in (repo_root(Path.cwd()) / RUNS).glob("*") if (p / "run.json").is_file()):
+        try:
+            run, integrity = verify(r), "ok"
+        except (Tampered, Refused) as exc:
+            integrity = f"not verified: {str(exc)[:160]}"
+            try:
+                run = load(r / "run.json")
+            except (OSError, ValueError):
+                rows.append({"run_id": r.name, "integrity": integrity})
+                continue
+        sl = gates.active_slice(run)
+        rows.append({"run_id": r.name, "status": run.get("status"), "state": run.get("state"),
+                     "attempt": run.get("attempt"), "slice": sl["slice_id"] if sl else None,
+                     "gaps": len(run.get("gaps", [])), "degraded": degraded(run) if integrity == "ok" else [],
+                     "integrity": integrity})
+    return {"runs": rows}
+
+
 def _read_only(arg: str):
     d = locate(arg)
     entries = read_ledger(d)
@@ -784,7 +854,7 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument("--from", dest="from_", required=True)
         if verb == "save-json":
             p.add_argument("--kind", required=True, choices=sorted(artifacts.VALIDATORS))
-    for verb in ("check", "mutate", "dispatch", "next", "status", "trash"):
+    for verb in ("check", "mutate", "dispatch", "advance", "next", "status", "trash"):
         sub.add_parser(verb).add_argument("run")
     r = sub.add_parser("retry")
     r.add_argument("run")
@@ -827,6 +897,7 @@ def parser() -> argparse.ArgumentParser:
     it.add_argument("--allow-conflicts", action="store_true")
     it.add_argument("--layout", choices=("user", "plugin"), default="user")
     it.add_argument("--target", help="home folder (user layout) or plugin folder (plugin layout)")
+    sub.add_parser("runs", help="read-only overview of every run in this repository")
     dc = sub.add_parser("doctor")
     dc.add_argument("--layout", choices=("user", "plugin"), default="user")
     dc.add_argument("--target")
@@ -846,8 +917,8 @@ def parser() -> argparse.ArgumentParser:
 
 
 VERBS = {"start": cmd_start, "packet": cmd_packet, "save-json": cmd_save_json, "check": cmd_check,
-         "mutate": cmd_mutate, "dispatch": cmd_dispatch, "retry": cmd_retry, "end": cmd_end, "adapter": cmd_adapter, "next": cmd_next,
-         "status": cmd_status, "pause": cmd_pause, "resume": cmd_resume, "preflight": cmd_preflight,
+         "mutate": cmd_mutate, "dispatch": cmd_dispatch, "advance": cmd_advance, "retry": cmd_retry, "end": cmd_end, "adapter": cmd_adapter, "next": cmd_next,
+         "status": cmd_status, "runs": cmd_runs, "pause": cmd_pause, "resume": cmd_resume, "preflight": cmd_preflight,
          "finalize": cmd_finalize, "trash": cmd_trash, "tidy": cmd_tidy,
          "empty-bin": cmd_empty_bin, "init": cmd_init, "doctor": cmd_doctor, "skills": cmd_skills}
 
