@@ -1,0 +1,44 @@
+# 07 — Risks and Decisions
+
+## 1. Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+| :--- | :--- | :--- | :--- |
+| Simplification drops a gate that was catching real false PASSes | Medium | High | Keep pin, nonce, locked FAIL, scope, check, independent Verifier, attempt limit. Verifier judges command meaningfulness by default. Strict profile restores mutation. Port 2.x red-team cases as v3 tests. |
+| Development stalls again on integrity polish | High (history) | High | Acceptance = product capability. New gate needs a named failure (`02 §5`). No "corrective pass" without a milestone. |
+| Skills model becomes the new complexity sink | Medium | Medium | Sidecar optional and tiny; interview ≤ 5 questions; no skill may add a role or a core gate. |
+| Host formats drift | High | Medium | Adapters isolated, generated, re-checked at each spike; core has zero host code. |
+| Skill "enforcement" overpromised on non-Claude hosts | High | Medium | Say exactly what is checked (delivery, acknowledgement, tools, evidence keys) and what is advisory (actual application). |
+| Pause/resume works in tests but not live (host session state lost) | Medium | Medium | Resume depends only on the run dir + checkpoint, never on in-memory host state. Live test in M3. |
+| Long-run context rot still happens | Medium (unproven) | High | Pointer-only Lead, fresh roles, checkpoint, model choice per role; no "2 h" claim until M7 records one. |
+| Windows vs POSIX shell differences in criterion commands | High | Medium | Platform-shell runner, tree kill per OS, CI on 3 OSes, examples use test runners. |
+| Tamper by an agent with filesystem access | Inherent | Low (accepted, D-10) | Tamper-evident hashes in ledger, not a sandbox. |
+| 2.x users stranded | Medium | Medium | `v2-final` tag, side-by-side install, `.councilflow/v3/` separate, migration guide. |
+| Live-run spend blocks acceptance (as D-14 did) | Medium | Medium | D10: approve a small fixed live budget up front. |
+
+## 2. Undecided items — evaluation
+
+**Multiple Workers / cheap vs strong models.** No repo evidence yet that splitting lowers CPAT; cheap-model failures add retries and Verifier runs. Per-role model choice (Lead Opus, Planner/Worker Sonnet, Verifier strong) already gives most of the cost control with zero coordination risk. → Single Worker through M5, sequential slices M7, parallel fleet as an M8 experiment.
+
+**Lead context compression (Headroom).** The Owner wants it for the Lead because everyone relies on the Lead and built-in compaction alone won't help. Both reviews found no live proof, and 2.x's mandatory gate is exactly the "missing capability blocks the run" problem. → First-class optional `context` slot (M3/M4). The Owner may mark it `required` in his own profile today; it becomes a recommended default only after the M8 ≥ 90 min benchmark.
+
+**Mutation probe.** Grok kept it in core; Gemini demoted it. → `strict` profile (M5), with the Verifier asked on every run whether each command would fail without the change. See `10-merge-notes.md`.
+
+**ADR-001 adaptive execution.** Research only. Only its slice-readiness idea is reused (M7).
+
+**Python 3.11+ on user machines.** Already the 2.x baseline, zero dependencies. → Keep; reconsider a single binary only if a real user is blocked.
+
+## 3. Owner decision log
+
+| ID | Question | Options | Recommendation | Owner decision | Date |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| D1 | Cross-platform | Windows only / + Linux + macOS offline | + Linux + macOS offline in M0; live per OS when recorded | | |
+| D2 | Mutation probe | Core default / strict opt-in / drop | Strict opt-in | | |
+| D3 | Skill model | Profile only / sidecar only / both | Both (sidecar optional) | | |
+| D4 | Skill hash-pinning | Default / opt-in | Opt-in `strict_pins` | | |
+| D5 | Lead compression | Mandatory / optional slot / none | Optional slot; Owner profile may require | | |
+| D6 | Multiple Workers | Now / slices later / never | Slices M7, parallel experiment M8 | | |
+| D7 | Second host | Codex / Cursor / Gemini | Codex | | |
+| D8 | Code location | In-place / new `councilflow/` package | New package, `v2-final` tag first | | |
+| D9 | Dashboard | In core / optional viewer / drop | Optional read-only viewer (M8) | | |
+| D10 | Live budget | None / small fixed / open | Small fixed (≈5–8 runs through M5) | | |
