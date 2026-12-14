@@ -1,0 +1,73 @@
+# Reproduction run
+# commit: 744e8b7ad14d0bb04e92fc571d52a9ef61f04e4a (docs-only branch content irrelevant to src/)
+# Python 3.13.18, git version 2.43.0, Linux 6.18.44-fc-v1607, 2026-12-14T02:54:29Z
+# command: PYTHONPATH=src/tests:src:lib/docs/audit-2026-12-14-consolidated/evidence python3 -m unittest -v test_repro
+test_directory_write_accepted_then_blocks_inner_edit (test_repro.R_DS001_DirectoryWrites.test_directory_write_accepted_then_blocks_inner_edit) ... 
+[DS001] check exit 0 {"ok": true, "check": "cf/CHECK-1.json", "failed": [], "scope_problems": ["changed outside the declared writes: pkg/m.py"], "state": "DISPATCH_VERIFIER", "next_action": "run `cf dispatch <run>`"}
+ok
+test_hand_written_check_not_accepted (test_repro.R_DS005_FabricatedCheck.test_hand_written_check_not_accepted) ... 
+[DS005] dispatch with forged check exit 1 {'ok': False, 'error': 'the run is in CHECK, this step needs DISPATCH_VERIFIER; next: run `cf check <run>`'}
+ok
+test_overwrite_committed_check (test_repro.R_DS005b_TamperedRealCheck.test_overwrite_committed_check) ... 
+[DS005b] real check exit 0 ['AC1'] DISPATCH_VERIFIER
+[DS005b] dispatch after forging exit 1 {'ok': False, 'tampered': True, 'error': 'recorded artifacts changed after they were written: cf/CHECK-1.json'}
+ok
+test_verifier_required_evidence_key_ignored (test_repro.R_G001_VerifierSkillsNotEnforced.test_verifier_required_evidence_key_ignored) ... ok
+test_symlink_retarget_after_dispatch_undetected (test_repro.R_G002_SymlinkRetarget.test_symlink_retarget_after_dispatch_undetected) ... ok
+test_new_symlink_outside_writes (test_repro.R_G002b_SymlinkCreatedOutsideWrites.test_new_symlink_outside_writes)
+Is a NEW symlink outside writes caught by the scope gate at all? ... 
+[G002b] check exit 0 {"ok": true, "check": "cf/CHECK-1.json", "failed": [], "scope_problems": ["changed outside the declared writes: sneaky.py"], "state": "DISPATCH_VERIFIER", "next_action": "run `cf dispatch <run>`"}
+ok
+test_conditional_required_mcp_not_checked_at_packet (test_repro.R_G003_PacketIgnoresMcp.test_conditional_required_mcp_not_checked_at_packet) ... ok
+test_conditional_skill_not_pinned (test_repro.R_G004_StrictPinsSkipConditional.test_conditional_skill_not_pinned) ... ok
+test_doctor_plugin_layout_crashes (test_repro.R_G005_DoctorPluginLayout.test_doctor_plugin_layout_crashes) ... ok
+test_env_at_root_is_caught_control (test_repro.R_G006_IgnoredDirSensitive.test_env_at_root_is_caught_control) ... 
+[G006 control] check exit 0 {"ok": true, "check": "cf/CHECK-1.json", "failed": [], "scope_problems": ["changed outside the declared writes: .env"], "state": "DISPATCH_VERIFIER", "next_action": "run `cf dispatch <run>`"}
+ok
+test_env_inside_preexisting_ignored_dir (test_repro.R_G006_IgnoredDirSensitive.test_env_inside_preexisting_ignored_dir) ... ok
+test_dot_write_accepted (test_repro.R_G007_DotWrites.test_dot_write_accepted) ... ok
+test_trash_after_crashed_end (test_repro.R_G008_TrashSkipsRecover.test_trash_after_crashed_end) ... 
+[G008] pending:1 [1, None, 'the run is RUNNING; only a closed run can be moved to bin/', 'after next ->', 1]
+
+[G008] pending:2 [0, None, '']
+
+[G008] pending:3 [0, None, '']
+
+[G008] before_prepare [1, None, 'the run is RUNNING; only a closed run can be moved to bin/', 'after next ->', 1]
+
+[G008] prepare_torn [1, None, 'the run is RUNNING; only a closed run can be moved to bin/', 'after next ->', 1]
+
+[G008] after_prepare [1, True, 'transaction 9747ab96c1544b0387f41c7b75529953 is not finished; run a st', 'after next ->', 0]
+
+[G008] rename:1 [1, True, 'transaction 75e3cb37c851448389eed26d4e81ba80 is not finished; run a st', 'after next ->', 0]
+
+[G008] rename:2 [0, None, '']
+
+[G008] commit_torn [1, True, 'transaction 157f9676fca1467a967e202174cbf78a is not finished; run a st', 'after next ->', 0]
+
+[G008] after_commit [0, None, '']
+ok
+test_required_tool_override_labelled_skill (test_repro.R_G009_OverrideKind.test_required_tool_override_labelled_skill) ... 
+[G009] overrides [{'item': 'nonexistent_tool_xyz', 'kind': 'skill', 'status': 'skipped_with_owner_override', 'reason': 'preflight: CLI not on PATH: nonexistent_tool_xyz', 'at': '2026-12-14T02:54:35+00:00', 'attempt': 1}]
+ok
+test_adapter_bad_model (test_repro.R_G010_UnhandledExceptions.test_adapter_bad_model) ... ok
+test_finalize_missing_review (test_repro.R_G010_UnhandledExceptions.test_finalize_missing_review) ... 
+[G010 finalize] raised FileNotFoundError
+ok
+test_overlap_and_escape_accepted (test_repro.R_G011_Slices.test_overlap_and_escape_accepted) ... ok
+test_prefix_false_positive (test_repro.R_G012_McpPrefix.test_prefix_false_positive) ... ok
+test_run_1000 (test_repro.R_G014_RunNumbering.test_run_1000) ... 
+[G014] next after 1000: 1000_2026-12-14_0954_again
+ok
+test_run_1000_same_slug_same_minute_hangs (test_repro.R_G014_RunNumbering.test_run_1000_same_slug_same_minute_hangs)
+Same task slug in the same minute after run 1000: mkdir collides forever (busy loop). ... 
+[G014 hang] TIMED OUT after 20s: infinite loop confirmed
+ok
+test_dot_evidence_ref_and_key (test_repro.R_IND001_DotSatisfiesEvidence.test_dot_evidence_ref_and_key) ... 
+[IND001] end with '.' as evidence -> 0 VERIFIED
+ok
+
+----------------------------------------------------------------------
+Ran 21 tests in 27.240s
+
+OK
