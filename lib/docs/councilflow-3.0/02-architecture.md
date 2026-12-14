@@ -83,8 +83,9 @@ After `VERIFIED` the run enters `FINALIZE` (Lead re-indexes the project and runs
 | `report-aN.json` | Worker via `cf save-json` | `changed_files`, summary, `skills_read`, blockers — no verdict fields |
 | `check-aN.json` | `cf check` | Command results on the real tree, `independent: false` |
 | `mutation-aN.json` | `cf mutate` | Only when `mutation_probe` is on |
-| `dispatch-aN.json` | `cf dispatch` | Verifier nonce + file hashes |
+| `dispatch-aN.json` | `cf dispatch` | Verifier nonce hash + file hashes |
 | `verdict-aN.json` | Verifier via `cf save-json` | Per-criterion result + basis, echoes nonce |
+| `outbox/` | Worker and Verifier | JSON they write for `cf save-json`; never hashed, consumed and deleted on save. From 3.1, `cf verify` flags any PACKET/REPORT/VERDICT-like file in a role folder that `cf` did not write (orphan check) |
 | `ledger.jsonl` | `cf` only | Append-only events, `source: cf` |
 | `checkpoint.md` | `cf` on every transition | ≤ 2 KB handoff for a fresh Lead |
 | `rejected/` | `cf` | Invalid or superseded artifacts, kept for audit |

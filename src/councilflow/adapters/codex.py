@@ -19,7 +19,7 @@ DESCRIPTION = {"planner": "CouncilFlow Planner: drafts one packet from the task 
                "worker": "CouncilFlow Worker: implements one frozen packet inside its writes and reports JSON.",
                "verifier": "CouncilFlow Verifier: independently judges the change against pinned criteria; never edits."}
 READ_ONLY = ("\n## On Codex\n- Codex cannot make this agent read-only; you are read-only by contract. Run commands "
-             "only to read and check, never to change files. cf compares file hashes and rejects edits.\n")
+             "only to read and check, never to change files; the only file you may write is your JSON in the outbox path of your task. cf compares file hashes and rejects edits.\n")
 
 
 def _codex_model(name: str) -> bool:
@@ -64,9 +64,10 @@ class Codex(Adapter):
                  f"`--from -` (PowerShell: `@'` newline, the JSON, newline, `'@ | & \"{cmd / 'cf.cmd'}\" save-json "
                  f"<run> --kind report --from -`), or write it under the system temp folder (`$env:TEMP`, `$TMPDIR`) "
                  f"and pass that path.\n"
+                 f"- Worker and Verifier write their JSON to the outbox path (`<run>/outbox/<kind>-<n>.json`, printed by `cf packet` and `cf dispatch`) and reply `saved <path>`; then run `save-json <run> --kind report|verdict` with no `--from`. The outbox is under `.councilflow/`, so it is not a repo scope change.\n"
                  f"- If `cf dispatch` says files changed since the check ran, run `cf check <run>` again.\n"
                  f"- Spawn each role as a **new** subagent by name: `cf_planner`, `cf_worker`, `cf_verifier`. Give it "
-                 f"only paths (task, packet, dispatch, check, baseline). Wait for it, take its final JSON message, "
+                 f"only paths (task, packet, dispatch, check, baseline). Wait for it, take its reply (the Planner's JSON, or `saved <path>`), "
                  f"then close it; never reuse a role thread for a later attempt.\n"
                  f"- Subagents share your sandbox: the Planner and Verifier are read-only by contract, and cf rejects "
                  f"a Verifier verdict if file hashes changed after dispatch.\n"

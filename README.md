@@ -26,7 +26,7 @@ criteria and has a **Planner** prepare the work when the task needs one. A fresh
 **Worker** implements it, `cf check` reruns the criterion commands, and an independent
 **Verifier** judges the change with real evidence. `cf end --outcome verified` is
 refused unless the run folder proves every step. A missing tool pauses the run, and you
-decide whether to retry, skip or abort. A failed attempt retries, up to three times, then
+decide whether to retry, skip or abort. A failed attempt is retried, up to three attempts in all, then
 escalates to you.
 
 | Term | Meaning |

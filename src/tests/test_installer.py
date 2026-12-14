@@ -7,7 +7,7 @@ from pathlib import Path
 import time
 from unittest import mock
 
-from helpers import FIXED, RepoCase
+from helpers import CRITERIA, FIXED, RepoCase
 
 from councilflow import skills as sk
 from councilflow.adapters.claude_code import ClaudeCode
@@ -51,6 +51,15 @@ class InitTests(InstallerCase):
         self.packet()
         p = json.loads((self.d / "lead/PACKET-1.json").read_text(encoding="utf-8"))
         self.assertEqual([s["id"] for s in p["required_skills"]], ["karpathy-guidelines"])
+
+    def test_init_stack_is_opt_in_and_pauses_start_when_missing(self):
+        self.ok("init", "--non-interactive", "--yes", "--host", "claude-code", "--stack", "--stack-launcher", "x.cmd")
+        self.assertEqual(self.profile_json()["stack"]["require"], ["headroom", "kompress", "serena", "ponytail"])
+        missing = [{"item": "serena", "ok": False, "why": "serena CLI not on PATH", "fix": "offer", "offer": "x"}]
+        with mock.patch("councilflow.stack.check", return_value=missing):
+            code, out = self.cf("start", "--task", "t", "--criteria", self.jfile("c.json", CRITERIA))
+        self.assertEqual(code, 3, out)
+        self.assertEqual(out["preflight"]["required_missing"][0]["kind"], "stack")
 
     def test_interactive_interview(self):
         self.skill("karpathy-guidelines")

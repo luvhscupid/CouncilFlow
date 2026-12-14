@@ -73,7 +73,7 @@ This applies in **two places**, which the plan keeps separate:
 ```
 
 - **Naming:** `NNN_YYYY-MM-DD_HHMM_<slug>` — zero-padded sequence, local time, no colons (Windows-safe), slug from the task (≤ 40 chars, `a-z0-9-`). Files inside: `ROLE-ARTIFACT-<attempt>.json`, upper-case, so "whose file is this?" is answered by its folder and name.
-- **Automatic:** roles never choose paths. They hand their JSON to `cf save-json --kind …`, and `cf` files it under the right role folder and number. The spec's logical names map 1:1 (`packet-aN` → `lead/PACKET-N.json`, `report-aN` → `worker/REPORT-N.json`, `verdict-aN` → `verifier/VERDICT-N.json`, `check-aN` → `cf/CHECK-N.json`, etc.); integrity rules in `05 §5` apply to the new paths unchanged.
+- **Automatic:** roles never choose paths. `cf` chooses the outbox path (`<run>/outbox/<kind>-<attempt>.json`). They hand their JSON to `cf save-json --kind …`, and `cf` files it under the right role folder and number. The spec's logical names map 1:1 (`packet-aN` → `lead/PACKET-N.json`, `report-aN` → `worker/REPORT-N.json`, `verdict-aN` → `verifier/VERDICT-N.json`, `check-aN` → `cf/CHECK-N.json`, etc.); integrity rules in `05 §5` apply to the new paths unchanged.
 - **`bin/` and integrity — the collision:** failed attempts and rejected files inside an **active or verified** run are *evidence* (the ledger hashes them, and `locked_outcome: FAIL` depends on them), so they stay in the run folder. What goes to `bin/`:
   - whole **closed** runs the Owner discards (`cf trash <run>` moves the folder to `bin/`; `cf empty-bin` deletes);
   - stray files `cf` finds in the council folder that aren't in the artifact inventory;

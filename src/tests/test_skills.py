@@ -283,7 +283,8 @@ class ImplementationTests(SkillCase):
 class ProductTests(SkillCase):
     def test_core_ships_no_category_agents_or_third_party_skills(self):
         self.assertEqual(sorted(p.name for p in (PKG / "templates").iterdir()),
-                         ["lead.SKILL.md", "planner.md", "verifier.md", "worker.md"])
+                         ["exec.SKILL.md", "lead.SKILL.md", "planner.md", "read.SKILL.md", "think.SKILL.md",
+                          "verifier.md", "worker.md"])
         self.assertEqual([p.name for p in (PKG / "builtin_skills").iterdir()], ["cf-criteria-discipline"])
 
     def test_product_text_never_claims_skills_applied(self):

@@ -48,7 +48,7 @@ class LifecycleTests(RepoCase):
         self.start()
         self.refused("packet", self.d, "--from", self.jfile("p.json", self.packet_obj(planner="used")),
                      contains="no plan was saved")
-        plan = {"schema": "cf3-plan-1", "attempt": 1, "summary": "one-line fix", "risks": []}
+        plan = {"schema": "cf3-plan-1", "attempt": 1, "summary": "one-line fix", "risks": [], "issues": [], "findings": []}
         self.ok("save-json", self.d, "--kind", "plan", "--from", self.jfile("plan.json", plan))
         self.ok("packet", self.d, "--from", self.jfile("p.json", self.packet_obj(planner="used")))
 

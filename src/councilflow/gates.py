@@ -6,7 +6,7 @@ import re
 
 from . import artifacts, mutation
 from .snapshot import changes_since_start, index_head_problems
-from .state import Refused, file_sha, load
+from .state import Refused, file_sha, load, sha
 
 # Logical artifact names (05-spec) -> run-relative paths (12-owner-additions OD-2).
 FOLDERS = {"packet": ("lead", "PACKET"), "report": ("worker", "REPORT"), "verdict": ("verifier", "VERDICT"),
@@ -99,6 +99,11 @@ def _ref_exists(d: Path, root: Path, ref: str) -> bool:
         return False
 
 
+def nonce_ok(v: dict, dispatch: dict) -> bool:
+    """The verdict echoes the raw nonce; dispatch stores its hash (old dispatches keep the raw nonce)."""
+    return sha(v["nonce"].encode("utf-8")) == (dispatch.get("nonce_sha256") or sha(dispatch["nonce"].encode("utf-8")))
+
+
 def verdict(d: Path, run: dict, baseline: dict, v: dict) -> None:
     """Everything a verdict must satisfy to be accepted for the current attempt (invariants 2, 3, 4)."""
     n = run["attempt"]
@@ -109,7 +114,7 @@ def verdict(d: Path, run: dict, baseline: dict, v: dict) -> None:
     need(disp.is_file(), f"no Verifier was dispatched for attempt {n}")
     dispatch = load(disp)
     # Prevents: stale, hand-written or cross-attempt verdicts (invariant 2).
-    need(v["nonce"] == dispatch["nonce"], "verdict nonce does not match the dispatch for this attempt")
+    need(nonce_ok(v, dispatch), "verdict nonce does not match the dispatch for this attempt")
     packet = load(Path(d) / art("packet", n))
     unchanged_since(d, packet, dispatch["file_hashes"], "the Verifier was dispatched")
     ids = [c["id"] for c in baseline["criteria"]]
@@ -224,7 +229,7 @@ def pin_problems(d: Path, run: dict) -> list[str]:
 
 
 def verdict_still_valid(d: Path, run: dict, baseline: dict, v: dict) -> None:
-    need(v["nonce"] == load(Path(d) / art("dispatch", run["attempt"]))["nonce"], "verdict nonce does not match")
+    need(nonce_ok(v, load(Path(d) / art("dispatch", run["attempt"]))), "verdict nonce does not match")
     need(all(c["result"] == "pass" for c in v["criteria"]), "the verdict contains a failed criterion")
     meaningfulness(d, run, baseline, v)
 

@@ -34,10 +34,10 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 | :--- | :--- | :--- |
 | `cf start --task <text> --criteria <file> [--max-attempts 3] [--profile minimal\|standard\|strict] [--mutation-probe on\|off] [--strict-pins on\|off] [--skill-verification evidence\|verifier]` | M1 | Create run dir, take start snapshot, pin criteria, assign **provisional** categories from task text only, snapshot skills, write `host.json`, run preflight → `PLANNING` or `PAUSED`. Refuses a repo with submodules or no git (prints why) |
 | `cf packet <run> --from <file>` | M1 | Validate packet (criteria must equal pin); **resolve final categories** (task-text categories from `start` + `writes` paths + Planner/Lead additions); resolve conditional skills; run a packet-scoped preflight for newly selected skills' tools (may pause); bind `required_skills`; apply Planner-skip rule; freeze packet → `DISPATCH_WORKER` |
-| `cf save-json <run> --kind report\|verdict\|plan\|slices --from <file>` | M1 | Validate and store a role output under its attempt name; invalid → `rejected/` |
+| `cf save-json <run> --kind report\|verdict\|plan\|slices [--from <file>]` | M1 | `--from` is optional for report and verdict, which are read from `<run>/outbox/<kind>-<attempt>.json`. Validate and store a role output under its attempt name; invalid → `rejected/` |
 | `cf check <run>` | M1 | Run criterion commands on the real tree → `check-aN.json` |
 | `cf mutate <run>` | M5 | When `mutation_probe` is on: mutation probe → `mutation-aN.json` |
-| `cf dispatch <run>` | M1 | Create nonce + file hashes → `dispatch-aN.json`, `DISPATCH_VERIFIER` |
+| `cf dispatch <run>` | M1 | Create nonce + file hashes → `dispatch-aN.json`, `DISPATCH_VERIFIER`; prints the raw nonce once and the verifier `outbox` path |
 | `cf next <run>` | M1 | Pointer-only status: `{state, attempt, next_action, paths[]}` |
 | `cf retry <run>` | M1 | After FAIL, new attempt with `prior_failure` pointer; refuses at limit |
 | `cf end <run> --outcome verified\|escalated\|abandoned` | M1 | `verified` only if all completion conditions hold (§4) |
@@ -109,7 +109,7 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 
 **`check-aN.json`** — per criterion `{id, command, exit_code, duration_s, stdout_tail, stderr_tail}`, plus `"independent": false`.
 
-**`dispatch-aN.json`** — `{nonce, attempt, file_hashes:{path:sha256}, criteria_sha256, created_at}`.
+**`dispatch-aN.json`** — `{nonce_sha256, attempt, file_hashes:{path:sha256}, criteria_sha256, created_at}`. The raw nonce is printed once by `cf dispatch`; the file stores only its hash.
 
 **`verdict-aN.json`** — `{nonce, attempt, outcome:"PASS|FAIL", criteria:[{id, result:"pass|fail", basis}], command_meaningfulness:[{id, meaningful:true|false, would_fail_without_change:"yes|no|unclear", basis, evidence_refs:[…]}], skill_assessments:[{id, followed:"yes|no|not_observable", basis, evidence_refs:[…]}], skill_notes:[…], evidence:{…}}`. `skill_assessments` is required only when `skill_verification: verifier` (see `03 §4`).
 

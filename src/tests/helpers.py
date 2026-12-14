@@ -35,6 +35,7 @@ def _rm_readonly(func, path, _exc):
 
 class RepoCase(unittest.TestCase):
     def setUp(self):
+        self._nonces: dict[int, str] = {}
         self.tmp = Path(tempfile.mkdtemp(prefix="cf3-"))
         self.addCleanup(shutil.rmtree, self.tmp, onerror=_rm_readonly)
         self.repo = self.tmp / "repo"
@@ -78,11 +79,14 @@ class RepoCase(unittest.TestCase):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             code = cli.main([str(a) for a in args])
-        return code, json.loads(buf.getvalue())
+        out = json.loads(buf.getvalue())
+        return code, out
 
     def ok(self, *args) -> dict:
         code, out = self.cf(*args)
         self.assertEqual(code, 0, out)
+        if args[0] == "dispatch" and "nonce" in out:  # the dispatch file keeps only the hash
+            self._nonces[self.run_json()["attempt"]] = out["nonce"]
         return out
 
     def refused(self, *args, contains: str = "") -> dict:
@@ -116,14 +120,14 @@ class RepoCase(unittest.TestCase):
 
     def report_obj(self, attempt=1, changed=("calc.py",), **kw) -> dict:
         return {"schema": "cf3-report-1", "attempt": attempt, "changed_files": list(changed), "summary": "fixed add",
-                **kw}
+                "issues": [], "findings": [], **kw}
 
     def report(self, attempt=1, **kw) -> dict:
         return self.ok("save-json", self.d, "--kind", "report", "--from",
                        self.jfile(f"report{attempt}.json", self.report_obj(attempt, **kw)))
 
     def nonce(self, attempt=1) -> str:
-        return json.loads((self.d / f"cf/DISPATCH-{attempt}.json").read_text(encoding="utf-8"))["nonce"]
+        return self._nonces[attempt]
 
     def verdict_obj(self, attempt=1, outcome="PASS", criteria=CRITERIA, **kw) -> dict:
         res = "pass" if outcome == "PASS" else "fail"
@@ -132,7 +136,7 @@ class RepoCase(unittest.TestCase):
              "command_meaningfulness": [
                  {"id": c["id"], "meaningful": True, "would_fail_without_change": "yes",
                   "basis": "fails on the unfixed code", "evidence_refs": [f"check-a{attempt}.json#{c['id']}", "calc.py"]}
-                 for c in criteria if c.get("command")]}
+                 for c in criteria if c.get("command")], "issues": [], "findings": []}
         v.update(kw)
         return v
 

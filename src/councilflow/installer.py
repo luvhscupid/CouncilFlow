@@ -113,6 +113,10 @@ def cmd_init(a, root: Path | None) -> dict:
                     notes.append(f"removed {it['id']} from the {role} (your choice)")
                 elif ans == "required":
                     it["required"] = True
+    if getattr(a, "stack", None):  # 14 §5: opt-in; checked before every run by `cf stack` and preflight
+        from .stack import NAMES
+        prof["stack"] = {"require": list(NAMES), "launcher": a.stack_launcher or ""}
+        notes.append("owner stack required: " + ", ".join(NAMES))
     dups, ovl, conf = check_profile(prof, found)
     if conf and not a.allow_conflicts:
         raise Refused("conflicting skills chosen: " + "; ".join(conf) + ". Remove one, or pass --allow-conflicts")

@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import time
 
 EXEC_TIMEOUT = 120  # seconds per criterion command; read at call time so tests can patch it
 
@@ -83,3 +84,17 @@ def run_shell(command: str, cwd=None, timeout=None, env=None) -> tuple[int | Non
         if os.name != "nt":
             proc.stdout.close()
         return None, partial if isinstance(partial, str) else "", True
+
+
+def run_criteria(criteria: list[dict], cwd, tail: int = 2000) -> list[dict]:
+    """Run every criterion that has a command; the redacted output tail is kept, never the full output."""
+    results = []
+    for c in criteria:
+        if not c.get("command"):
+            continue
+        t0 = time.monotonic()
+        code, out, timed_out = run_shell(c["command"], cwd=cwd, timeout=c.get("timeout", 120))
+        results.append({"id": c["id"], "command": c["command"], "exit_code": code if code is not None else -1,
+                        "timed_out": timed_out, "duration_s": round(time.monotonic() - t0, 2),
+                        "output_tail": redact(out)[-tail:]})
+    return results

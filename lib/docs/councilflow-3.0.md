@@ -29,6 +29,17 @@ is missing. `cf resume --decision retry|skip|abort` continues it.
 A run lives in `.councilflow/lib/runs/NNN_YYYY-MM-DD_HHMM_<slug>/`, with one folder per role. `checkpoint.md`
 (2 KB or less) lets a fresh Lead session continue from `cf next` alone.
 
+## Modes (3.1, [`14-think-exec-read.md`](councilflow-3.0/14-think-exec-read.md))
+
+- `/cf:think` (Lead + Planner): brainstorm, then save notes or write an executable `cf3-spec-1`.
+- `/cf:exec <spec>` (Lead + Worker + Verifier): runs the spec end to end without asking the Owner anything.
+- `/cf:read <spec>` (Lead + Verifier): a read-only review. It ends `reviewed`, never `verified`.
+
+Every role returns `issues` and `findings`. `cf lessons` turns the issues into the Lead's "fix it?" list. Findings feed a
+cache that roles read first; it is advice, never evidence. With a `stack` key, the profile requires Headroom + Kompress,
+Serena and ponytail before any role runs (`cf stack --fix`). `cf skills add` adapts a third-party skill to CouncilFlow and
+adds it to the global library, and the Planner puts library skills into a spec.
+
 ## What `cf end --outcome verified` requires
 
 - The pinned criteria are unchanged (`baseline.json` SHA-256).

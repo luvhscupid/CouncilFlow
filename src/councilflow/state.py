@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import uuid
 
@@ -232,6 +233,14 @@ def recorded_hashes(entries) -> tuple[dict, str | None]:
     return hashes, head
 
 
+def cf_since(run: dict, ver: tuple) -> bool:
+    """True when the run was started by cf `ver` or later (older runs keep their old contract)."""
+    return tuple(int(x) for x in re.findall(r"\d+", run.get("cf_version", "0"))[:2]) >= ver
+
+
+ROLE_FILE = re.compile(r"(lead|worker|verifier|planner|cf)/(PACKET|REPORT|VERDICT|PLAN|SLICES|CHECK|DISPATCH|MUTATION)-\d+\.json")
+
+
 def verify(d: Path) -> dict:
     """Re-hash every recorded artifact and walk the chain; returns run.json. Raises Tampered (invariant 11c)."""
     d = Path(d)
@@ -246,6 +255,13 @@ def verify(d: Path) -> dict:
     run = load(d / RUN)
     if run.get("ledger_head") != head:
         raise Tampered("run.json does not belong to the last committed ledger transaction")
+    if cf_since(run, (3, 1)):
+        # Prevents: a role writing a PACKET/REPORT/VERDICT-like file straight into a role folder, bypassing cf's gates.
+        stray = sorted(p.relative_to(d).as_posix() for p in d.glob("*/*.json")
+                       if ROLE_FILE.fullmatch(p.relative_to(d).as_posix()) and p.relative_to(d).as_posix() not in hashes)
+        if stray:
+            raise Tampered(f"files in the role folders were not written by cf: {', '.join(stray)}; "
+                           "roles may only write under outbox/")
     return run
 
 

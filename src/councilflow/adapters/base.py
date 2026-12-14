@@ -20,12 +20,12 @@ ROLES = ("planner", "worker", "verifier")
 # Canonical contract footers, appended by cf to every role prompt; a role implementation cannot remove them.
 FOOTER = {
     "planner": "\n## Contract (appended by CouncilFlow, not negotiable)\n- Read-only. Output one JSON object with "
-               "`schema: cf3-plan-1`.\n- You cannot edit files, issue verdicts, change criteria or talk to the Owner.\n",
-    "worker": "\n## Contract (appended by CouncilFlow, not negotiable)\n- Change only the packet's `writes`. Output one "
-              "JSON object with `schema: cf3-report-1`, no verdict fields.\n- You cannot edit criteria, stage, commit, "
+               "`schema: cf3-plan-1`. It carries `issues` and `findings` lists (may be empty).\n- You cannot edit files, issue verdicts, change criteria or talk to the Owner.\n",
+    "worker": "\n## Contract (appended by CouncilFlow, not negotiable)\n- Change only the packet's `writes` plus your outbox file. Write one "
+              "JSON object with `schema: cf3-report-1`, no verdict fields, to the outbox path you were given; your final message is the single line `saved <path>`. It carries `issues` and `findings` lists (may be empty).\n- You cannot edit criteria, stage, commit, "
               "issue verdicts or talk to the Owner.\n",
-    "verifier": "\n## Contract (appended by CouncilFlow, not negotiable)\n- Never edit files. Output one JSON object with "
-                "`schema: cf3-verdict-1` echoing the dispatch nonce.\n- A PASS cannot rest on a failing check or a "
+    "verifier": "\n## Contract (appended by CouncilFlow, not negotiable)\n- Never edit repository files; write only your verdict JSON to the outbox path you were given, with "
+                "`schema: cf3-verdict-1` echoing the nonce the Lead gave you; your final message is the single line `saved <path>`. It carries `issues` and `findings` lists (may be empty).\n- A PASS cannot rest on a failing check or a "
                 "meaningless command; you cannot talk to the Owner.\n",
 }
 

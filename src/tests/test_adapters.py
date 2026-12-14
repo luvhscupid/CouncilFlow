@@ -22,7 +22,10 @@ class ClaudeCodeAdapterTests(RepoCase):
 
     def test_user_install_writes_lead_skill_role_agents_and_shim(self):
         out = self.ok("adapter", "install", "--host", "claude-code", "--target", self.home, "--model", "worker=haiku")
-        self.assertEqual(len(out["installed"]), 7)
+        self.assertEqual(len(out["installed"]), 10)
+        think = (self.home / ".claude/skills/cf-think/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("name: cf-think\n", think)
+        self.assertIn((self.home / ".councilflow/cmd/cf").as_posix(), think)
         worker = (self.home / ".claude/agents/cf-worker.md").read_text(encoding="utf-8")
         self.assertIn("model: haiku", worker)
         self.assertIn("  - cf-criteria-discipline", worker)
@@ -38,9 +41,13 @@ class ClaudeCodeAdapterTests(RepoCase):
     def test_plugin_layout_is_namespaced(self):
         plug = self.tmp / "plug"
         self.cc.install(plug, "plugin")
-        self.assertEqual(json.loads((plug / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))["name"], "councilflow")
-        self.assertIn("  - councilflow:cf-criteria-discipline", (plug / "agents/cf-worker.md").read_text(encoding="utf-8"))
-        self.assertIn("`councilflow:cf-verifier`", (plug / "skills/councilflow/SKILL.md").read_text(encoding="utf-8"))
+        self.assertEqual(json.loads((plug / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))["name"], "cf")
+        self.assertIn("  - cf:cf-criteria-discipline", (plug / "agents/cf-worker.md").read_text(encoding="utf-8"))
+        self.assertIn("`cf:cf-verifier`", (plug / "skills/councilflow/SKILL.md").read_text(encoding="utf-8"))
+        for mode in ("think", "exec", "read"):  # /cf:think, /cf:exec, /cf:read
+            text = (plug / f"skills/{mode}/SKILL.md").read_text(encoding="utf-8")
+            self.assertIn(f"name: {mode}\n", text)
+            self.assertIn("`cf:cf-worker`", text)
 
     def test_uninstall_removes_only_unmodified_files_it_wrote(self):
         self.cc.install(self.home)
