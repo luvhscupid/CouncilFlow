@@ -1,0 +1,33 @@
+# Baseline test run on 744e8b7ad14d0bb04e92fc571d52a9ef61f04e4a — Python 3.13.18, Linux 6.18.44-fc-v1607, 2026-12-14T02:55:01Z
+## src/tests
+Ran 118 tests in 37.076s
+
+OK
+## lib/demo/receipt
+Ran 13 tests in 0.419s
+
+OK
+## lib/demo/csv-summary
+Ran 15 tests in 1.846s
+
+OK
+## lib/demo/structured-flow
+Ran 5 tests in 0.323s
+
+OK
+## lib/demo/gate3-demo
+Ran 9 tests in 0.281s
+
+OK
+## lib/reports/demo/verification
+Ran 5 tests in 1.138s
+
+OK
+## lib/reports/csv-summary/verification
+Ran 6 tests in 1.966s
+
+OK
+## lib/experiments/multi-agent-evolution
+Ran 40 tests in 0.254s
+
+OK
