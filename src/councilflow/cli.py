@@ -474,6 +474,13 @@ def cmd_packet(a) -> dict:
         fired = {"roles": {r: [s for s in chosen[r] if s.get("fired_by")] for r in chosen},
                  "tools": [{"id": c, "kind": "tool", "required": s["required"]} for r in chosen for s in chosen[r]
                            if s.get("fired_by") for c in s.get("requires", {}).get("cli", [])]}
+        # Prevents: a fired skill's MCP server being skipped at packet time (only its CLIs were checked).
+        fired_mcp = [m for r in chosen for s in chosen[r] if s.get("fired_by") for m in s.get("requires", {}).get("mcp", [])]
+        if fired_mcp:
+            names = sk.configured_mcps(gates.root_of(d))
+            fired["tools"] += [{"id": m, "kind": "mcp", "required": s["required"], "configured": sk.mcp_present(m, names)}
+                               for r in chosen for s in chosen[r] if s.get("fired_by")
+                               for m in s.get("requires", {}).get("mcp", [])]
         required, optional = preflight_findings(fired)
         required = [r for r in required if r["item"] not in {o["item"] for o in run["overrides"]}]
         if required:

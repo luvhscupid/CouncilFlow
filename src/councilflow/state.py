@@ -38,7 +38,10 @@ def sha(data: bytes) -> str:
 
 
 def file_sha(p: Path) -> str | None:
-    return sha(p.read_bytes()) if p.is_file() and not p.is_symlink() else None
+    # Prevents: retargeting a symlink escaping integrity checks (it used to hash as None before and after).
+    if p.is_symlink():
+        return "symlink:" + sha(os.readlink(p).replace("\\", "/").encode("utf-8"))
+    return sha(p.read_bytes()) if p.is_file() else None
 
 
 def now() -> str:

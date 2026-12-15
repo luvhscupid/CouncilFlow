@@ -94,7 +94,9 @@ def _ref_exists(d: Path, root: Path, ref: str) -> bool:
     if (Path(d) / target).is_file() and ".." not in target.replace("\\", "/").split("/"):
         return True
     try:
-        return (root / artifacts.rel_path(target)).exists()
+        # Prevents: a directory (".", "src/") or a symlink out of the repo passing as an evidence file.
+        f = root / artifacts.rel_path(target)
+        return f.is_file() and f.resolve().is_relative_to(Path(root).resolve())
     except Refused:
         return False
 
@@ -197,7 +199,8 @@ def evidence_problems(d: Path, run: dict, packet: dict, report: dict, v: dict) -
     """(blocking problems, gaps). Evidence keys gate only required skills; optional ones become gaps (03 §4 step 5)."""
     errs, gaps, root = [], [], root_of(d)
     have = {**report.get("evidence", {}), **v.get("evidence", {})}
-    for s in packet.get("required_skills", []):
+    # Prevents: the Verifier's own mandatory skills going unchecked (only Worker skills were gated).
+    for s in packet.get("required_skills", []) + packet.get("verifier_skills", []):
         if s["id"] in _waived(run):
             continue
         for key in s.get("evidence_keys", []):
@@ -217,6 +220,13 @@ def evidence_problems(d: Path, run: dict, packet: dict, report: dict, v: dict) -
         if missing:
             errs.append(f"skill_verification is verifier: no skill_assessments entry for {', '.join(missing)}")
         errs += [f"Verifier judged {i} not followed" for i in want if got.get(i, {}).get("followed") == "no"]
+    # The Verifier acknowledges its own required skills in skill_assessments (self-reported, never proof).
+    vwant = [s["id"] for s in packet.get("verifier_skills", []) if s.get("required") and s["id"] not in _waived(run)]
+    vgot = {a.get("id"): a for a in v.get("skill_assessments", []) if isinstance(a, dict)}
+    vmissing = [i for i in vwant if i not in vgot]
+    if vmissing:
+        errs.append(f"required Verifier skills not acknowledged in skill_assessments: {', '.join(vmissing)}")
+    errs += [f"Verifier reports its own skill {i} not followed" for i in vwant if vgot.get(i, {}).get("followed") == "no"]
     return errs, gaps
 
 
