@@ -192,6 +192,9 @@ def cmd_start(a) -> dict:
         raise EnvProblem(why)
     need(bool(a.spec) != bool(a.criteria), "pass exactly one of --criteria or --spec")
     sp, sp_raw = specmod.load_spec(Path(a.spec)) if a.spec else (None, b"")
+    stale = stale_spec(root, sp, a) if sp else None
+    if stale and stale.get("reopened"):
+        return stale
     exp = specmod.expand(root, sp, a.allow_large_expansion) if sp else {}
     task = a.task or (sp or {}).get("task")
     need(task, "--task is required without --spec")
@@ -227,6 +230,8 @@ def cmd_start(a) -> dict:
            "settings": {"mutation_probe": mutation, "strict_pins": pins,
                         "skill_verification": a.skill_verification or prof.get("skill_verification", "evidence")},
            "active_slice": None, "gaps": [], "overrides": [], "cf_version": __version__}
+    if stale:
+        run["spec_stale"] = stale
     files = {}
     if sp:  # the spec is the plan: frozen into the run, so the Worker reads exactly what was approved
         base["spec"] = {"path": str(a.spec), "sha256": sha(sp_raw), "workdir": sp["workdir"], "writes": sp["writes"],
@@ -249,6 +254,8 @@ def cmd_start(a) -> dict:
     run = apply_preflight(run, required, optional)
     with run_lock(d):
         run = commit(d, "start", f"run started with {len(crit)} criteria"
+                     + (f"; spec base {stale['base_commit'][:12]} is behind HEAD {stale['head'][:12]}: the Owner chose "
+                        "run anyway" if stale else "")
                      + (f"; paused by preflight: {required[0]['why']}" if required else ""), run, files)
     write_index(root)
     return {"run": str(d), "run_id": d.name, "state": run["state"], "dirty_at_start": len(snap["files"]),
@@ -258,6 +265,44 @@ def cmd_start(a) -> dict:
             **({"spec": "planner/SPEC.md", "workdir": sp["workdir"] or "."} if sp else {}),
             **({"expansion": {k: len(v) for k, v in exp.items()}} if exp else {}),
             **cache.pointer(root), "next_action": next_action(run), "_exit": 3 if run["status"] == "PAUSED" else 0}
+
+
+def stale_spec(root: Path, sp: dict, a) -> dict | None:
+    """A spec records the commit it was planned on. When HEAD moved, the Owner decides: run anyway or reopen think."""
+    base = sp.get("base_commit")
+    if not base:
+        need(not a.stale, "--stale applies only to a spec that records its base_commit")
+        return None
+    head = session.head_commit(root)
+    if head == base:
+        need(not a.stale, "the spec is not stale (its base_commit is HEAD); drop --stale")
+        return None
+    r = snapshot_git(root, "diff", "--name-only", "-z", base, head)
+    moved = sorted(set(n for n in r.stdout.decode("utf-8", "replace").split("\0") if n) & set(sp["writes"])) \
+        if r.returncode == 0 else None
+    info = {"base_commit": base, "head": head, "think_session": sp.get("think_session"),
+            "writes_changed": moved if moved is not None else "unknown (base commit not found)"}
+    if not a.stale:
+        exc = Refused(f"the spec was planned on {base[:12]}, but HEAD is {head[:12]}; ask the Owner: run anyway, or "
+                      "reopen /cf:think?")
+        exc.data = {"stale_spec": info, "next_action": (
+            "ask the Owner once: \"The code moved since this spec was planned. Run anyway, or reopen /cf:think?\" Then "
+            f"`cf start --spec {a.spec} --stale run-anyway` or `cf start --spec {a.spec} --stale reopen`")}
+        raise exc
+    if a.stale == "run-anyway":
+        return dict(info, decision="run_anyway", at=now())
+    sid = sp.get("think_session")
+    need(sid, "this spec names no think session to reopen; plan again with /cf:think")
+    text = (f"reopened from /cf:exec: spec {a.spec} was planned on {base[:12]}, HEAD is {head[:12]}"
+            + (f"; spec writes changed since: {', '.join(moved)}" if moved else ""))
+    rec = session.record(root, sid, None, "decision", data=json.dumps({"text": text}).encode("utf-8"))
+    return {"reopened": sid, "recorded": rec["recorded"], "stale_spec": info,
+            "next_action": f"continue /cf:think on session {sid}: converge again, then save or execute"}
+
+
+def snapshot_git(root: Path, *args):
+    from .snapshot import git
+    return git(root, *args)
 
 
 # ---- preflight, pause, resume (02-architecture §4) ----------------------------------------------------------------
@@ -304,11 +349,14 @@ def item_required(skills: dict, item: str | None) -> bool:
     return any(i["id"] == item and i.get("required") for i in items)
 
 
-def paused(run: dict, reason: str, item=None, offer=None, required=False, interrupted=None) -> dict:
+def paused(run: dict, reason: str, item=None, offer=None, required=False, interrupted=None, cause=None,
+           tier=None) -> dict:
     # Prevents: losing an hour of work, or silent degradation, when a tool breaks (02-architecture §4).
     pause = {"reason": reason, "item": item, "offer": offer, "required": required,
-             "options": ["retry", "skip", "abort"], "interrupted": interrupted, "state_before": run["state"],
-             "at": now()}
+             "options": ["retry", "abort"] if cause == "spec_gap" else ["retry", "skip", "abort"],
+             "interrupted": interrupted, "state_before": run["state"], "at": now()}
+    if cause:
+        pause.update(cause=cause, tier=tier)
     return dict(run, status="PAUSED", state="PAUSED", pause=pause, open_issue=reason)
 
 
@@ -396,7 +444,17 @@ def cmd_resume(a) -> dict:
         files, max_a = {}, run["max_attempts"] + (1 if a.extra_attempt else 0)
         if a.extra_attempt:
             notes.append(f"attempt limit raised to {max_a} by the Owner")
-        if intr.get("role") == "worker":
+        gap = p.get("cause") == "spec_gap"
+        if gap:
+            need(dec == "retry", "a spec gap is answered or abandoned: --decision retry --answer \"...\" or --decision abort")
+            need(a.answer and a.answer.strip(), "a spec gap needs the Owner's answer: --answer \"<their words>\"")
+            run = dict(run, spec_answers=run.get("spec_answers", []) + [
+                {"attempt": n, "tier": p.get("tier"), "gap": p["reason"], "answer": a.answer, "at": now()}])
+            max_a += 1  # the spec's silence, not the Worker's failure: it does not use up an attempt
+            notes.append(f"spec gap answered by the Owner: {a.answer[:120]}; attempt limit {max_a}")
+        else:
+            need(not a.answer, "--answer applies only to a spec-gap pause")
+        if intr.get("role") == "worker" or gap:
             packet = load(d / art("packet", n))
             risky = [s["id"] for s in packet.get("steps", []) if s.get("side_effect")]
             if risky:
@@ -417,9 +475,10 @@ def cmd_resume(a) -> dict:
             restored = reset_to_start(root, snap, d / START_FILES) if a.reset else []
             partial = None if a.reset else {"from_attempt": n, "attempt": n + 1,
                                             "changed": changes_since_start(root, snap)}
-            notes.append(f"attempt {n} closed as interrupted; attempt {n + 1} opens with a fresh Worker"
+            why = "spec_gap" if gap else "interrupted"
+            notes.append(f"attempt {n} closed as {why}; attempt {n + 1} opens with a fresh Worker"
                          + (f"; reset {len(restored)} paths to start" if a.reset else ""))
-            run = dict(run, attempts=run["attempts"] + [{"n": n, "result": "interrupted"}], attempt=n + 1,
+            run = dict(run, attempts=run["attempts"] + [{"n": n, "result": why}], attempt=n + 1,
                        state="PLANNING", partial_state=partial)
         else:
             need(not a.reset, "--reset applies only when a Worker was interrupted (or use `cf retry --reset`)")
@@ -435,7 +494,7 @@ def cmd_resume(a) -> dict:
                           overrides=overrides, gaps=gaps), files)
         out = {"status": run["status"], "state": run["state"], "attempt": run["attempt"],
                "next_action": next_action(run)}
-        if intr.get("role") == "worker" and not a.reset:
+        if (intr.get("role") == "worker" or gap) and not a.reset:
             out["partial_state"] = run["partial_state"]
         if broke:
             out["lock_broken"] = broke
@@ -489,6 +548,8 @@ def cmd_packet(a) -> dict:
         if sl:
             p["slice"] = {"slice_id": sl["slice_id"], "goal": sl["goal"], "criteria": sl["criteria"]}
         first = n == run.get("slice_base", 1)  # a passed earlier slice's verdict is not a prior failure
+        if run.get("spec_answers"):
+            p["spec_answers"] = run["spec_answers"]  # the Owner's answers to earlier spec gaps; part of the spec now
         p.update(prior_failure=art("verdict", n - 1) if not first and (d / art("verdict", n - 1)).is_file() else None,
                  partial_state=ps if ps and ps["attempt"] == n else None, categories=cats,
                  required_skills=sk.bound(chosen["worker"]), verifier_skills=sk.bound(chosen["verifier"]),
@@ -530,8 +591,22 @@ def cmd_save_json(a) -> dict:
                          "slices are accepted once, on attempt 1 before the first packet")
                     extra = {"slices": gates.slices_plan(load(d / BASELINE), obj), "active_slice": 0,
                              "slice_base": 1, "slice_frozen": {}}
-                run = commit(d, "save-json", f"{a.kind} accepted for attempt {n}", dict(run, state=state, **extra),
-                             {art(a.kind, n): dumps(obj)})
+                b = obj.get("blocker") if a.kind == "report" else None
+                if b and b["kind"] == "spec_gap":
+                    # Prevents: a Worker improvising where the spec is silent on something the Owner owns.
+                    gap = spec_gap_event(d, run, b) if b["tier"] == 3 else None
+                    offer = ("reopen /cf:think (the gap is recorded in its session), then `cf resume <run> --decision "
+                             "abort`" if b["tier"] == 3 else
+                             "ask the Owner the question, then `cf resume <run> --decision retry --answer \"<their answer>\"`")
+                    nxt = paused(dict(run, state=state, **extra), f"spec gap (tier {b['tier']}): {b['detail']}",
+                                 offer=offer, cause="spec_gap", tier=b["tier"])
+                    if gap:
+                        nxt["pause"]["think_gap"] = gap
+                    run = commit(d, "save-json", f"report accepted for attempt {n}; paused: spec gap tier {b['tier']}",
+                                 nxt, {art(a.kind, n): dumps(obj)})
+                else:
+                    run = commit(d, "save-json", f"{a.kind} accepted for attempt {n}", dict(run, state=state, **extra),
+                                 {art(a.kind, n): dumps(obj)})
         except Refused as exc:
             if raw and run["status"] == "RUNNING":  # invalid role output is kept as audit evidence, never as gate input
                 name = f"rejected/{a.kind.upper()}-{n}-{uuid.uuid4().hex[:8]}.json"
@@ -545,7 +620,24 @@ def cmd_save_json(a) -> dict:
             cache.render(gates.root_of(d))
         if not a.from_:
             outbox_path(d, a.kind, n).unlink(missing_ok=True)
-        return {"saved": art(a.kind, n), "state": run["state"], "next_action": next_action(run)}
+        out = {"saved": art(a.kind, n), "state": run["state"], "next_action": next_action(run)}
+        if run["status"] == "PAUSED":
+            out.update(status="PAUSED", pause=run["pause"], _exit=3)
+        return out
+
+
+def spec_gap_event(d: Path, run: dict, b: dict) -> dict | None:
+    """Tier 3: record the gap in the think session the spec came from, so /cf:think reopens on it."""
+    sp = specmod.parse((d / "planner/SPEC.md").read_bytes().decode("utf-8-sig"), "SPEC.md") if run.get("spec") else {}
+    sid = sp.get("think_session")
+    if not sid:
+        return None
+    try:
+        rec = session.record(gates.root_of(d), sid, None, "gap", data=json.dumps(
+            {"text": b["detail"], "tier": 3, "source": f"{run['run_id']} attempt {run['attempt']}"}).encode("utf-8"))
+    except Refused as exc:
+        return {"session": sid, "error": str(exc)}
+    return {"session": sid, "recorded": rec["recorded"]}
 
 
 def notes_required(run: dict) -> bool:
@@ -767,7 +859,7 @@ def cmd_think(a) -> dict:
 
 def cmd_review(a) -> dict:
     if a.action == "start":
-        return specmod.review_start(repo_root(Path.cwd()), a.target)
+        return specmod.review_start(repo_root(Path.cwd()), a.target, a.run)
     need(a.from_, "cf review verdict needs --from <file>")
     return specmod.review_verdict(a.target, a.from_)
 
@@ -971,6 +1063,8 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--spec", help="executable spec from /cf:think (criteria, workdir and writes come from it)")
     s.add_argument("--max-attempts", type=int, default=3)
     s.add_argument("--allow-large-expansion", action="store_true")
+    s.add_argument("--stale", choices=("run-anyway", "reopen"), help="the Owner's answer when the spec's base_commit "
+                   "is not HEAD")
     s.add_argument("--profile", choices=("minimal", "standard", "strict"))
     s.add_argument("--mutation-probe", choices=("on", "off"))
     s.add_argument("--strict-pins", choices=("on", "off"))
@@ -1000,6 +1094,7 @@ def parser() -> argparse.ArgumentParser:
     re_.add_argument("--extra-attempt", action="store_true")
     re_.add_argument("--side-effects", choices=("done", "not-done", "unknown"))
     re_.add_argument("--break-lock", action="store_true")
+    re_.add_argument("--answer", help="the Owner's answer to a spec-gap pause (bound into the next packet)")
     sub.add_parser("preflight").add_argument("run", nargs="?")
     td = sub.add_parser("tidy", help="propose moving stray files and old abandoned runs to bin/")
     td.add_argument("--days", type=int, default=30)
@@ -1060,6 +1155,7 @@ def parser() -> argparse.ArgumentParser:
     rv.add_argument("action", choices=("start", "verdict"))
     rv.add_argument("target", help="spec path (start) or review folder (verdict)")
     rv.add_argument("--from", dest="from_", help="verdict file, or - for stdin")
+    rv.add_argument("--run", help="start: the run that executed the spec (default: the newest run of this exact spec)")
     e = sub.add_parser("end")
     e.add_argument("run")
     e.add_argument("--outcome", required=True, choices=("verified", "escalated", "abandoned"))
@@ -1085,7 +1181,7 @@ def main(argv=None) -> int:
     except Paused as exc:
         out, code = {"ok": False, "paused": True, "error": str(exc)}, 3
     except Refused as exc:
-        out, code = {"ok": False, "error": str(exc)}, 1
+        out, code = {"ok": False, "error": str(exc), **getattr(exc, "data", {})}, 1
     except EnvProblem as exc:
         out, code = {"ok": False, "error": str(exc)}, 2
     print(json.dumps(out, ensure_ascii=False, separators=(",", ":")))

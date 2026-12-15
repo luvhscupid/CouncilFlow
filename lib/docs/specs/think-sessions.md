@@ -103,6 +103,27 @@ items in the ledger.
   session, and the snapshot names them as background (marked if the file changed since).
 - Intent events after an approval outdate it and the final output; a new approval outdates the final output.
 
+## /cf:exec hardening (phase 5)
+
+- **Stale spec.** `cf start --spec` compares the spec's `base_commit` with HEAD. When they differ it refuses (exit 1)
+  with `stale_spec: {base_commit, head, think_session, writes_changed}` and asks the Lead to put one question to the
+  Owner: run anyway, or reopen /cf:think? `--stale run-anyway` starts the run and logs the decision in `run.json`
+  (`spec_stale`) and the ledger. `--stale reopen` starts no run and records an Owner `decision` in the spec's think
+  session, which outdates its draft and approval. Specs without `base_commit` (3.1) are not checked.
+- **Gap test (worker.md).** The Worker decides a gap itself only if no criterion observes it, it stays inside the
+  writes, it changes no `core`/`added` outcome, touches nothing `guarded` and adds no unapproved `optional` item.
+  - Tier 1: decided and logged as an issue of kind `judgment` (new issue kind).
+  - Tier 2: `blocker: {kind: spec_gap, tier: 2, detail}`. cf accepts the report and pauses the run itself
+    (`pause.cause: spec_gap`, options retry/abort). `cf resume --decision retry --answer "<Owner's words>"` is required;
+    it closes the attempt as `spec_gap`, raises the attempt limit by one (the spec's silence is not the Worker's
+    failure), and cf binds every answer so far into the next packet as `spec_answers`.
+  - Tier 3: as tier 2, and cf records a `gap` event (tier 3, source run and attempt) in the spec's think session, which
+    outdates its approval so /cf:think reopens on it. The offered resume is abort.
+- **/cf:read.** `cf review start <spec> [--run <run>]` collects the tier-1 judgment calls from the run that executed
+  this exact spec (default: the newest such run) into `REVIEW.json` as `judgment_calls` (`J1`, ...). The verdict must
+  carry `judgments: [{id, result: consistent|conflicts, basis}]` for exactly those calls, and a PASS cannot stand on a
+  conflict.
+
 ## Item ledger
 
 - A proposal that creates, changes, demotes or drops an item that is `core` or `guarded` (before or after) is held as

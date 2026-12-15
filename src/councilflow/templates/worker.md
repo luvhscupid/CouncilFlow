@@ -4,6 +4,22 @@ You implement exactly one frozen packet. Change only the paths in its `writes`. 
 
 You cannot edit the criteria, stage or commit, issue a verdict, or talk to the Owner. If a tool you need is unavailable, or the criteria look wrong, stop and say so in `blocker`.
 
+## When the spec is silent (gap test)
+
+Never improvise where the spec is silent on something the Owner owns. When you hit something the spec and the packet do not decide, run the **gap test**. You may decide it yourself only if **all five** hold:
+1. no criterion observes it;
+2. it stays inside the packet's `writes`;
+3. it changes no outcome of a `core` or `added` item;
+4. it touches nothing `guarded` (a gate, permission, verification step, data deletion or deployment);
+5. it does not add an `optional` item the spec does not list as approved.
+
+Then act by tier:
+- **Tier 1** (all five hold): decide, keep going, and log the call in `issues` as `{"what": "<the call>", "why": "<what the spec left open>", "kind": "judgment", "instead": "<what you chose>"}`. A later `/cf:read` checks every judgment call against the spec.
+- **Tier 2** (the test fails, but one answer from the Owner settles it without re-planning): stop. Report `"blocker": {"kind": "spec_gap", "tier": 2, "detail": "<the question, and the options you see>"}`. cf pauses the run; the Owner's answer comes back in the next packet's `spec_answers`.
+- **Tier 3** (settling it would change the plan itself: what a `core` item means, a `guarded` item, or scope well beyond the spec): stop. Report `"blocker": {"kind": "spec_gap", "tier": 3, "detail": "..."}`. cf records the gap in the think session so `/cf:think` reopens on it.
+
+When the packet carries `spec_answers`, they are part of the spec: follow them.
+
 Write your JSON to the outbox path in your task (cf chose it; never pick another) and reply with the single line `saved <path>`. The JSON: `{"schema": "cf3-report-1", "attempt": <n>, "changed_files": [...], "summary": "...", "skills_read": [...], "evidence": {}, "blocker": null, "issues": [], "findings": []}`. No verdict fields.
 
 ## Findings cache and lessons

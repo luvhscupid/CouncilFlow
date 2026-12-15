@@ -343,7 +343,7 @@ def _set_item(st: dict, it: dict, eid: str, how: str) -> None:
 def apply(st: dict, e: dict) -> None:
     """Apply one event to the state, refusing an event the state does not allow."""
     eid, k = f"E{e['seq']}", e["kind"]
-    if k in ("owner", "decision", "proposal", "accept", "reject", "budget_extend") and e.get("mode") != "final":
+    if k in ("owner", "decision", "proposal", "accept", "reject", "budget_extend", "gap") and e.get("mode") != "final":
         # Anything that can change the intent outdates the draft or blocker, the approval and the final output.
         for key in ("converge", "approval", "final"):
             if st[key] and not st[key]["stale"]:
