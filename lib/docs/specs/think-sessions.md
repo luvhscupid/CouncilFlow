@@ -1,7 +1,10 @@
 # Think sessions (think/exec redesign, phase 1)
 
-Design approved 2026-12-15. Phase 1 adds the session state only; the think/planner prompts still describe 3.1
-behaviour until phase 2. Code: `src/councilflow/session.py`. Tests: `src/tests/test_think_session.py`.
+Design approved 2026-12-15. Phase 1 added the session state; phase 2 swapped the roles: the Lead opens, records the
+Owner verbatim, sets the autonomy level and relays (`templates/think.SKILL.md`); the Planner owns the items and writes
+`cf3-think-1` to the outbox (`templates/planner.md`). Owner decision 2026-12-15: `cf-planner` gets the Write tool,
+outbox-only by contract (as the Verifier in 3.1). Code: `src/councilflow/session.py`. Tests:
+`src/tests/test_think_session.py`. Live acceptance run: `lib/reports/think-redesign/phase2-scratch/`.
 
 ## Files
 
@@ -53,11 +56,12 @@ Events are referred to as `E<seq>`.
             "trace": "added only", "absence": "added only"}],
  "drop": ["I4"],
  "constraints": [{"text": "...", "source": ".claude/CLAUDE.md"}],
- "sections": {"plan": "...", "missed": "...", "risks": ["..."], "questions": [{"q": "...", "default": "..."}]},
+ "sections": {"plan": "...", "missed": "...", "risks": ["..."], "uncertain": ["..."], "questions": [{"q": "...", "default": "..."}]},
  "issues": [], "findings": []}
 ```
 
-`round` must be the session's next round. `items` is a delta: an item left out is unchanged, one restated unchanged is
+`round` must be the session's next round. `sections.missed` is required ("nothing found" is fine), at most 5
+`questions`; `uncertain` holds what only the Owner can decide (a needed change to a protection goes here). `items` is a delta: an item left out is unchanged, one restated unchanged is
 ignored. Refused: an `added` item without `trace` and `absence`, an `added` item that is `guarded`, more than 3 `added`
 items in the ledger.
 

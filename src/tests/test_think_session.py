@@ -1,8 +1,19 @@
 """Think sessions (think/exec redesign phase 1): the append-only event log, the item ledger and the snapshot."""
 import json
 from pathlib import Path
+import unittest
 
 from helpers import RepoCase
+
+TPL = Path(__file__).resolve().parents[1] / "councilflow" / "templates"
+GUARDED = [  # the guarded rule, kept word for word through the role swap
+    "| `guarded` | Does it change a gate, permission, verification step, data deletion or deployment? | Improve how; "
+    "never weaken the protection. |",
+    "An `added` item may never be `guarded`. Only the Owner raises a change to a protection; if you think one is "
+    "needed, put it under Uncertain.",
+    "A `guarded` item must not weaken a protection (gates, permissions, verification, deletion, deployment). If it "
+    "would, say so instead of planning it.",
+]
 
 OWNER = "  build a website for councilflow —\n\twith the council graph, ñ  \n"
 
@@ -16,6 +27,8 @@ def added(iid, **kw):
 
 
 def think(rnd=1, items=(), **kw):
+    kw.setdefault("sections", {})
+    kw["sections"].setdefault("missed", "nothing found")
     return {"schema": "cf3-think-1", "round": rnd, "items": list(items), "issues": [], "findings": [], **kw}
 
 
@@ -138,14 +151,17 @@ class ThinkSessionTests(RepoCase):
             (think(1, [added("I1", **{"class": "guarded"})]), "never be guarded"),
             (think(1, [added(f"I{n}") for n in range(1, 5)]), "at most 3 added"),
             (think(2, [item("I1")]), "round 2, the session is on round 1"),  # a stale reply
-            ({"schema": "cf3-think-1", "round": 1, "items": []}, "`issues` and `findings` are required"),
+            ({"schema": "cf3-think-1", "round": 1, "items": [], "sections": {"missed": ""}},
+             "`issues` and `findings` are required"),
+            ({"schema": "cf3-think-1", "round": 1, "items": [], "issues": [], "findings": []}, "with `missed`"),
+            (think(1, sections={"questions": [{"q": "q", "default": "d"}] * 6}), "at most 5 questions"),
             (think(1, [item("X1")]), "item id"),
         ]
         for obj, msg in cases:
             code, out = self.planner(obj, rnd=1)
             self.assertEqual(code, 1, (msg, out))
             self.assertIn(msg, out["error"])
-        self.assertEqual(len(list((self.d / "rejected").glob("think-1-*.json"))), 6)  # evidence kept
+        self.assertEqual(len(list((self.d / "rejected").glob("think-1-*.json"))), 8)  # evidence kept
         self.assertEqual(self.status()["rounds"], 0)
         self.assertEqual(self.planner(think(1, [added("I1")]))[0], 0)
 
@@ -168,12 +184,13 @@ class ThinkSessionTests(RepoCase):
         self.planner(think(1, [item("I1", text="landing page"), added("I2", text="council graph"),
                                item("I3", "optional", "creative", text="dark mode")],
                            constraints=[{"text": "no new dependencies", "source": ".claude/CLAUDE.md"}],
-                           sections={"plan": "one page", "missed": "", "risks": ["scope creep"],
+                           sections={"plan": "one page", "missed": "", "risks": ["scope creep"], "uncertain": ["deploy target"],
                                      "questions": [{"q": "logo?", "default": "text logo"}]}))
         self.lead("accept", {"proposal": "E4", "by": "lead-assumed"})
         out = self.ok("think", "snapshot", self.s)
         self.assertLess(out["tokens"], 1500)
         self.assertNotIn("warning", out)
+        self.assertTrue(out["next_action"].startswith("dispatch a fresh Planner"), out["next_action"])
         text = Path(out["snapshot"]).read_text(encoding="utf-8")
         for want in ["autonomy level 2 (budget 2)", "E1: ", "E3 (owner): keep it static",
                      "I1 [core · build] in — landing page (E4; E4 accepted E5 (lead-assumed))",
@@ -181,6 +198,7 @@ class ThinkSessionTests(RepoCase):
                      "is hard to see (E4; E4 proposed)", "I3 [optional · creative] optional — dark mode",
                      "C1 keep it static (source: owner; E3)", "C2 no new dependencies (source: .claude/CLAUDE.md; E4)",
                      "## Planner (from E4, round 1)", "### What the prompt missed\nnothing found",
+                     "### Uncertain (for the Owner)\n- deploy target",
                      "- logo? (default: text logo)"]:
             self.assertIn(want, text)
 
@@ -206,3 +224,27 @@ class ThinkSessionTests(RepoCase):
     def test_think_save_still_works_and_needs_its_flags(self):
         self.refused("think", "save", "--from", "x.md", contains="--to")
         self.refused("think", "save", "--from", "x.md", "--to", "d.md", "--kind", "owner", contains="notes or spec")
+
+
+class RoleSwapTemplateTests(unittest.TestCase):
+    def setUp(self):
+        self.think = (TPL / "think.SKILL.md").read_text(encoding="utf-8")
+        self.planner = (TPL / "planner.md").read_text(encoding="utf-8")
+
+    def test_guarded_rule_kept_word_for_word(self):
+        for rule in GUARDED:
+            self.assertIn(rule, self.planner)
+
+    def test_lead_no_longer_engineers_the_idea(self):
+        for gone in ("Enhanced prompt", "enhanced prompt", "Approval gate", "go, or tweak?", "What would make this "
+                     "exceptional", "passes **all four** tests", "[core|added|optional]"):
+            self.assertNotIn(gone, self.think)
+        for want in ("cf think start --owner-from -", "--kind autonomy", "cf think snapshot", "cf think record",
+                     "never write items", "--kind accept", "budget_extend"):
+            self.assertIn(want, self.think)
+
+    def test_planner_owns_items_and_explores_by_level(self):
+        self.assertNotIn("do not run a separate brainstorm", self.planner)
+        for want in ("you own the items", "Explore only `creative` items", "passes **all four** tests",
+                     "At most **3** `added` items", "cf3-think-1", "saved <path>", "snapshot path"):
+            self.assertIn(want, self.planner)

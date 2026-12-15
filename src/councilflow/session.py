@@ -31,6 +31,8 @@ LEAD_KINDS = tuple(k for k in KINDS if k != "proposal")
 TAGS, CLASSES = ("core", "added", "optional"), ("creative", "build", "guarded")
 BUDGET = {1: 1, 2: 2, 3: 3, 4: 5}  # autonomy level -> Planner dispatches (enforced in phase 3)
 MAX_ADDED = 3
+MAX_QUESTIONS = 5
+SECTIONS = ("plan", "missed", "risks", "uncertain", "questions")
 SOFT, HARD = 1500, 2500  # snapshot size in estimated tokens (characters / 4)
 OWNER_QUOTE = 400  # characters of each Owner message quoted in the snapshot; the full text stays in events.jsonl
 ITEM_ID = re.compile(r"I[1-9][0-9]*")
@@ -168,19 +170,22 @@ def proposal(obj) -> dict:
     cons = obj.get("constraints", [])
     _need(isinstance(cons, list) and all(isinstance(c, dict) and _text(c.get("text")) and _text(c.get("source"))
                                          for c in cons), f"{src}: constraints are [{{text, source}}]")
-    sec = obj.get("sections", {})
-    _need(isinstance(sec, dict), f"{src}: sections is an object")
-    for k in ("plan", "missed"):
-        _need(k not in sec or isinstance(sec[k], str), f"{src}: sections.{k} is text")
-    _need(isinstance(sec.get("risks", []), list) and all(_text(r) for r in sec.get("risks", [])),
-          f"{src}: sections.risks lists text")
+    sec = obj.get("sections")
+    _need(isinstance(sec, dict) and isinstance(sec.get("missed"), str),
+          f"{src}: sections is an object with `missed` (what the Owner's words and the ledger overlooked; "
+          "\"nothing found\" if so)")
+    _need("plan" not in sec or isinstance(sec["plan"], str), f"{src}: sections.plan is text")
+    for k in ("risks", "uncertain"):
+        _need(isinstance(sec.get(k, []), list) and all(_text(r) for r in sec.get(k, [])),
+              f"{src}: sections.{k} lists text")
     qs = sec.get("questions", [])
     _need(isinstance(qs, list) and all(isinstance(q, dict) and _text(q.get("q")) and _text(q.get("default"))
                                        for q in qs), f"{src}: sections.questions are [{{q, default}}]")
+    _need(len(qs) <= MAX_QUESTIONS, f"{src}: at most {MAX_QUESTIONS} questions; give the rest a default in the plan")
     obj = artifacts.role_notes(dict(obj), src, True)
     return {"round": obj["round"], "items": items, "drop": sorted(set(drop)),
             "constraints": [{"text": c["text"], "source": c["source"]} for c in cons],
-            "sections": {k: sec[k] for k in ("plan", "missed", "risks", "questions") if k in sec},
+            "sections": {k: sec[k] for k in SECTIONS if k in sec},
             "issues": obj["issues"], "findings": obj["findings"]}
 
 
@@ -439,7 +444,7 @@ def status(root: Path, arg: str) -> dict:
             "approval": st["approval"] and st["approval"]["choice"], "next_action": next_action(d, st)}
 
 
-def next_action(d: Path, st: dict) -> str:
+def next_action(d: Path, st: dict, snapped: bool = False) -> str:
     s = Path(d).name
     if not st["owner"]:
         return f"record the Owner's words verbatim: `cf think record {s} --kind owner --from -`"
@@ -448,7 +453,8 @@ def next_action(d: Path, st: dict) -> str:
         return (f"pending core changes in {', '.join(props)} change nothing until accepted: ask the Owner, then "
                 f"`cf think record {s} --kind accept|reject --from -` with {{\"proposal\": \"{props[0]}\"}}")
     rnd = len(st["proposals"]) + 1
-    return (f"`cf think snapshot {s}`, then dispatch a fresh Planner with the snapshot path; it writes cf3-think-1 JSON "
+    first = "dispatch" if snapped else f"`cf think snapshot {s}`, then dispatch"
+    return (f"{first} a fresh Planner with the snapshot path; it writes cf3-think-1 JSON "
             f"to {outbox_path(d, rnd).as_posix()} and replies \"saved <path>\"; then `cf think record {s}` (no --from)")
 
 
@@ -505,6 +511,8 @@ def render(d: Path, events: list[dict], st: dict) -> tuple[str, dict]:
             body += ["### What the prompt missed", s["missed"].strip() or "nothing found"]
         if s.get("risks"):
             body += ["### Risks"] + [f"- {r}" for r in s["risks"]]
+        if s.get("uncertain"):
+            body += ["### Uncertain (for the Owner)"] + [f"- {u}" for u in s["uncertain"]]
         if s.get("questions"):
             body += ["### Questions"] + [f"- {q['q']} (default: {q['default']})" for q in s["questions"]]
         sec["planner"] = body + [""]
@@ -529,7 +537,7 @@ def snapshot(root: Path, arg: str) -> dict:
                           f"{big}. Ask the Planner to shorten its sections next round, or trim the item texts")
         _write(d / SNAPSHOT, text.encode("utf-8"))
     out = {"session": d.name, "snapshot": str(d / SNAPSHOT), "tokens": n, "sha256": sha(text.encode("utf-8")),
-           "next_action": next_action(d, st)}
+           "next_action": next_action(d, st, snapped=True)}
     if n > SOFT:
         out["warning"] = (f"snapshot is ~{n} tokens, over the soft limit of {SOFT} (hard {HARD}); ask the Planner to "
                           "keep its sections shorter")
