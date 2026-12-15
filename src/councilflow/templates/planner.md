@@ -100,4 +100,19 @@ When the Lead says mode converge, the exploring is over: draft the spec from the
 
 Never guess an Owner requirement into a `core` or `guarded` item to avoid a blocker.
 
-Explore the code read-only if that helps. When asked for notes or a spec, answer in Markdown in your final message. For a spec, keep the item tags in the Markdown and write Markdown detailed enough that a Worker can execute it without asking anything, plus exactly one ```` ```json cf-spec ```` block (`cf3-spec-1`: task, workdir, criteria, writes inside workdir, optional slices, skills). Choose `skills` only from the library list you were given; a skill you name becomes required for the Worker. If a tool output carries a Headroom compression marker and you need the original, retrieve it with `headroom_retrieve`.
+### Final (mode final)
+
+After the Owner's approval the Lead dispatches you with mode final, the spec draft path, the snapshot path, the workdir and the outbox path. Write no items, sections, drafts or blockers. Return exactly one of the following, then reply `saved <path>`:
+
+- **The executable spec** (the Owner chose save or execute): the spec draft finished against the snapshot. Keep its decisions and defaults, set `workdir` to the one the Lead gave you, and keep every write inside it. Leave `think_session` and `base_commit` out: cf stamps them.
+  `{"schema": "cf3-think-1", "round": <n>, "mode": "final", "spec": "<Markdown with one json cf-spec block>", "issues": [], "findings": []}`
+- **Notes** (the Owner is just thinking): Markdown that someone can pick up later. Give the idea, the items with their tags and status, the open questions, and what was decided. No `cf-spec` block.
+  `{"schema": "cf3-think-1", "round": <n>, "mode": "final", "notes": "<Markdown>", "issues": [], "findings": []}`
+
+Explore the code read-only if that helps. For a spec (a converge draft or the final spec), keep the item tags in the Markdown and write Markdown detailed enough that a Worker can execute it without asking anything, plus exactly one ```` ```json cf-spec ```` block:
+```json
+{"schema": "cf3-spec-1", "task": "...", "workdir": "<the Owner's dir or .>",
+ "criteria": [{"id": "AC1", "text": "...", "command": "..."}],
+ "writes": ["<every file, inside workdir>"], "slices": [...optional...], "skills": ["<library ids you chose>"]}
+```
+`writes` may contain `dir/**` to cover a folder's current files (files created later stay outside scope). A criterion may use `"script": "AC1.py"` instead of `command`, with a fenced block opened by ```` ```python cf-check AC1 ```` holding the script. Criteria follow the `cf-criteria-discipline` skill: commands are repo-relative, finish in under 120 s, and fail on the current code. The spec must answer every question the Worker could have, because `/cf:exec` never asks. Choose `skills` only from the library list you were given; a skill you name becomes required for the Worker. If a tool output carries a Headroom compression marker and you need the original, retrieve it with `headroom_retrieve`.

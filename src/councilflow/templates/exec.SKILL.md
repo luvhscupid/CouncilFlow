@@ -11,6 +11,7 @@ You are the Lead. The spec already holds every decision, so **do not ask the Own
    - Exit 3: tell the Owner to continue in the new window, then stop.
    - Exit 2: report what is missing, then stop.
 2. Run `cf start --spec <spec path>`. Keep the run path.
+   - Think notes are not a spec: cf refuses them. Tell the Owner to finish them in `/cf:think` (reopen with `cf think start --seed <path>`).
    - The spec is frozen into the run as `planner/SPEC.md`, and the Planner counts as used.
    - Read any `lead_skills` it prints.
    - Exit 3 means preflight paused: report it once, then stop.

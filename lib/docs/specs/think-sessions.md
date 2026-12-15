@@ -25,13 +25,14 @@ like any other and refused as tampering if cf would not have recorded it. Tamper
 ## CLI
 
 ```
-cf think start [--owner-from <file|->]           # new session; optionally records the Owner's first words
-cf think dispatch <session> [--converge]         # gate before every Planner dispatch: budget, snapshot, outbox path
+cf think start [--owner-from <file|->] [--seed <notes>]   # new session; Owner's first words; notes as background
+cf think dispatch <session> [--converge|--final]         # gate before every Planner dispatch: budget, snapshot, outbox
 cf think record <session> [--from <file|->]      # default: the Planner outbox for the current round (kind proposal)
 cf think record <session> --kind <kind> --from <file|->
 cf think snapshot <session>
 cf think status <session>
-cf think save --from <file|-> --to <path> [--kind notes|spec]   # unchanged from 3.1
+cf think save <session> --to <path> [--force]   # the final spec or notes, built from the log
+cf think save --from <file|-> --to <path> [--kind notes|spec]   # 3.1 form, kept; notes get the marker
 ```
 
 ## Events
@@ -44,7 +45,7 @@ cf think save --from <file|-> --to <path> [--kind notes|spec]   # unchanged from
 | `accept` / `reject` | `{proposal: "E5", items?: [...], by, note?}` for pending core changes; `{items: [...]}` alone approves or declines optional items | Lead |
 | `autonomy` | `{level: 1-4, line?}`; budget 1/2/3/5 explore rounds | Lead |
 | `budget_extend` | `{by: n, reason}` | Lead |
-| `approval` | `{choice: save\|execute}` | Lead |
+| `approval` | `{choice: save\|execute, workdir}` (cf adds `base_commit`), or `{choice: notes}` | Lead |
 | `gap` | `{text, tier?: 1-3, source?}` | Lead |
 
 Events are referred to as `E<seq>`.
@@ -83,6 +84,24 @@ items in the ledger.
   A converge output carries no `items`, `drop`, `constraints` or `sections`.
 - Any later `owner`, `decision`, `proposal`, `accept`, `reject` or `budget_extend` event outdates the draft or blocker
   (`stale`); `spec-draft.md` is removed and `next_action` asks to converge again.
+
+## End of think (phase 4)
+
+- One question, "save it for now, or execute it now?", recorded as `approval` with the workdir. A save/execute approval
+  needs a current spec draft; cf adds `base_commit` (HEAD at that moment). `notes` is only for an Owner who said they are
+  just thinking, and needs no draft.
+- `cf think dispatch <s> --final` needs a current approval. The Planner returns `"mode": "final"` with `spec` (its
+  workdir must equal the approval's, and it may not set `think_session` or `base_commit`) or `notes`, matching the
+  choice. It is recorded in the log; it does not count against the budget.
+- `cf think save <s> --to <path>` builds the file from the log alone. For a spec, cf adds `think_session` and
+  `base_commit` to the `cf-spec` block (re-serialised with indent 2) and validates it like any spec. The choice never
+  enters the file, so save and execute give byte-identical specs. For notes, the first line is
+  `<!-- cf3-notes-1 session=<id> -->`.
+- The spec parser refuses any document whose first line is the notes marker, so `cf start --spec` (`/cf:exec`) and
+  `cf review` reject notes, even notes that contain a `cf-spec` block.
+- `cf think start --seed <notes>` reopens notes in a new session: `session.json` keeps the path, sha256 and source
+  session, and the snapshot names them as background (marked if the file changed since).
+- Intent events after an approval outdate it and the final output; a new approval outdates the final output.
 
 ## Item ledger
 

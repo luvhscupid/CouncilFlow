@@ -21,7 +21,7 @@ import re
 import sys
 import uuid
 
-from . import artifacts, spec as specmod
+from . import artifacts, snapshot as gitmod, spec as specmod
 from .state import Refused, Tampered, canon, dumps, load, now, run_lock, sha
 
 THINK = Path(".councilflow") / "think"
@@ -159,9 +159,11 @@ def proposal(obj) -> dict:
     _need(isinstance(obj, dict) and obj.get("schema") == src, f"Planner output: schema must be {src}")
     _need(isinstance(obj.get("round"), int) and obj["round"] >= 1, f"{src}: round must be a positive integer")
     mode = obj.get("mode", "explore")
-    _need(mode in ("explore", "converge"), f"{src}: mode is explore or converge")
+    _need(mode in ("explore", "converge", "final"), f"{src}: mode is explore, converge or final")
     if mode == "converge":
         return _converge(obj)
+    if mode == "final":
+        return _final(obj)
     items = obj.get("items", [])
     _need(isinstance(items, list), f"{src}: items is a list")
     items = [_item(it, src) for it in items]
@@ -227,6 +229,33 @@ def _converge(obj: dict) -> dict:
     return dict(out, issues=o["issues"], findings=o["findings"])
 
 
+def _final(obj: dict) -> dict:
+    """Final output after the Owner's approval: the executable spec (save/execute) or notes ("just thinking")."""
+    src = "cf3-think-1 final"
+    for k in ("items", "drop", "constraints", "sections", "spec_draft", "blocker", "defaults"):
+        _need(not obj.get(k), f"{src}: no {k} here")
+    _need(("spec" in obj) != ("notes" in obj), f"{src}: return exactly one of spec or notes")
+    out = {"round": obj["round"], "mode": "final"}
+    if "spec" in obj:
+        _need(_text(obj["spec"]), f"{src}: spec is the spec's Markdown")
+        sp = specmod.parse(obj["spec"], "spec")
+        _need("think_session" not in sp and "base_commit" not in sp,
+              f"{src}: leave think_session and base_commit out; cf stamps them")
+        out["spec"] = obj["spec"]
+    else:
+        _need(_text(obj["notes"]), f"{src}: notes is Markdown")
+        _need(not obj["notes"].startswith(specmod.NOTES), f"{src}: leave the notes marker out; cf adds it")
+        out["notes"] = obj["notes"]
+    o = artifacts.role_notes(dict(obj), src, True)
+    return dict(out, issues=o["issues"], findings=o["findings"])
+
+
+def norm_workdir(wd) -> str:
+    _need(isinstance(wd, str) and wd.strip(), "approval: workdir is required for save and execute (\".\" is the "
+          "repository root)")
+    return "" if wd.strip() in (".", "./") else artifacts.rel_path(wd).rstrip("/")
+
+
 def lead_event(kind: str, obj) -> dict:
     """Payload of an event the Lead records (everything but `proposal`)."""
     if kind == "owner":
@@ -269,8 +298,10 @@ def lead_event(kind: str, obj) -> dict:
         _need(_text(obj.get("reason")), "budget_extend: reason is required")
         return {"by": n, "reason": obj["reason"]}
     if kind == "approval":
-        _need(obj.get("choice") in ("save", "execute"), "approval: choice is save or execute")
-        return {"choice": obj["choice"]}
+        ch = obj.get("choice")
+        _need(ch in ("save", "execute", "notes"), "approval: choice is save, execute or notes (notes only when the "
+              "Owner said they are just thinking)")
+        return {"choice": ch} if ch == "notes" else {"choice": ch, "workdir": norm_workdir(obj.get("workdir"))}
     if kind == "gap":
         _need(_text(obj.get("text")), "gap: text is required")
         out = {"text": obj["text"]}
@@ -287,7 +318,8 @@ def lead_event(kind: str, obj) -> dict:
 
 def _empty() -> dict:
     return {"owner": [], "decisions": [], "items": {}, "pending": {}, "constraints": [], "proposals": [],
-            "autonomy": None, "extended": 0, "approval": None, "gaps": [], "rejected": [], "converge": None}
+            "autonomy": None, "extended": 0, "approval": None, "gaps": [], "rejected": [], "converge": None,
+            "final": None}
 
 
 def budget(st: dict) -> tuple[int, int]:
@@ -311,8 +343,13 @@ def _set_item(st: dict, it: dict, eid: str, how: str) -> None:
 def apply(st: dict, e: dict) -> None:
     """Apply one event to the state, refusing an event the state does not allow."""
     eid, k = f"E{e['seq']}", e["kind"]
-    if st["converge"] and k in ("owner", "decision", "proposal", "accept", "reject", "budget_extend"):
-        st["converge"]["stale"] = eid  # anything that can change the intent outdates the draft or blocker
+    if k in ("owner", "decision", "proposal", "accept", "reject", "budget_extend") and e.get("mode") != "final":
+        # Anything that can change the intent outdates the draft or blocker, the approval and the final output.
+        for key in ("converge", "approval", "final"):
+            if st[key] and not st[key]["stale"]:
+                st[key]["stale"] = eid
+    if k == "approval" and st["final"] and not st["final"]["stale"]:
+        st["final"]["stale"] = eid
     if k == "owner":
         st["owner"].append({"id": eid, "text": e["text"]})
     elif k == "decision":
@@ -325,6 +362,18 @@ def apply(st: dict, e: dict) -> None:
               f"{eid}: proposal is for round {e['round']}, the session is on round {len(st['proposals']) + 1}")
         if e.get("mode") == "converge":
             _converge_apply(st, e, eid)
+            return
+        if e.get("mode") == "final":
+            a = st["approval"]
+            _need(a and not a["stale"], f"{eid}: a final output needs the Owner's current approval (save, execute or notes)")
+            _need(("notes" in e) == (a["choice"] == "notes"),
+                  f"{eid}: the Owner chose {a['choice']}; return {'notes' if a['choice'] == 'notes' else 'the spec'}")
+            if "spec" in e:
+                wd = specmod.parse(e["spec"], "spec")["workdir"]
+                _need(wd == a["workdir"], f"{eid}: the spec's workdir is {wd or '.'!r}; the Owner chose "
+                      f"{a['workdir'] or '.'!r}")
+            st["final"] = {"id": eid, "kind": "notes" if "notes" in e else "spec", "stale": None}
+            st["proposals"].append({"id": eid, "round": e["round"], "mode": "final", "held": []})
             return
         _need(st["autonomy"], f"{eid}: set the autonomy level before the first Planner round")
         used, allowed = budget(st)
@@ -391,7 +440,13 @@ def apply(st: dict, e: dict) -> None:
     elif k == "budget_extend":
         st["extended"] += e["by"]
     elif k == "approval":
-        st["approval"] = {"id": eid, "choice": e["choice"]}
+        if e["choice"] != "notes":
+            # Prevents: saving or executing a spec the Owner never saw as a draft with its defaults.
+            c = st["converge"]
+            _need(c and c["kind"] == "spec" and not c["stale"], f"{eid}: save or execute needs a current spec draft; "
+                  "converge first (notes are for an Owner who is just thinking)")
+            _need(e.get("base_commit"), f"{eid}: approval has no base_commit")
+        st["approval"] = {"id": eid, **{x: e[x] for x in ("choice", "workdir", "base_commit") if x in e}, "stale": None}
     elif k == "gap":
         st["gaps"].append({"id": eid, **{x: e[x] for x in ("text", "tier", "source") if x in e}})
     else:
@@ -440,6 +495,18 @@ def fold(events: list[dict]) -> dict:
 
 # ---- verbs ---------------------------------------------------------------------------------------------------------
 
+def _seed(root: Path, path: str) -> dict:
+    """Notes from an earlier think session, reopened as background for a new one."""
+    rel = artifacts.rel_path(path)
+    p = Path(root) / rel
+    _need(p.is_file(), f"seed {rel} does not exist")
+    raw = p.read_bytes()
+    first = raw.decode("utf-8-sig").split("\n", 1)[0]
+    _need(first.startswith(specmod.NOTES), f"seed {rel} is not CouncilFlow think notes (no {specmod.NOTES} line)")
+    m = re.search(r"session=(\S+)", first)
+    return {"path": rel, "sha256": sha(raw), "from_session": m.group(1) if m else "none"}
+
+
 def current_draft(events: list[dict], st: dict) -> str | None:
     c = st["converge"]
     if not c or c["kind"] != "spec" or c["stale"]:
@@ -457,7 +524,8 @@ def sync_draft(d: Path, events: list[dict], st: dict) -> str | None:
     return str(p)
 
 
-def start(root: Path, owner: bytes | None = None) -> dict:
+def start(root: Path, owner: bytes | None = None, seed: str | None = None) -> dict:
+    sd = _seed(root, seed) if seed else None
     base = Path(root) / THINK
     base.mkdir(parents=True, exist_ok=True)
     while True:
@@ -468,8 +536,10 @@ def start(root: Path, owner: bytes | None = None) -> dict:
             break
         except FileExistsError:
             continue
-    _write(d / META, dumps({"schema": "cf3-think-session-1", "session": d.name, "created_at": now(), "count": 0,
-                            "head": None}))
+    meta = {"schema": "cf3-think-session-1", "session": d.name, "created_at": now(), "count": 0, "head": None}
+    if seed:
+        meta["seed"] = sd
+    _write(d / META, dumps(meta))
     (d / EVENTS).touch()
     out = {"session": d.name, "dir": str(d), "events": str(d / EVENTS)}
     if owner is not None:
@@ -477,6 +547,12 @@ def start(root: Path, owner: bytes | None = None) -> dict:
     else:
         out["next_action"] = next_action(d, fold([]))
     return out
+
+
+def head_commit(root: Path) -> str:
+    r = gitmod.git(root, "rev-parse", "--verify", "HEAD^{commit}")
+    _need(r.returncode == 0, "the repository has no commit yet; commit once so the spec can record its base_commit")
+    return r.stdout.decode("ascii").strip()
 
 
 def _read_src(src: str) -> bytes:
@@ -508,6 +584,8 @@ def record(root: Path, arg: str, src: str | None, kind: str | None, data: bytes 
                 except ValueError as exc:
                     raise Refused(f"{'stdin' if path == '-' else path} is not valid JSON: {exc}")
                 payload = proposal(obj) if kind == "proposal" else lead_event(kind, obj)
+            if kind == "approval" and payload["choice"] != "notes":
+                payload["base_commit"] = head_commit(root)
             trial = copy.deepcopy(st)
             apply(trial, dict(payload, seq=len(events) + 1, kind=kind))
         except Refused as exc:
@@ -555,6 +633,16 @@ def next_action(d: Path, st: dict) -> str:
         return f"record the Owner's words verbatim: `cf think record {s} --kind owner --from -`"
     if not st["autonomy"]:
         return f"set the autonomy level in one line to the Owner and log it: `cf think record {s} --kind autonomy --from -`"
+    a, f = st["approval"], st["final"]
+    if f and not f["stale"]:
+        if f["kind"] == "notes":
+            return f"ask the Owner where to keep the notes (suggest docs/plans/<slug>.md), then `cf think save {s} --to <path>`"
+        nxt = "then run /cf:exec on it: `cf start --spec <path>`" if a["choice"] == "execute" else "then stop"
+        return (f"ask the Owner where to save the spec (suggest docs/specs/<slug>.md), then `cf think save {s} --to "
+                f"<path>`; {nxt}")
+    if a and not a["stale"]:
+        return (f"`cf think dispatch {s} --final`, then dispatch a fresh Planner (mode final) to write the "
+                f"{'notes' if a['choice'] == 'notes' else 'executable spec'}; then `cf think record {s}`")
     if st["pending"]:
         props = sorted({p["proposal"] for p in st["pending"].values()})
         return (f"pending core changes in {', '.join(props)} change nothing until accepted: ask the Owner, then "
@@ -566,7 +654,9 @@ def next_action(d: Path, st: dict) -> str:
                     f"questions, record the answers (owner, decision, accept/reject), then `cf think dispatch {s} "
                     "--converge` again")
         return (f"show the Owner the spec draft ({(Path(d) / DRAFT).as_posix()}) and every default it chose, risky "
-                "ones (core or guarded) first; then end think (save or execute)")
+                "ones (core or guarded) first; then ask once: save it for now, or execute it now? Ask the workdir, and "
+                f"record `cf think record {s} --kind approval --from -` with {{\"choice\": \"save|execute\", "
+                "\"workdir\": \"<dir or .>\"}")
     used, allowed = budget(st)
     if used >= allowed:
         return (f"Planner budget used ({used}/{allowed}): converge with `cf think dispatch {s} --converge`, or record "
@@ -576,7 +666,7 @@ def next_action(d: Path, st: dict) -> str:
             f"`cf think record {s}` (no --from)")
 
 
-def dispatch(root: Path, arg: str, converge: bool = False) -> dict:
+def dispatch(root: Path, arg: str, mode: str = "explore") -> dict:
     """The gate before every Planner dispatch: refuses an explore round over budget, writes the snapshot."""
     d = locate(root, arg)
     s = d.name
@@ -586,21 +676,30 @@ def dispatch(root: Path, arg: str, converge: bool = False) -> dict:
         _need(st["owner"], "record the Owner's words before dispatching the Planner")
         _need(st["autonomy"], f"set the autonomy level first: `cf think record {s} --kind autonomy --from -`")
         used, allowed = budget(st)
-        if not converge:
+        if mode == "final":
+            a = st["approval"]
+            _need(a and not a["stale"], f"no current approval: ask the Owner save or execute and record it with "
+                  f"`cf think record {s} --kind approval --from -`")
+        if mode == "explore":
             _need(used < allowed, f"Planner budget used ({used}/{allowed}): converge with `cf think dispatch {s} "
                   "--converge`, or record `--kind budget_extend` with the Owner's yes")
         snap = _snapshot(d, events, st)
     rnd = len(st["proposals"]) + 1
     box = outbox_path(d, rnd)
     box.parent.mkdir(exist_ok=True)
-    mode = "converge" if converge else "explore"
     out = {"session": s, "round": rnd, "mode": mode, "budget": {"used": used, "allowed": allowed},
            "snapshot": snap.get("snapshot"), "events": str(d / EVENTS), "outbox": str(box)}
     out.update({k: v for k, v in snap.items() if k in ("tokens", "warning")})
     tell = "the snapshot path" if snap.get("snapshot") else "the events path and the snapshot refusal (ask for shorter sections)"
     out["next_action"] = (f"dispatch a fresh Planner: mode {mode}, round {rnd}, autonomy level {st['autonomy']['level']}, "
                           f"{tell}, the outbox path; when it replies \"saved <path>\", run `cf think record {s}`")
-    if converge and st["pending"]:
+    if mode == "final":
+        a = st["approval"]
+        out["approval"] = {k: v for k, v in a.items() if k in ("choice", "workdir")}
+        if a["choice"] != "notes":
+            out["spec_draft"] = str(d / DRAFT)
+            out["workdir"] = a["workdir"] or "."
+    if mode == "converge" and st["pending"]:
         out["warning"] = (f"pending core changes ({', '.join(sorted(st['pending']))}): the Planner must return a "
                           "blocker naming them, not a spec draft")
     return out
@@ -627,6 +726,12 @@ def render(d: Path, events: list[dict], st: dict) -> tuple[str, dict]:
             f"Events E1–E{len(events)} · Planner rounds {len(st['proposals'])} · autonomy "
             + (f"level {au['level']} (budget {au['budget'] + st['extended']})" if au else "not set"),
             f"Full record (append-only, Owner words verbatim): {(d / EVENTS).as_posix()}", ""]
+    seed = load(d / META).get("seed")
+    if seed:
+        p = Path(d).parents[2] / seed["path"]
+        moved = "" if p.is_file() and sha(p.read_bytes()) == seed["sha256"] else " (changed since the session started)"
+        head[-1:-1] = [f"Seed notes: {seed['path']} from session {seed['from_session']}{moved}; background, not Owner "
+                       "decisions"]
     sec: dict[str, list[str]] = {"head": head}
     sec["owner"] = ["## Owner's words"] + [f"- {o['id']}: {_clip(o['text'], OWNER_QUOTE)}" for o in st["owner"]] + [""]
     if st["decisions"]:
@@ -676,6 +781,11 @@ def render(d: Path, events: list[dict], st: dict) -> tuple[str, dict]:
                 f"- default{' (risky)' if x['risky'] else ''}: {x['text']}" + (f" [{', '.join(x['items'])}]" if x["items"] else "")
                 for x in c["defaults"]]
         sec["converge"] = body + [""]
+    a = st["approval"]
+    if a:
+        state = f" (outdated by {a['stale']})" if a["stale"] else ""
+        wd = f", workdir {a['workdir'] or '.'}" if "workdir" in a else ""
+        sec["approval"] = [f"## Owner approval ({a['id']}){state}", f"- {a['choice']}{wd}", ""]
     if st["gaps"]:
         sec["gaps"] = ["## Gaps"] + [f"- {g['id']}: {g['text']}" for g in st["gaps"]] + [""]
     text = "\n".join(line for part in sec.values() for line in part)
@@ -708,3 +818,37 @@ def snapshot(root: Path, arg: str) -> dict:
         out = _snapshot(d, events, st)
     _need("error" not in out, out.get("error", ""))
     return dict(session=d.name, **out, next_action=next_action(d, st))
+
+
+def final_text(d: Path, events: list[dict], st: dict) -> tuple[str, str]:
+    """(kind, file text) of the current final output. A pure function of the log: the Owner's save/execute choice
+    never enters the file, so both paths give the same bytes."""
+    f, a = st["final"], st["approval"]
+    _need(f and not f["stale"], "no current final output: get the Owner's approval, then `cf think dispatch "
+          f"{Path(d).name} --final`")
+    e = events[int(f["id"][1:]) - 1]
+    if f["kind"] == "notes":
+        return "notes", specmod.notes_marker(Path(d).name) + e["notes"]
+    text = e["spec"].replace("\r\n", "\n")
+    m = specmod.BLOCK.search(text)
+    obj = json.loads(m.group(1))
+    obj.update(think_session=Path(d).name, base_commit=a["base_commit"])
+    block = json.dumps(obj, indent=2, ensure_ascii=False) + "\n"
+    return "spec", text[:m.start(1)] + block + text[m.end(1):]
+
+
+def save(root: Path, arg: str, to: str, force: bool) -> dict:
+    d = locate(root, arg)
+    with run_lock(d):
+        events = read_events(d)
+        st = fold(events)
+        kind, text = final_text(d, events, st)
+    out = specmod.save_text(root, text, to, kind, force)
+    out["session"] = d.name
+    if kind == "spec":
+        out["base_commit"] = st["approval"]["base_commit"]
+        out["next_action"] = (f"run /cf:exec on {out['saved']}: `cf start --spec {out['saved']}`"
+                              if st["approval"]["choice"] == "execute" else "stop: the spec is saved for later")
+    else:
+        out["next_action"] = f"stop; reopen later with `cf think start --seed {out['saved']}`"
+    return out

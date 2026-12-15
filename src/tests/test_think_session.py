@@ -176,11 +176,12 @@ class ThinkSessionTests(SessionCase):
     def test_lead_event_kinds(self):
         for kind, payload in [("autonomy", {"level": 4}), ("budget_extend", {"by": 1, "reason": "Owner asked"}),
                               ("decision", {"text": "no backend", "constraint": True}),
-                              ("approval", {"choice": "save"}), ("gap", {"text": "no favicon in the spec", "tier": 3})]:
+                              ("approval", {"choice": "notes"}), ("gap", {"text": "no favicon in the spec", "tier": 3})]:
             self.assertEqual(self.lead(kind, payload)[0], 0, kind)
         st = self.status()
-        self.assertEqual((st["autonomy"], st["budget"], st["approval"]), (4, {"used": 0, "allowed": 6}, "save"))
+        self.assertEqual((st["autonomy"], st["budget"], st["approval"]), (4, {"used": 0, "allowed": 6}, "notes"))
         self.assertIn("level must be", self.lead("autonomy", {"level": 7})[1]["error"])
+        self.assertIn("current spec draft", self.lead("approval", {"choice": "save", "workdir": "."})[1]["error"])
         self.assertIn("--from is required", self.cf("think", "record", self.s, "--kind", "decision")[1]["error"])
         code, out = self.cf("think", "record", self.s, "--kind", "nope", "--from", "-")
         self.assertEqual(code, 1)
@@ -334,6 +335,86 @@ class BudgetConvergeTests(SessionCase):
         self.assertIn("- fix sub as well? (default: no)", snap)
 
 
+
+class EndOfThinkTests(SessionCase):
+    """Phase 4: one save-or-execute question (the approval event), a final spec from the log, notes kept apart."""
+
+    def drafted(self):
+        from test_spec import spec_md
+        self.level(1)
+        self.planner(think(1, [item("I1", text="fix add in calc")]))
+        self.lead("accept", {"proposal": "E3"})
+        self.planner(converge(2, spec_draft=spec_md(), defaults=[{"text": "workdir .", "items": []}]))
+
+    def final(self, rnd=3, **kw):
+        from test_spec import spec_md
+        return {"schema": "cf3-think-1", "round": rnd, "mode": "final", "issues": [], "findings": [],
+                **(kw or {"spec": spec_md()})}
+
+    def test_save_and_execute_give_byte_identical_specs(self):
+        self.drafted()
+        texts = []
+        for rnd, choice, to in ((3, "save", "docs/specs/a.md"), (4, "execute", "docs/specs/b.md")):
+            self.assertEqual(self.lead("approval", {"choice": choice, "workdir": "."})[0], 0)
+            out = self.ok("think", "dispatch", self.s, "--final")
+            self.assertEqual((out["mode"], out["workdir"], out["approval"]["choice"]), ("final", ".", choice))
+            self.assertEqual(self.planner(self.final(rnd))[0], 0)  # the same Planner output both times
+            self.assertIn("cf think save", self.status()["next_action"])
+            out = self.ok("think", "save", self.s, "--to", to)
+            self.assertEqual(out["kind"], "spec")
+            self.assertIn("cf start --spec" if choice == "execute" else "stop", out["next_action"])
+            texts.append((self.repo / to).read_bytes())
+        self.assertEqual(texts[0], texts[1])
+        sp = __import__("councilflow.spec", fromlist=["parse"]).parse(texts[0].decode(), "a")
+        self.assertEqual((sp["base_commit"], sp["think_session"]), (self.git("rev-parse", "HEAD").strip(), self.s))
+        self.assertEqual(self.ok("start", "--spec", "docs/specs/b.md")["spec"], "planner/SPEC.md")  # and it runs
+
+    def test_final_rules(self):
+        from test_spec import spec_md
+        self.drafted()
+        self.refused("think", "dispatch", self.s, "--final", contains="no current approval")
+        self.refused("think", "save", self.s, "--to", "docs/x.md", contains="no current final output")
+        self.assertIn("workdir is required", self.lead("approval", {"choice": "execute"})[1]["error"])
+        self.lead("approval", {"choice": "execute", "workdir": "web"})
+        self.assertIn("the Owner chose 'web'", self.planner(self.final())[1]["error"])
+        self.assertIn("return the spec", self.planner(self.final(notes="# n"))[1]["error"])
+        self.assertIn("cf stamps them", self.planner(self.final(spec=spec_md(base_commit="a" * 40)))[1]["error"])
+        # anything the Owner says after the approval outdates it, and the draft: converge and ask again
+        self.lead("approval", {"choice": "execute", "workdir": "."})
+        self.planner(self.final())
+        self.ok("think", "record", self.s, "--kind", "owner", "--from", self.jfile("o.txt", "wait, one more thing"))
+        self.refused("think", "save", self.s, "--to", "docs/x.md", contains="no current final output")
+        self.assertIn("current spec draft", self.lead("approval", {"choice": "execute", "workdir": "."})[1]["error"])
+        self.assertIn("--converge", self.status()["next_action"])
+
+    def test_notes_only_on_just_thinking_and_rejected_by_exec(self):
+        self.lead("approval", {"choice": "notes"})  # needs no draft: the Owner said they are just thinking
+        self.assertIn("return notes", self.planner(self.final(1))[1]["error"])
+        self.assertEqual(self.planner(self.final(1, notes="# Ideas\n- a site\n"))[0], 0)
+        out = self.ok("think", "save", self.s, "--to", "docs/plans/site.md")
+        self.assertEqual(out["kind"], "notes")
+        text = (self.repo / "docs/plans/site.md").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith(f"<!-- cf3-notes-1 session={self.s} -->\n# Ideas"))
+        self.refused("start", "--spec", "docs/plans/site.md", contains="think notes, not an executable spec")
+        self.refused("review", "start", "docs/plans/site.md", contains="think notes")
+        # even notes that happen to carry a cf-spec block cannot run
+        from test_spec import spec_md
+        self.write("docs/plans/sneaky.md", f"<!-- cf3-notes-1 session=x -->\n{spec_md()}")
+        self.refused("start", "--spec", "docs/plans/sneaky.md", contains="think notes")
+        # notes saved the 3.1 way (--from) are marked too
+        self.write("n.md", "# old notes\n")
+        self.ok("think", "save", "--from", str(self.repo / "n.md"), "--to", "docs/plans/old.md")
+        self.refused("start", "--spec", "docs/plans/old.md", contains="think notes")
+
+        # reopen the notes as the seed of a new session
+        out = self.ok("think", "start", "--seed", "docs/plans/site.md", "--owner-from", self.jfile("o.txt", "go on"))
+        new = out["session"]
+        self.ok("think", "record", new, "--kind", "autonomy", "--from", self.jfile("a.json", {"level": 1}))
+        snap = Path(self.ok("think", "dispatch", new)["snapshot"]).read_text(encoding="utf-8")
+        self.assertIn(f"Seed notes: docs/plans/site.md from session {self.s}; background", snap)
+        self.refused("think", "start", "--seed", "calc.py", contains="not CouncilFlow think notes")
+
+
 class RoleSwapTemplateTests(unittest.TestCase):
     def setUp(self):
         self.think = (TPL / "think.SKILL.md").read_text(encoding="utf-8")
@@ -349,6 +430,8 @@ class RoleSwapTemplateTests(unittest.TestCase):
             self.assertNotIn(gone, self.think)
         for want in ("cf think start --owner-from -", "--kind autonomy", "cf think dispatch", "cf think record",
                      "cf think dispatch <session> --converge", "BLOCKER",
+                     "Save it for now, or execute it now?", "--kind approval", "cf think dispatch <session> --final",
+                     "cf think save <session> --to <path>", "just thinking", "--seed",
                      "never write items", "--kind accept", "budget_extend"):
             self.assertIn(want, self.think)
 
@@ -356,5 +439,6 @@ class RoleSwapTemplateTests(unittest.TestCase):
         self.assertNotIn("do not run a separate brainstorm", self.planner)
         for want in ("you own the items", "Explore only `creative` items", "passes **all four** tests",
                      "At most **3** `added` items", "cf3-think-1", "saved <path>", "snapshot path",
-                     '"mode": "converge"', "A blocker is never for `added` or `optional` items"):
+                     '"mode": "converge"', "A blocker is never for `added` or `optional` items",
+                     '"mode": "final"', "cf stamps them"):
             self.assertIn(want, self.planner)

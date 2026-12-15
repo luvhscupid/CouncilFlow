@@ -25,6 +25,12 @@ CHECK_BLOCK = re.compile(r"^```python cf-check ([A-Za-z0-9_.-]+)[ \t]*\n(.*?)^``
 FOLDER_GLOB = re.compile(r"[^*?\[\]]+/\*\*")
 EXPAND_CAP = 500
 REVIEWS = Path(".councilflow") / "lib" / "reviews"
+NOTES = "<!-- cf3-notes-1"  # first line of every notes file cf saves; never runnable
+COMMIT = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
+
+
+def notes_marker(session: str | None) -> str:
+    return f"{NOTES} session={session or 'none'} -->\n"
 
 
 def _need(cond, msg):
@@ -38,6 +44,9 @@ def inside(workdir: str, path: str) -> bool:
 
 def parse(text: str, src: str = "spec") -> dict:
     text = text.replace("\r\n", "\n")
+    # Prevents: think notes ("just thinking") being run as if the Owner had approved a spec.
+    _need(not text.lstrip("\ufeff").startswith(NOTES), f"{src}: these are think notes, not an executable spec; reopen them "
+          "with `cf think start --seed <path>` and end think with save or execute")
     blocks = BLOCK.findall(text)
     _need(len(blocks) == 1, f"{src}: needs exactly one ```json cf-spec block, found {len(blocks)}")
     try:
@@ -63,6 +72,9 @@ def parse(text: str, src: str = "spec") -> dict:
             _globs_ok(s["writes"], src)
         extra = sorted({p for s in obj["slices"] for p in s["writes"]} - set(obj["writes"]))
         _need(not extra, f"{src}: slice writes not in the spec writes: {', '.join(extra)}")
+    for k, ok in (("think_session", lambda v: isinstance(v, str) and v.strip()),
+                  ("base_commit", lambda v: isinstance(v, str) and COMMIT.fullmatch(v))):
+        _need(k not in obj or ok(obj[k]), f"{src}: {k} is malformed")
     sk = obj.setdefault("skills", [])
     _need(isinstance(sk, list) and all(isinstance(x, str) and x.strip() for x in sk), f"{src}: skills lists skill ids")
     scripts = {}
@@ -131,10 +143,16 @@ def load_spec(path: Path) -> tuple[dict, bytes]:
 
 
 def save(root: Path, src: str, to: str, kind: str, force: bool) -> dict:
-    """`cf think save`: write the Planner's Markdown where the Owner chose; a spec is validated first."""
+    """`cf think save --from`: write the Planner's Markdown where the Owner chose; a spec is validated first."""
     raw = Path(src).read_bytes() if src != "-" else sys.stdin.buffer.read()
     _need(raw.strip(), "nothing to save: the input is empty")
     text = raw.decode("utf-8-sig")
+    if kind == "notes" and not text.startswith(NOTES):
+        text = notes_marker(None) + text
+    return save_text(root, text, to, kind, force)
+
+
+def save_text(root: Path, text: str, to: str, kind: str, force: bool) -> dict:
     rel = artifacts.rel_path(to)
     dst = Path(root) / rel
     _need(force or not dst.exists(), f"{rel} already exists; pass --force to overwrite it (ask the Owner first)")

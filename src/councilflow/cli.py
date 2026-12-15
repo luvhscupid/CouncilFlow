@@ -747,17 +747,21 @@ def cmd_lessons(a) -> dict:
 
 def cmd_think(a) -> dict:
     root = repo_root(Path.cwd())
+    if a.action == "save" and a.session:
+        need(a.to and not a.from_, "cf think save <session> needs --to <path> (and no --from)")
+        return session.save(root, a.session, a.to, a.force)
     if a.action == "save":
-        need(a.from_ and a.to, "cf think save needs --from <file|-> and --to <path>")
+        need(a.from_ and a.to, "cf think save needs <session> --to <path>, or --from <file|-> and --to <path>")
         need(a.kind in (None, "notes", "spec"), "cf think save: --kind is notes or spec")
         return specmod.save(root, a.from_, a.to, a.kind or "notes", a.force)
     if a.action == "start":
-        return session.start(root, session._read_src(a.owner_from) if a.owner_from else None)
+        return session.start(root, session._read_src(a.owner_from) if a.owner_from else None, a.seed)
     if a.action == "record":
         need(a.kind in (None,) + session.KINDS, f"cf think record: --kind is one of {', '.join(session.KINDS)}")
         return session.record(root, a.session, a.from_, a.kind)
     if a.action == "dispatch":
-        return session.dispatch(root, a.session, a.converge)
+        need(not (a.converge and a.final), "pick one of --converge or --final")
+        return session.dispatch(root, a.session, "converge" if a.converge else "final" if a.final else "explore")
     return {"snapshot": session.snapshot, "status": session.status}[a.action](root, a.session)
 
 
@@ -1046,6 +1050,8 @@ def parser() -> argparse.ArgumentParser:
     th.add_argument("session", nargs="?", help="think session id (record, snapshot, status)")
     th.add_argument("--from", dest="from_", help="record: event payload (default: the Planner outbox); save: Markdown; - is stdin")
     th.add_argument("--converge", action="store_true", help="dispatch: the converge round (spec draft or blocker)")
+    th.add_argument("--final", action="store_true", help="dispatch: the final spec or notes after the Owner's approval")
+    th.add_argument("--seed", help="start: think notes from an earlier session, reopened as background")
     th.add_argument("--owner-from", help="start: the Owner's words, recorded verbatim (file, or - for stdin)")
     th.add_argument("--to", help="save: repo-relative destination the Owner chose")
     th.add_argument("--kind", help="save: notes|spec (default notes); record: event kind (default proposal)")

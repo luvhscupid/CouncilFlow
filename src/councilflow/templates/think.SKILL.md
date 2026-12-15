@@ -54,37 +54,27 @@ Do not ask for approval before the first Planner round, and do not develop the i
 6. Record the Owner's reply: their words verbatim (`--kind owner`), and each decision as `--kind decision` with `{"text": "<the decision, in the Owner's words where you can>"}` (add `"constraint": true` for a rule the work must follow). Do not turn feedback into items; the next Planner reads it from the snapshot.
 7. Another round only if the Owner wants changes and `cf think dispatch` allows it. More rounds than the level gives need the Owner's yes, recorded as `--kind budget_extend` with `{"by": 1, "reason": "<why>"}`; never record one on your own.
 8. **Converge** when the budget is used or the Owner says it is done: run `cf think dispatch <session> --converge` and dispatch a fresh Planner with mode converge and the same paths. It returns one of two things, and `cf think record` saves it:
-   - a **spec draft**, with every default it chose for what the Owner did not decide. cf writes it to `.councilflow/think/<session>/spec-draft.md` and marks a default `risky` when it touches a `core` or `guarded` item. Show the Owner the defaults, risky ones first, then go to section 3.
+   - a **spec draft**, with every default it chose for what the Owner did not decide. cf writes it to `.councilflow/think/<session>/spec-draft.md` and marks a default `risky` when it touches a `core` or `guarded` item. Show the Owner the defaults, risky ones first, then go to section 3 (end of think).
    - a **BLOCKER**: a `core` or `guarded` item it cannot draft without the Owner. No spec exists. Ask the Owner its questions, record the answers, and converge again.
 
    Anything the Owner says or decides after a draft outdates it (cf removes the file); converge again before you end.
 
 The `guarded` class is never yours to raise or lower: only the Owner raises a change to a protection.
 
-## 3. When the Owner is done (after a current spec draft), ask exactly once
+## 3. End of think: ask exactly once
+
+After the Owner has seen a current spec draft and its defaults, ask exactly once:
 
 > **Save it for now, or execute it now?**
 
-- **Save:**
-  1. Ask where under the docs folder they want it (suggest `docs/plans/<slug>.md`). Never pick silently.
-  2. Dispatch the Planner with the snapshot path for the final notes as Markdown.
-  3. Run `cf think save --from - --to <their path> --kind notes`.
-  4. Stop.
-- **Execute:**
-  1. Ask which directory the work must stay in (the `workdir`).
-  2. Dispatch the Planner with the snapshot path to write the **executable spec**. Items keep their tags in the spec (`core`, `added`, and only the `optional` items the Owner approved). The spec has detailed Markdown steps, plus one fenced block that starts with ```` ```json cf-spec ````:
-     ```json
-     {"schema": "cf3-spec-1", "task": "...", "workdir": "<their dir or .>",
-      "criteria": [{"id": "AC1", "text": "...", "command": "..."}],
-      "writes": ["<every file, inside workdir>"], "slices": [...optional...], "skills": ["<library ids it chose>"]}
-     ```
-     `writes` may contain `dir/**` to cover a folder's current files (files created later stay outside scope). A criterion may use `"script": "AC1.py"` instead of `command`, with a fenced block opened by ```` ```python cf-check AC1 ```` holding the script.
-     Criteria follow the `cf-criteria-discipline` skill. Commands are repo-relative and finish in under 120 s. The spec must answer every question the Worker could have: `/cf:exec` never asks.
-  3. Ask where to save the spec (suggest `docs/specs/<slug>.md`).
-  4. Run `cf think save --from - --to <path> --kind spec`. If it refuses, give the error to a fresh Planner once.
-  5. Continue with `/cf:exec` on that path.
+1. Either way, ask which directory the work must stay in (the `workdir`; `.` is the repository root). Then record the answer as the approval: `cf think record <session> --kind approval --from -` with `{"choice": "save", "workdir": "<dir>"}` or `{"choice": "execute", "workdir": "<dir>"}`. cf records the current commit with it as the spec's `base_commit`.
+2. Run `cf think dispatch <session> --final` and dispatch a fresh Planner with mode final, the spec draft path, the snapshot path, the workdir and the outbox path. It writes the executable spec (`cf3-spec-1`: Markdown steps plus one ```` ```json cf-spec ```` block with task, workdir, criteria, writes, optional slices and skills; `writes` may use `dir/**`, and a criterion may run a ```` ```python cf-check AC1 ```` script) to the outbox; run `cf think record <session>`. If cf refuses it, give the error to a fresh Planner once.
+3. Ask where to save the spec (suggest `docs/specs/<slug>.md`; never pick silently), then run `cf think save <session> --to <path>`. cf builds the file from the session record alone and stamps the session id and `base_commit` into it, so save and execute give the same bytes.
+4. **Save:** stop. **Execute:** continue with `/cf:exec` on that path (`cf start --spec <path>`).
 
-If `cf think save` says the file exists, ask the Owner before you pass `--force`.
+**Notes**, only when the Owner explicitly says they are just thinking (not building yet): record `{"choice": "notes"}` as the approval (no draft and no workdir needed), dispatch the final Planner as above (it writes notes), ask where to keep them (suggest `docs/plans/<slug>.md`), and run `cf think save <session> --to <path>`. Notes can never run: `/cf:exec` refuses them. To pick the idea up later, open a new session with them as background: `cf think start --seed <notes path> --owner-from -`.
+
+Anything the Owner says or decides after the approval outdates it: converge again, then ask again. If `cf think save` says the file exists, ask the Owner before you pass `--force`.
 
 ## 4. Lessons
 
