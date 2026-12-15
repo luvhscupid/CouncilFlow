@@ -17,7 +17,8 @@ import sys
 import time
 import uuid
 
-from . import __version__, adapt, artifacts, cache, gates, installer, mutation, skills as sk, spec as specmod, stack
+from . import (__version__, adapt, artifacts, cache, gates, installer, mutation, session, skills as sk, spec as specmod,
+               stack)
 from .adapters import ADAPTERS
 from .execcmd import run_criteria
 from .gates import BASELINE, HOST, SKILLS, SNAPSHOT, START_FILES, art, need
@@ -745,7 +746,17 @@ def cmd_lessons(a) -> dict:
 
 
 def cmd_think(a) -> dict:
-    return specmod.save(repo_root(Path.cwd()), a.from_, a.to, a.kind, a.force)
+    root = repo_root(Path.cwd())
+    if a.action == "save":
+        need(a.from_ and a.to, "cf think save needs --from <file|-> and --to <path>")
+        need(a.kind in (None, "notes", "spec"), "cf think save: --kind is notes or spec")
+        return specmod.save(root, a.from_, a.to, a.kind or "notes", a.force)
+    if a.action == "start":
+        return session.start(root, session._read_src(a.owner_from) if a.owner_from else None)
+    if a.action == "record":
+        need(a.kind in (None,) + session.KINDS, f"cf think record: --kind is one of {', '.join(session.KINDS)}")
+        return session.record(root, a.session, a.from_, a.kind)
+    return {"snapshot": session.snapshot, "status": session.status}[a.action](root, a.session)
 
 
 def cmd_review(a) -> dict:
@@ -1028,11 +1039,13 @@ def parser() -> argparse.ArgumentParser:
     ad.add_argument("--model", action="append", help="role=model, e.g. worker=sonnet (repeatable)")
     sub.add_parser("stack", help="check the Owner stack (Headroom, Kompress, Serena, ponytail) from the profile").add_argument(
         "--fix", action="store_true", help="relaunch through the stack launcher when the session is not wrapped")
-    th = sub.add_parser("think", help="save /cf:think output where the Owner chose")
-    th.add_argument("action", choices=("save",))
-    th.add_argument("--from", dest="from_", required=True)
-    th.add_argument("--to", required=True, help="repo-relative destination the Owner chose")
-    th.add_argument("--kind", choices=("notes", "spec"), default="notes")
+    th = sub.add_parser("think", help="/cf:think sessions (start, record, snapshot, status) and saving their output")
+    th.add_argument("action", choices=("start", "record", "snapshot", "status", "save"))
+    th.add_argument("session", nargs="?", help="think session id (record, snapshot, status)")
+    th.add_argument("--from", dest="from_", help="record: event payload (default: the Planner outbox); save: Markdown; - is stdin")
+    th.add_argument("--owner-from", help="start: the Owner's words, recorded verbatim (file, or - for stdin)")
+    th.add_argument("--to", help="save: repo-relative destination the Owner chose")
+    th.add_argument("--kind", help="save: notes|spec (default notes); record: event kind (default proposal)")
     th.add_argument("--force", action="store_true", help="overwrite an existing file (Owner's yes)")
     rv = sub.add_parser("review", help="/cf:read: run a spec's criteria for an independent Verifier; never verifies")
     rv.add_argument("action", choices=("start", "verdict"))
