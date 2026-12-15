@@ -297,11 +297,12 @@ class BudgetConvergeTests(SessionCase):
             self.assertIn(msg, self.planner(obj)[1]["error"], msg)
         code, out = self.planner(converge(2, spec_draft=spec_md(), defaults=[
             {"text": "workdir is the repository root", "items": []},
-            {"text": "fix only add, not the other functions", "items": ["I1"]},
-            {"text": "docs left out", "items": ["I2"]}]))
+            {"text": "fix only add, not the other functions", "items": ["I1"], "outcome": True},
+            {"text": "docs left out", "items": ["I2"]},
+            {"text": "the import check stays as it is", "items": ["I3"]}]))  # guarded: risky whatever outcome says
         self.assertEqual(code, 0, out)
         self.assertEqual(Path(out["spec_draft"]).read_text(encoding="utf-8"), spec_md())
-        self.assertEqual([d["risky"] for d in out["defaults"]], [False, True, False])
+        self.assertEqual([d["risky"] for d in out["defaults"]], [False, True, False, True])
         st = self.status()
         self.assertEqual((st["converge"]["kind"], st["spec_draft"]), ("spec", out["spec_draft"]))
         self.assertIn("spec draft", st["next_action"])

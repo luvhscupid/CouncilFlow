@@ -77,7 +77,8 @@ items in the ledger.
 - At budget, `next_action` is converge: `cf think dispatch <s> --converge` (always allowed, never counted). The Planner
   returns a `cf3-think-1` with `"mode": "converge"` and exactly one of:
   - `spec_draft`: Markdown with one `cf-spec` block, checked by the same parser as `cf think save`, plus
-    `defaults: [{text, items}]`. cf marks a default `risky` when any of its items is `core` or `guarded`. A spec draft is
+    `defaults: [{text, items, outcome}]` (`outcome` true when the default decides what a core item delivers). cf marks a
+    default `risky` when any of its items is `guarded`, or when `outcome` is true and any of its items is `core`. A spec draft is
     refused while core changes are pending. The current draft is written to `spec-draft.md`.
   - `blocker: {why, items, questions}`: only for `core` or `guarded` items (in the ledger or pending). No spec exists;
     `spec-draft.md` is removed.
@@ -133,7 +134,7 @@ what the Lead may assume:
   the draft (it adds no intent). Only `accept` takes defaults: an Owner who disagrees says so in their own words, and
   the Planner converges again.
 - `by: lead-assumed` may accept only non-risky defaults and **new** core items that are not `guarded` (the Planner's
-  reading of the Owner's own words). A risky default (one touching a `core` or `guarded` item), and any change, demotion
+  reading of the Owner's own words). A risky default (one touching a `guarded` item, or deciding a `core` item's outcome), and any change, demotion
   or drop of a core item or any `guarded` item, needs `by: owner`.
 - `approval` takes `by`. A `lead-assumed` approval is only `execute`, and is refused until every default of the current
   draft is accepted and every risky one is accepted by the Owner. That makes the chain's one Owner stop happen before

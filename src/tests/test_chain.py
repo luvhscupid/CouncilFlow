@@ -11,7 +11,8 @@ from test_spec import spec_md
 from test_think_session import converge, item, think
 
 SAFE = {"text": "the spec lives in docs/specs/", "items": []}
-RISKY = {"text": "add only handles numbers; strings stay out", "items": ["I1"]}
+RISKY = {"text": "add only handles numbers; strings stay out", "items": ["I1"], "outcome": True}
+CONTEXT = {"text": "commands use python on PATH", "items": ["I1"]}  # names a core item, changes no outcome
 
 
 class ChainTests(RepoCase):
@@ -66,12 +67,12 @@ class ChainTests(RepoCase):
         return self.ok("think", "status", self.s)
 
     def test_no_risky_defaults_needs_no_owner_input_until_the_report(self):
-        self.think_until_draft([SAFE])
+        self.think_until_draft([SAFE, CONTEXT])
         st = self.execute_and_read()
         self.assertEqual(self.owner_inputs(), [])
         # the report lists every assumption
         what = [(a["what"], a.get("id") or a.get("choice") or a.get("proposal")) for a in st["assumed"]]
-        self.assertEqual(what, [("accepted", "E3"), ("default", "D1"), ("approval", "execute")])
+        self.assertEqual(what, [("accepted", "E3"), ("default", "D1"), ("default", "D2"), ("approval", "execute")])
         self.assertEqual(st["assumed"][1]["text"], SAFE["text"])
 
     def test_one_core_default_stops_exactly_once_before_exec(self):

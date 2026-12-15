@@ -217,7 +217,9 @@ def _converge(obj: dict) -> dict:
         _need(isinstance(dfl, list) and all(isinstance(x, dict) and _text(x.get("text")) for x in dfl),
               f"{src}: defaults are [{{text, items}}]: every choice the Owner did not make")
         out["spec_draft"] = obj["spec_draft"]
-        out["defaults"] = [{"text": x["text"], "items": _ids(x.get("items", []), "defaults.items", src)} for x in dfl]
+        _need(all(isinstance(x.get("outcome", False), bool) for x in dfl), f"{src}: defaults.outcome is true or false")
+        out["defaults"] = [{"text": x["text"], "items": _ids(x.get("items", []), "defaults.items", src),
+                            "outcome": x.get("outcome", False)} for x in dfl]
     else:
         b = obj["blocker"]
         _need(isinstance(b, dict) and _text(b.get("why")), f"{src}: blocker is {{why, items, questions}}")
@@ -431,7 +433,7 @@ def apply(st: dict, e: dict) -> None:
             _need(not miss, f"{eid}: {', '.join(miss)} not defaults of {c['id']}")
             risky = [x for x in e["defaults"] if byid[x]["risky"]]
             # Prevents: the Lead settling a core outcome or a protection on the Owner's behalf.
-            _need(e["by"] == "owner" or not risky, f"{eid}: {', '.join(risky)} touch a core or guarded item; only the "
+            _need(e["by"] == "owner" or not risky, f"{eid}: {', '.join(risky)} decide a core outcome or touch a guarded item; only the "
                   "Owner accepts them")
             for x in e["defaults"]:
                 byid[x]["accepted"] = {"by": e["by"], "event": eid}
@@ -502,8 +504,14 @@ def _converge_apply(st: dict, e: dict, eid: str) -> None:
         for x in e["defaults"]:
             miss = [i for i in x["items"] if i not in st["items"]]
             _need(not miss, f"{eid}: default names {', '.join(miss)}, not in the ledger")
-        conv = {"id": eid, "kind": "spec", "defaults": [dict(x, id=f"D{n}", risky=any(risky(i) for i in x["items"]),
-                                                             accepted=None) for n, x in enumerate(e["defaults"], 1)]}
+        def risky_default(x):
+            # A default is risky when it changes what the Owner gets from a core item, or touches anything guarded;
+            # naming a core item only as context (where a file lives, which interpreter) is not.
+            its = [st["items"][i] for i in x["items"]]
+            return any(i["class"] == "guarded" for i in its) or (x.get("outcome", False) and any(
+                i["tag"] == "core" for i in its))
+        conv = {"id": eid, "kind": "spec", "defaults": [dict(x, id=f"D{n}", risky=risky_default(x), accepted=None)
+                                                        for n, x in enumerate(e["defaults"], 1)]}
     else:
         b = e["blocker"]
         miss = [i for i in b["items"] if i not in known]
@@ -642,6 +650,8 @@ def record(root: Path, arg: str, src: str | None, kind: str | None, data: bytes 
     if kind == "proposal" and e["mode"] == "converge":
         out.update(round=e["round"], mode="converge", spec_draft=draft, blocker=e.get("blocker"),
                    defaults=st["converge"].get("defaults"))
+    elif kind == "proposal" and e["mode"] == "final":
+        out.update(round=e["round"], mode="final", final=st["final"]["kind"])
     elif kind == "proposal":
         out.update(round=e["round"], mode="explore", held=st["proposals"][-1]["held"], budget=dict(zip(
             ("used", "allowed"), budget(st))))
@@ -727,7 +737,7 @@ def next_action(d: Path, st: dict) -> str:
                     f"questions, record the answers (owner, decision, accept/reject), then `cf think dispatch {s} "
                     "--converge` again")
         return (f"show the Owner the spec draft ({(Path(d) / DRAFT).as_posix()}) and every default it chose, risky "
-                "ones (core or guarded) first; then ask once: save it for now, or execute it now? Ask the workdir, and "
+                "ones (core outcome or guarded) first; then ask once: save it for now, or execute it now? Ask the workdir, and "
                 f"record `cf think record {s} --kind approval --from -` with {{\"choice\": \"save|execute\", "
                 "\"workdir\": \"<dir or .>\"}")
     used, allowed = budget(st)
