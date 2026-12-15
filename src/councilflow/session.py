@@ -21,15 +21,15 @@ import re
 import sys
 import uuid
 
-from . import artifacts
+from . import artifacts, spec as specmod
 from .state import Refused, Tampered, canon, dumps, load, now, run_lock, sha
 
 THINK = Path(".councilflow") / "think"
-EVENTS, META, SNAPSHOT = "events.jsonl", "session.json", "snapshot.md"
+EVENTS, META, SNAPSHOT, DRAFT = "events.jsonl", "session.json", "snapshot.md", "spec-draft.md"
 KINDS = ("owner", "decision", "proposal", "accept", "reject", "autonomy", "budget_extend", "approval", "gap")
 LEAD_KINDS = tuple(k for k in KINDS if k != "proposal")
 TAGS, CLASSES = ("core", "added", "optional"), ("creative", "build", "guarded")
-BUDGET = {1: 1, 2: 2, 3: 3, 4: 5}  # autonomy level -> Planner dispatches (enforced in phase 3)
+BUDGET = {1: 1, 2: 2, 3: 3, 4: 5}  # autonomy level -> explore rounds (Planner dispatches whose output is recorded)
 MAX_ADDED = 3
 MAX_QUESTIONS = 5
 SECTIONS = ("plan", "missed", "risks", "uncertain", "questions")
@@ -158,6 +158,10 @@ def proposal(obj) -> dict:
     src = "cf3-think-1"
     _need(isinstance(obj, dict) and obj.get("schema") == src, f"Planner output: schema must be {src}")
     _need(isinstance(obj.get("round"), int) and obj["round"] >= 1, f"{src}: round must be a positive integer")
+    mode = obj.get("mode", "explore")
+    _need(mode in ("explore", "converge"), f"{src}: mode is explore or converge")
+    if mode == "converge":
+        return _converge(obj)
     items = obj.get("items", [])
     _need(isinstance(items, list), f"{src}: items is a list")
     items = [_item(it, src) for it in items]
@@ -183,10 +187,44 @@ def proposal(obj) -> dict:
                                        for q in qs), f"{src}: sections.questions are [{{q, default}}]")
     _need(len(qs) <= MAX_QUESTIONS, f"{src}: at most {MAX_QUESTIONS} questions; give the rest a default in the plan")
     obj = artifacts.role_notes(dict(obj), src, True)
-    return {"round": obj["round"], "items": items, "drop": sorted(set(drop)),
+    return {"round": obj["round"], "mode": "explore", "items": items, "drop": sorted(set(drop)),
             "constraints": [{"text": c["text"], "source": c["source"]} for c in cons],
             "sections": {k: sec[k] for k in SECTIONS if k in sec},
             "issues": obj["issues"], "findings": obj["findings"]}
+
+
+def _ids(v, what: str, src: str, empty_ok: bool = True) -> list[str]:
+    _need(isinstance(v, list) and (empty_ok or v) and all(isinstance(x, str) and ITEM_ID.fullmatch(x) for x in v),
+          f"{src}: {what} lists item ids")
+    return v
+
+
+def _converge(obj: dict) -> dict:
+    """Converge output: a spec draft with the defaults it chose, or a BLOCKER (never both)."""
+    src = "cf3-think-1 converge"
+    for k in ("items", "drop", "constraints", "sections"):
+        _need(not obj.get(k), f"{src}: no {k} here; a converge round drafts from the ledger as it stands")
+    has_spec, has_block = "spec_draft" in obj, "blocker" in obj
+    _need(has_spec != has_block, f"{src}: return exactly one of spec_draft or blocker")
+    out = {"round": obj["round"], "mode": "converge"}
+    if has_spec:
+        _need(_text(obj["spec_draft"]), f"{src}: spec_draft is the spec's Markdown")
+        specmod.parse(obj["spec_draft"], "spec_draft")  # the same check cf think save makes
+        dfl = obj.get("defaults", [])
+        _need(isinstance(dfl, list) and all(isinstance(x, dict) and _text(x.get("text")) for x in dfl),
+              f"{src}: defaults are [{{text, items}}]: every choice the Owner did not make")
+        out["spec_draft"] = obj["spec_draft"]
+        out["defaults"] = [{"text": x["text"], "items": _ids(x.get("items", []), "defaults.items", src)} for x in dfl]
+    else:
+        b = obj["blocker"]
+        _need(isinstance(b, dict) and _text(b.get("why")), f"{src}: blocker is {{why, items, questions}}")
+        qs = b.get("questions", [])
+        _need(isinstance(qs, list) and all(isinstance(q, dict) and _text(q.get("q")) for q in qs),
+              f"{src}: blocker.questions are [{{q, default?}}]")
+        out["blocker"] = {"why": b["why"], "items": _ids(b.get("items"), "blocker.items", src, empty_ok=False),
+                          "questions": [{k: q[k] for k in ("q", "default") if _text(q.get(k))} for q in qs]}
+    o = artifacts.role_notes(dict(obj), src, True)
+    return dict(out, issues=o["issues"], findings=o["findings"])
 
 
 def lead_event(kind: str, obj) -> dict:
@@ -249,7 +287,13 @@ def lead_event(kind: str, obj) -> dict:
 
 def _empty() -> dict:
     return {"owner": [], "decisions": [], "items": {}, "pending": {}, "constraints": [], "proposals": [],
-            "autonomy": None, "extended": 0, "approval": None, "gaps": [], "rejected": []}
+            "autonomy": None, "extended": 0, "approval": None, "gaps": [], "rejected": [], "converge": None}
+
+
+def budget(st: dict) -> tuple[int, int]:
+    """(explore rounds recorded, rounds allowed). Refused outputs and dead Planners record nothing, so never count."""
+    used = sum(1 for p in st["proposals"] if p["mode"] == "explore")
+    return used, (st["autonomy"]["budget"] + st["extended"]) if st["autonomy"] else 0
 
 
 def _touches_core(new: dict | None, old: dict | None) -> bool:
@@ -267,6 +311,8 @@ def _set_item(st: dict, it: dict, eid: str, how: str) -> None:
 def apply(st: dict, e: dict) -> None:
     """Apply one event to the state, refusing an event the state does not allow."""
     eid, k = f"E{e['seq']}", e["kind"]
+    if st["converge"] and k in ("owner", "decision", "proposal", "accept", "reject", "budget_extend"):
+        st["converge"]["stale"] = eid  # anything that can change the intent outdates the draft or blocker
     if k == "owner":
         st["owner"].append({"id": eid, "text": e["text"]})
     elif k == "decision":
@@ -277,6 +323,14 @@ def apply(st: dict, e: dict) -> None:
     elif k == "proposal":
         _need(e["round"] == len(st["proposals"]) + 1,
               f"{eid}: proposal is for round {e['round']}, the session is on round {len(st['proposals']) + 1}")
+        if e.get("mode") == "converge":
+            _converge_apply(st, e, eid)
+            return
+        _need(st["autonomy"], f"{eid}: set the autonomy level before the first Planner round")
+        used, allowed = budget(st)
+        # Prevents: Planner rounds beyond the level the Owner agreed to.
+        _need(used < allowed, f"{eid}: Planner budget used ({used}/{allowed}); converge, or record budget_extend "
+              "with the Owner's yes")
         held = []
         changes = [(it["id"], it) for it in e["items"]] + [(x, None) for x in e["drop"]]
         for iid, it in changes:
@@ -305,7 +359,8 @@ def apply(st: dict, e: dict) -> None:
             if c["text"] not in known:
                 st["constraints"].append({"id": f"C{len(st['constraints']) + 1}", **c, "origin": eid})
                 known.add(c["text"])
-        st["proposals"].append({"id": eid, "round": e["round"], "sections": e["sections"], "held": held})
+        st["proposals"].append({"id": eid, "round": e["round"], "mode": "explore", "sections": e["sections"],
+                                "held": held})
     elif k in ("accept", "reject"):
         if e.get("proposal"):
             mine = {i: p for i, p in st["pending"].items() if p["proposal"] == e["proposal"]}
@@ -343,6 +398,32 @@ def apply(st: dict, e: dict) -> None:
         raise Refused(f"{eid}: unknown event kind {k!r}")
 
 
+def _converge_apply(st: dict, e: dict, eid: str) -> None:
+    def risky(iid):
+        it = st["items"].get(iid) or (st["pending"].get(iid) or {}).get("new") or {}
+        return it.get("tag") == "core" or it.get("class") == "guarded"
+    known = set(st["items"]) | set(st["pending"])
+    if "spec_draft" in e:
+        # Prevents: a spec built on an Owner requirement the Owner has not accepted yet.
+        _need(not st["pending"], f"{eid}: a spec draft cannot rest on pending core changes "
+              f"({', '.join(sorted(st['pending']))}); return a blocker naming them")
+        for x in e["defaults"]:
+            miss = [i for i in x["items"] if i not in st["items"]]
+            _need(not miss, f"{eid}: default names {', '.join(miss)}, not in the ledger")
+        conv = {"id": eid, "kind": "spec", "defaults": [dict(x, risky=any(risky(i) for i in x["items"]))
+                                                        for x in e["defaults"]]}
+    else:
+        b = e["blocker"]
+        miss = [i for i in b["items"] if i not in known]
+        _need(not miss, f"{eid}: blocker names {', '.join(miss)}, not in the ledger")
+        soft = [i for i in b["items"] if not risky(i)]
+        _need(not soft, f"{eid}: a blocker is for unresolved core or guarded items; {', '.join(soft)} is neither, "
+              "so choose a default and draft the spec")
+        conv = {"id": eid, "kind": "blocker", **b}
+    st["converge"] = dict(conv, stale=None)
+    st["proposals"].append({"id": eid, "round": e["round"], "mode": "converge", "held": []})
+
+
 def fold(events: list[dict]) -> dict:
     st = _empty()
     for e in events:
@@ -358,6 +439,23 @@ def fold(events: list[dict]) -> dict:
 
 
 # ---- verbs ---------------------------------------------------------------------------------------------------------
+
+def current_draft(events: list[dict], st: dict) -> str | None:
+    c = st["converge"]
+    if not c or c["kind"] != "spec" or c["stale"]:
+        return None
+    return events[int(c["id"][1:]) - 1]["spec_draft"]
+
+
+def sync_draft(d: Path, events: list[dict], st: dict) -> str | None:
+    """spec-draft.md exists only while the last converge round produced a draft nothing has outdated."""
+    text, p = current_draft(events, st), Path(d) / DRAFT
+    if text is None:
+        p.unlink(missing_ok=True)
+        return None
+    _write(p, text.encode("utf-8"))
+    return str(p)
+
 
 def start(root: Path, owner: bytes | None = None) -> dict:
     base = Path(root) / THINK
@@ -424,9 +522,14 @@ def record(root: Path, arg: str, src: str | None, kind: str | None, data: bytes 
         if kind == "proposal" and not src:
             outbox_path(d, rnd).unlink(missing_ok=True)
         st = trial
+        draft = sync_draft(d, events + [e], st)
     out = {"session": d.name, "recorded": f"E{e['seq']}", "kind": kind}
-    if kind == "proposal":
-        out.update(round=e["round"], held=st["proposals"][-1]["held"])
+    if kind == "proposal" and e["mode"] == "converge":
+        out.update(round=e["round"], mode="converge", spec_draft=draft, blocker=e.get("blocker"),
+                   defaults=st["converge"].get("defaults"))
+    elif kind == "proposal":
+        out.update(round=e["round"], mode="explore", held=st["proposals"][-1]["held"], budget=dict(zip(
+            ("used", "allowed"), budget(st))))
     out["next_action"] = next_action(d, st)
     return out
 
@@ -437,25 +540,70 @@ def status(root: Path, arg: str) -> dict:
     st = fold(events)
     return {"session": d.name, "events": len(events), "last": f"E{events[-1]['seq']} {events[-1]['kind']}" if events else None,
             "rounds": len(st["proposals"]), "autonomy": st["autonomy"] and st["autonomy"]["level"],
-            "budget": st["autonomy"] and st["autonomy"]["budget"] + st["extended"],
+            "budget": dict(zip(("used", "allowed"), budget(st))),
+            "converge": st["converge"] and {k: v for k, v in st["converge"].items() if k != "id"} | {"event": st["converge"]["id"]},
+            "spec_draft": str(d / DRAFT) if current_draft(events, st) else None,
             "items": {s: sorted(i for i, v in st["items"].items() if v["status"] == s)
                       for s in sorted({v["status"] for v in st["items"].values()})},
             "pending": {i: p["proposal"] for i, p in sorted(st["pending"].items())},
             "approval": st["approval"] and st["approval"]["choice"], "next_action": next_action(d, st)}
 
 
-def next_action(d: Path, st: dict, snapped: bool = False) -> str:
+def next_action(d: Path, st: dict) -> str:
     s = Path(d).name
     if not st["owner"]:
         return f"record the Owner's words verbatim: `cf think record {s} --kind owner --from -`"
+    if not st["autonomy"]:
+        return f"set the autonomy level in one line to the Owner and log it: `cf think record {s} --kind autonomy --from -`"
     if st["pending"]:
         props = sorted({p["proposal"] for p in st["pending"].values()})
         return (f"pending core changes in {', '.join(props)} change nothing until accepted: ask the Owner, then "
                 f"`cf think record {s} --kind accept|reject --from -` with {{\"proposal\": \"{props[0]}\"}}")
+    c = st["converge"]
+    if c and not c["stale"]:
+        if c["kind"] == "blocker":
+            return (f"no spec: the Planner is blocked on {', '.join(c['items'])} ({c['why']}). Ask the Owner its "
+                    f"questions, record the answers (owner, decision, accept/reject), then `cf think dispatch {s} "
+                    "--converge` again")
+        return (f"show the Owner the spec draft ({(Path(d) / DRAFT).as_posix()}) and every default it chose, risky "
+                "ones (core or guarded) first; then end think (save or execute)")
+    used, allowed = budget(st)
+    if used >= allowed:
+        return (f"Planner budget used ({used}/{allowed}): converge with `cf think dispatch {s} --converge`, or record "
+                f"`--kind budget_extend` only with the Owner's yes")
+    return (f"`cf think dispatch {s}` (round {used + 1} of {allowed}), then dispatch a fresh Planner with the paths it "
+            "prints; it writes cf3-think-1 JSON to the outbox and replies \"saved <path>\"; then "
+            f"`cf think record {s}` (no --from)")
+
+
+def dispatch(root: Path, arg: str, converge: bool = False) -> dict:
+    """The gate before every Planner dispatch: refuses an explore round over budget, writes the snapshot."""
+    d = locate(root, arg)
+    s = d.name
+    with run_lock(d):
+        events = read_events(d)
+        st = fold(events)
+        _need(st["owner"], "record the Owner's words before dispatching the Planner")
+        _need(st["autonomy"], f"set the autonomy level first: `cf think record {s} --kind autonomy --from -`")
+        used, allowed = budget(st)
+        if not converge:
+            _need(used < allowed, f"Planner budget used ({used}/{allowed}): converge with `cf think dispatch {s} "
+                  "--converge`, or record `--kind budget_extend` with the Owner's yes")
+        snap = _snapshot(d, events, st)
     rnd = len(st["proposals"]) + 1
-    first = "dispatch" if snapped else f"`cf think snapshot {s}`, then dispatch"
-    return (f"{first} a fresh Planner with the snapshot path; it writes cf3-think-1 JSON "
-            f"to {outbox_path(d, rnd).as_posix()} and replies \"saved <path>\"; then `cf think record {s}` (no --from)")
+    box = outbox_path(d, rnd)
+    box.parent.mkdir(exist_ok=True)
+    mode = "converge" if converge else "explore"
+    out = {"session": s, "round": rnd, "mode": mode, "budget": {"used": used, "allowed": allowed},
+           "snapshot": snap.get("snapshot"), "events": str(d / EVENTS), "outbox": str(box)}
+    out.update({k: v for k, v in snap.items() if k in ("tokens", "warning")})
+    tell = "the snapshot path" if snap.get("snapshot") else "the events path and the snapshot refusal (ask for shorter sections)"
+    out["next_action"] = (f"dispatch a fresh Planner: mode {mode}, round {rnd}, autonomy level {st['autonomy']['level']}, "
+                          f"{tell}, the outbox path; when it replies \"saved <path>\", run `cf think record {s}`")
+    if converge and st["pending"]:
+        out["warning"] = (f"pending core changes ({', '.join(sorted(st['pending']))}): the Planner must return a "
+                          "blocker naming them, not a spec draft")
+    return out
 
 
 # ---- snapshot ------------------------------------------------------------------------------------------------------
@@ -501,8 +649,9 @@ def render(d: Path, events: list[dict], st: dict) -> tuple[str, dict]:
     if st["constraints"]:
         sec["constraints"] = ["## Constraints"] + [f"- {c['id']} {c['text']} (source: {c['source']}; {c['origin']})"
                                                    for c in st["constraints"]] + [""]
-    if st["proposals"]:
-        p = st["proposals"][-1]
+    explore = [p for p in st["proposals"] if p["mode"] == "explore"]
+    if explore:
+        p = explore[-1]
         s = p["sections"]
         body = [f"## Planner (from {p['id']}, round {p['round']})"]
         if s.get("plan"):
@@ -516,10 +665,39 @@ def render(d: Path, events: list[dict], st: dict) -> tuple[str, dict]:
         if s.get("questions"):
             body += ["### Questions"] + [f"- {q['q']} (default: {q['default']})" for q in s["questions"]]
         sec["planner"] = body + [""]
+    c = st["converge"]
+    if c:
+        state = f" (outdated by {c['stale']})" if c["stale"] else ""
+        if c["kind"] == "blocker":
+            body = [f"## Converge: BLOCKER ({c['id']}){state}", f"- on {', '.join(c['items'])}: {c['why']}"]
+            body += [f"- {q['q']}" + (f" (default: {q['default']})" if q.get("default") else "") for q in c["questions"]]
+        else:
+            body = [f"## Converge: spec draft ({c['id']}){state}"] + [
+                f"- default{' (risky)' if x['risky'] else ''}: {x['text']}" + (f" [{', '.join(x['items'])}]" if x["items"] else "")
+                for x in c["defaults"]]
+        sec["converge"] = body + [""]
     if st["gaps"]:
         sec["gaps"] = ["## Gaps"] + [f"- {g['id']}: {g['text']}" for g in st["gaps"]] + [""]
     text = "\n".join(line for part in sec.values() for line in part)
     return text, {k: tokens("\n".join(v)) for k, v in sec.items()}
+
+
+def _snapshot(d: Path, events: list[dict], st: dict) -> dict:
+    """Write snapshot.md; over the hard limit nothing is written and `error` says why. Caller holds the lock."""
+    text, sizes = render(d, events, st)
+    n = tokens(text)
+    if n > HARD:
+        # Prevents: a Planner reading a stale snapshot after the refusal.
+        (d / SNAPSHOT).unlink(missing_ok=True)
+        big = ", ".join(f"{k} {v}" for k, v in sorted(sizes.items(), key=lambda x: -x[1]) if v)
+        return {"tokens": n, "error": f"snapshot is ~{n} tokens, over the hard limit of {HARD}; not written. Sizes by "
+                f"section: {big}. Ask the Planner to shorten its sections next round, or trim the item texts"}
+    _write(d / SNAPSHOT, text.encode("utf-8"))
+    out = {"snapshot": str(d / SNAPSHOT), "tokens": n, "sha256": sha(text.encode("utf-8"))}
+    if n > SOFT:
+        out["warning"] = (f"snapshot is ~{n} tokens, over the soft limit of {SOFT} (hard {HARD}); ask the Planner to "
+                          "keep its sections shorter")
+    return out
 
 
 def snapshot(root: Path, arg: str) -> dict:
@@ -527,18 +705,6 @@ def snapshot(root: Path, arg: str) -> dict:
     with run_lock(d):
         events = read_events(d)
         st = fold(events)
-        text, sizes = render(d, events, st)
-        n = tokens(text)
-        if n > HARD:
-            # Prevents: a Planner reading a stale snapshot after the refusal.
-            (d / SNAPSHOT).unlink(missing_ok=True)
-            big = ", ".join(f"{k} {v}" for k, v in sorted(sizes.items(), key=lambda x: -x[1]) if v)
-            raise Refused(f"snapshot is ~{n} tokens, over the hard limit of {HARD}; not written. Sizes by section: "
-                          f"{big}. Ask the Planner to shorten its sections next round, or trim the item texts")
-        _write(d / SNAPSHOT, text.encode("utf-8"))
-    out = {"session": d.name, "snapshot": str(d / SNAPSHOT), "tokens": n, "sha256": sha(text.encode("utf-8")),
-           "next_action": next_action(d, st, snapped=True)}
-    if n > SOFT:
-        out["warning"] = (f"snapshot is ~{n} tokens, over the soft limit of {SOFT} (hard {HARD}); ask the Planner to "
-                          "keep its sections shorter")
-    return out
+        out = _snapshot(d, events, st)
+    _need("error" not in out, out.get("error", ""))
+    return dict(session=d.name, **out, next_action=next_action(d, st))

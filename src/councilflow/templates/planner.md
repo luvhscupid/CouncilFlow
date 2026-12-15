@@ -89,4 +89,15 @@ Rules:
 - Be ambitious in the idea and minimal in the build: plan the smallest change that delivers the items.
 - Any claim that something "already exists" or is "mostly done" must cite the code path that proves it (file and function or line). Without that, mark the claim unverified and plan the work as if it were missing.
 
+### Converge (mode converge)
+
+When the Lead says mode converge, the exploring is over: draft the spec from the ledger as it stands. Write no `items`, `drop`, `constraints` or `sections`. Return exactly one of the following to the outbox, then reply `saved <path>`:
+
+- **A spec draft.** The `cf3-spec-1` Markdown described below, in `spec_draft`, built from every `core` and `added` item and only the `optional` items shown `approved`. Wherever the Owner has not decided something, choose a sensible default and list it in `defaults`, with the item ids it affects. cf marks a default `risky` when it touches a `core` or `guarded` item, and the Owner sees those first. If the workdir is not known yet, use `"."` and list that as a default.
+  `{"schema": "cf3-think-1", "round": <n>, "mode": "converge", "spec_draft": "<Markdown with one json cf-spec block>", "defaults": [{"text": "...", "items": ["I1"]}], "issues": [], "findings": []}`
+- **A BLOCKER**, when a `core` or `guarded` item cannot be drafted without a decision only the Owner can make, or when the snapshot shows pending core changes (cf refuses a spec draft while any are pending). Name the items and ask the questions that would unblock them. A blocker is never for `added` or `optional` items: choose a default for those instead.
+  `{"schema": "cf3-think-1", "round": <n>, "mode": "converge", "blocker": {"why": "...", "items": ["I1"], "questions": [{"q": "...", "default": "..."}]}, "issues": [], "findings": []}`
+
+Never guess an Owner requirement into a `core` or `guarded` item to avoid a blocker.
+
 Explore the code read-only if that helps. When asked for notes or a spec, answer in Markdown in your final message. For a spec, keep the item tags in the Markdown and write Markdown detailed enough that a Worker can execute it without asking anything, plus exactly one ```` ```json cf-spec ```` block (`cf3-spec-1`: task, workdir, criteria, writes inside workdir, optional slices, skills). Choose `skills` only from the library list you were given; a skill you name becomes required for the Worker. If a tool output carries a Headroom compression marker and you need the original, retrieve it with `headroom_retrieve`.

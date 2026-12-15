@@ -26,6 +26,7 @@ like any other and refused as tampering if cf would not have recorded it. Tamper
 
 ```
 cf think start [--owner-from <file|->]           # new session; optionally records the Owner's first words
+cf think dispatch <session> [--converge]         # gate before every Planner dispatch: budget, snapshot, outbox path
 cf think record <session> [--from <file|->]      # default: the Planner outbox for the current round (kind proposal)
 cf think record <session> --kind <kind> --from <file|->
 cf think snapshot <session>
@@ -41,7 +42,7 @@ cf think save --from <file|-> --to <path> [--kind notes|spec]   # unchanged from
 | `decision` | `{text, by: owner\|lead-assumed, item?, constraint?}`; `constraint: true` also lists it under Constraints | Lead |
 | `proposal` | a validated `cf3-think-1` object | Planner, via outbox |
 | `accept` / `reject` | `{proposal: "E5", items?: [...], by, note?}` for pending core changes; `{items: [...]}` alone approves or declines optional items | Lead |
-| `autonomy` | `{level: 1-4, line?}`; budget 1/2/3/5 Planner dispatches (enforced in phase 3) | Lead |
+| `autonomy` | `{level: 1-4, line?}`; budget 1/2/3/5 explore rounds | Lead |
 | `budget_extend` | `{by: n, reason}` | Lead |
 | `approval` | `{choice: save\|execute}` | Lead |
 | `gap` | `{text, tier?: 1-3, source?}` | Lead |
@@ -64,6 +65,24 @@ Events are referred to as `E<seq>`.
 `questions`; `uncertain` holds what only the Owner can decide (a needed change to a protection goes here). `items` is a delta: an item left out is unchanged, one restated unchanged is
 ignored. Refused: an `added` item without `trace` and `absence`, an `added` item that is `guarded`, more than 3 `added`
 items in the ledger.
+
+## Budget and convergence (phase 3)
+
+- A Planner dispatch counts when its output is recorded as an `explore` proposal. Refused output (a JSON-refusal
+  re-dispatch) and a Planner that died record nothing, so they never count. The budget is the level's rounds plus every
+  `budget_extend`.
+- `cf think dispatch` refuses an explore round once the budget is used. `cf think record` refuses an over-budget explore
+  proposal too, as a backstop for a Lead that dispatched anyway. A dispatch needs an `autonomy` event first.
+- At budget, `next_action` is converge: `cf think dispatch <s> --converge` (always allowed, never counted). The Planner
+  returns a `cf3-think-1` with `"mode": "converge"` and exactly one of:
+  - `spec_draft`: Markdown with one `cf-spec` block, checked by the same parser as `cf think save`, plus
+    `defaults: [{text, items}]`. cf marks a default `risky` when any of its items is `core` or `guarded`. A spec draft is
+    refused while core changes are pending. The current draft is written to `spec-draft.md`.
+  - `blocker: {why, items, questions}`: only for `core` or `guarded` items (in the ledger or pending). No spec exists;
+    `spec-draft.md` is removed.
+  A converge output carries no `items`, `drop`, `constraints` or `sections`.
+- Any later `owner`, `decision`, `proposal`, `accept`, `reject` or `budget_extend` event outdates the draft or blocker
+  (`stale`); `spec-draft.md` is removed and `next_action` asks to converge again.
 
 ## Item ledger
 

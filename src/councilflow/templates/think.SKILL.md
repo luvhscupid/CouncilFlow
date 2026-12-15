@@ -42,9 +42,9 @@ Do not ask for approval before the first Planner round, and do not develop the i
 
 ## 2. Planner rounds
 
-1. Run `cf think snapshot <session>`. If it warns about size, tell the next Planner to keep its sections shorter. If it refuses (over the hard limit), give the next Planner the refusal text and the events path instead of a snapshot, and ask for shorter sections.
-2. Dispatch a **fresh** `cf-planner` and tell it: mode think, the round number, the autonomy level, the snapshot path, the events path (`.councilflow/think/<session>/events.jsonl`), the outbox path (`cf think status <session>` prints it in `next_action`), and the paths it may read (findings cache, the `cf skills library` list). Nothing else: the Owner's words, decisions and the item ledger are in the snapshot.
-3. The Planner writes `cf3-think-1` JSON to the outbox and replies `saved <path>`. Run `cf think record <session>` (no `--from`). If cf refuses the JSON, dispatch a fresh Planner once with the refusal text; ask the Owner only if the second output is refused too. A missing reply or file is a failed role (fresh instance once).
+1. Run `cf think dispatch <session>`. It checks the round against the level's budget, writes the snapshot and prints the round, the snapshot path and the outbox path. If it refuses because the budget is used, converge (step 8). If it warns about size, tell the Planner to keep its sections shorter. If the snapshot is over the hard limit, it prints none: give the Planner the events path and the refusal text instead, and ask for shorter sections.
+2. Dispatch a **fresh** `cf-planner` and tell it: mode explore, the round number, the autonomy level, the snapshot path, the events path (`.councilflow/think/<session>/events.jsonl`), the outbox path, and the paths it may read (findings cache, the `cf skills library` list). Nothing else: the Owner's words, decisions and the item ledger are in the snapshot.
+3. The Planner writes `cf3-think-1` JSON to the outbox and replies `saved <path>`. Run `cf think record <session>` (no `--from`). If cf refuses the JSON, dispatch a fresh Planner once with the refusal text; a refused output does not use up a round. Ask the Owner only if the second output is refused too. A missing reply or file is a failed role (fresh instance once).
 4. Relay the round in your own short words:
    - Show the items with their tags as the **Planner's** proposal. Never present an `added` item as the Owner's requirement, and never present a recommendation of yours as the Planner's.
    - Never drop a risk, limit, disagreement or uncertain point the Planner raised.
@@ -52,11 +52,16 @@ Do not ask for approval before the first Planner round, and do not develop the i
    - Offer the snapshot if the Owner wants the full detail.
 5. **Pending core changes.** cf holds every Planner proposal that adds, changes, demotes or drops a `core` or `guarded` item until it is accepted; `cf think record` lists them as `held`. Show the Owner each one and record the answer: `cf think record <session> --kind accept --from -` (or `--kind reject`) with `{"proposal": "E<n>"}`, plus `"items": [...]` to answer only some. An `optional` item the Owner wants is approved with `{"items": ["I<n>"]}`.
 6. Record the Owner's reply: their words verbatim (`--kind owner`), and each decision as `--kind decision` with `{"text": "<the decision, in the Owner's words where you can>"}` (add `"constraint": true` for a rule the work must follow). Do not turn feedback into items; the next Planner reads it from the snapshot.
-7. Another round only if the Owner wants changes and the level's round count allows it. More rounds than the level gives need the Owner's yes, recorded as `--kind budget_extend` with `{"by": 1, "reason": "<why>"}`.
+7. Another round only if the Owner wants changes and `cf think dispatch` allows it. More rounds than the level gives need the Owner's yes, recorded as `--kind budget_extend` with `{"by": 1, "reason": "<why>"}`; never record one on your own.
+8. **Converge** when the budget is used or the Owner says it is done: run `cf think dispatch <session> --converge` and dispatch a fresh Planner with mode converge and the same paths. It returns one of two things, and `cf think record` saves it:
+   - a **spec draft**, with every default it chose for what the Owner did not decide. cf writes it to `.councilflow/think/<session>/spec-draft.md` and marks a default `risky` when it touches a `core` or `guarded` item. Show the Owner the defaults, risky ones first, then go to section 3.
+   - a **BLOCKER**: a `core` or `guarded` item it cannot draft without the Owner. No spec exists. Ask the Owner its questions, record the answers, and converge again.
+
+   Anything the Owner says or decides after a draft outdates it (cf removes the file); converge again before you end.
 
 The `guarded` class is never yours to raise or lower: only the Owner raises a change to a protection.
 
-## 3. When the Owner is done, ask exactly once
+## 3. When the Owner is done (after a current spec draft), ask exactly once
 
 > **Save it for now, or execute it now?**
 

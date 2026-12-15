@@ -756,6 +756,8 @@ def cmd_think(a) -> dict:
     if a.action == "record":
         need(a.kind in (None,) + session.KINDS, f"cf think record: --kind is one of {', '.join(session.KINDS)}")
         return session.record(root, a.session, a.from_, a.kind)
+    if a.action == "dispatch":
+        return session.dispatch(root, a.session, a.converge)
     return {"snapshot": session.snapshot, "status": session.status}[a.action](root, a.session)
 
 
@@ -1040,9 +1042,10 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("stack", help="check the Owner stack (Headroom, Kompress, Serena, ponytail) from the profile").add_argument(
         "--fix", action="store_true", help="relaunch through the stack launcher when the session is not wrapped")
     th = sub.add_parser("think", help="/cf:think sessions (start, record, snapshot, status) and saving their output")
-    th.add_argument("action", choices=("start", "record", "snapshot", "status", "save"))
+    th.add_argument("action", choices=("start", "dispatch", "record", "snapshot", "status", "save"))
     th.add_argument("session", nargs="?", help="think session id (record, snapshot, status)")
     th.add_argument("--from", dest="from_", help="record: event payload (default: the Planner outbox); save: Markdown; - is stdin")
+    th.add_argument("--converge", action="store_true", help="dispatch: the converge round (spec draft or blocker)")
     th.add_argument("--owner-from", help="start: the Owner's words, recorded verbatim (file, or - for stdin)")
     th.add_argument("--to", help="save: repo-relative destination the Owner chose")
     th.add_argument("--kind", help="save: notes|spec (default notes); record: event kind (default proposal)")

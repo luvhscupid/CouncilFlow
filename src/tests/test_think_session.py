@@ -32,7 +32,7 @@ def think(rnd=1, items=(), **kw):
     return {"schema": "cf3-think-1", "round": rnd, "items": list(items), "issues": [], "findings": [], **kw}
 
 
-class ThinkSessionTests(RepoCase):
+class SessionCase(RepoCase):
     def setUp(self):
         super().setUp()
         src = self.tmp / "owner.txt"
@@ -53,12 +53,17 @@ class ThinkSessionTests(RepoCase):
     def lead(self, kind, payload) -> tuple[int, dict]:
         return self.cf("think", "record", self.s, "--kind", kind, "--from", self.jfile(f"{kind}.json", payload))
 
+    def level(self, n):
+        self.assertEqual(self.lead("autonomy", {"level": n})[0], 0)
+
     def status(self) -> dict:
         return self.ok("think", "status", self.s)
 
     def events(self) -> list[dict]:
         return [json.loads(x) for x in (self.d / "events.jsonl").read_text(encoding="utf-8").splitlines()]
 
+
+class ThinkSessionTests(SessionCase):
     # ---- the log ----
     def test_owner_words_are_stored_verbatim(self):
         self.assertEqual(self.events()[0]["text"], OWNER)
@@ -102,24 +107,25 @@ class ThinkSessionTests(RepoCase):
 
     # ---- the item ledger ----
     def test_a_core_proposal_changes_nothing_until_accepted(self):
+        self.level(4)
         code, out = self.planner(think(1, [item("I1", text="a landing page"), added("I2"),
                                            item("I3", "optional", "creative", text="dark mode")]))
         self.assertEqual(code, 0, out)
         self.assertEqual(out["held"], ["I1"])
         st = self.status()
-        self.assertEqual(st["pending"], {"I1": "E2"})
+        self.assertEqual(st["pending"], {"I1": "E3"})
         self.assertEqual(st["items"], {"in": ["I2"], "optional": ["I3"]})  # I1 is not in the ledger yet
         self.assertFalse((self.d / "outbox" / "think-1.json").exists())  # the outbox is consumed
         self.assertIn("accept", st["next_action"])
 
-        self.assertEqual(self.lead("accept", {"proposal": "E2"})[0], 0)
+        self.assertEqual(self.lead("accept", {"proposal": "E3"})[0], 0)
         st = self.status()
         self.assertEqual((st["pending"], st["items"]["in"]), ({}, ["I1", "I2"]))
 
         # round 2 rewrites the core item and tries to drop it in a later round: both held
         code, out = self.planner(think(2, [item("I1", text="a landing page"), item("I4", text="docs page")]))
         self.assertEqual(out["held"], ["I4"])  # I1 restated unchanged: nothing held
-        self.lead("reject", {"proposal": "E4"})
+        self.lead("reject", {"proposal": "E5"})
         code, out = self.planner(think(3, [item("I1", text="a whole web app")], drop=["I2"]))
         self.assertEqual(out["held"], ["I1"])
         st = self.status()
@@ -128,24 +134,26 @@ class ThinkSessionTests(RepoCase):
         self.ok("think", "snapshot", self.s)
         text = snap.read_text(encoding="utf-8")
         self.assertIn("I1 [core · build] in — a landing page", text)  # the ledger keeps the accepted text
-        self.assertIn("E6 → I1 change: [core · build] a whole web app", text)
-        self.assertIn("E4 → I4 new: docs page (E5)", text)  # rejected, kept so it is not re-proposed
+        self.assertIn("E7 → I1 change: [core · build] a whole web app", text)
+        self.assertIn("E5 → I4 new: docs page (E6)", text)  # rejected, kept so it is not re-proposed
 
         # demoting a core item to optional is a core change too
-        self.lead("reject", {"proposal": "E6"})
+        self.lead("reject", {"proposal": "E7"})
         code, out = self.planner(think(4, [item("I1", "optional", "creative", text="a landing page")]))
         self.assertEqual(out["held"], ["I1"])
         self.assertEqual(self.status()["items"]["in"], ["I1"])
 
     def test_accept_must_name_a_pending_proposal_and_optional_items_need_approval(self):
+        self.level(4)
         self.planner(think(1, [item("I1"), item("I2", "optional", "creative")]))
-        self.assertIn("no pending core change", self.lead("accept", {"proposal": "E1"})[1]["error"])
-        self.assertIn("not pending", self.lead("accept", {"proposal": "E2", "items": ["I9"]})[1]["error"])
+        self.assertIn("no pending core change", self.lead("accept", {"proposal": "E2"})[1]["error"])
+        self.assertIn("not pending", self.lead("accept", {"proposal": "E3", "items": ["I9"]})[1]["error"])
         self.assertIn("not an optional item", self.lead("accept", {"items": ["I1"]})[1]["error"])
         self.assertEqual(self.lead("accept", {"items": ["I2"]})[0], 0)
         self.assertEqual(self.status()["items"]["approved"], ["I2"])
 
     def test_planner_output_rules(self):
+        self.level(4)
         cases = [
             (think(1, [item("I1", "added", "creative")]), "trace"),
             (think(1, [added("I1", **{"class": "guarded"})]), "never be guarded"),
@@ -171,7 +179,7 @@ class ThinkSessionTests(RepoCase):
                               ("approval", {"choice": "save"}), ("gap", {"text": "no favicon in the spec", "tier": 3})]:
             self.assertEqual(self.lead(kind, payload)[0], 0, kind)
         st = self.status()
-        self.assertEqual((st["autonomy"], st["budget"], st["approval"]), (4, 6, "save"))
+        self.assertEqual((st["autonomy"], st["budget"], st["approval"]), (4, {"used": 0, "allowed": 6}, "save"))
         self.assertIn("level must be", self.lead("autonomy", {"level": 7})[1]["error"])
         self.assertIn("--from is required", self.cf("think", "record", self.s, "--kind", "decision")[1]["error"])
         code, out = self.cf("think", "record", self.s, "--kind", "nope", "--from", "-")
@@ -190,7 +198,7 @@ class ThinkSessionTests(RepoCase):
         out = self.ok("think", "snapshot", self.s)
         self.assertLess(out["tokens"], 1500)
         self.assertNotIn("warning", out)
-        self.assertTrue(out["next_action"].startswith("dispatch a fresh Planner"), out["next_action"])
+        self.assertIn("cf think dispatch", out["next_action"])
         text = Path(out["snapshot"]).read_text(encoding="utf-8")
         for want in ["autonomy level 2 (budget 2)", "E1: ", "E3 (owner): keep it static",
                      "I1 [core · build] in — landing page (E4; E4 accepted E5 (lead-assumed))",
@@ -203,6 +211,7 @@ class ThinkSessionTests(RepoCase):
             self.assertIn(want, text)
 
     def test_snapshot_soft_warning_and_hard_refusal(self):
+        self.level(4)
         long = "word " * 1300  # ~1625 tokens of plan
         self.planner(think(1, [item("I1", "optional", "creative")], sections={"plan": long}))
         out = self.ok("think", "snapshot", self.s)
@@ -226,6 +235,105 @@ class ThinkSessionTests(RepoCase):
         self.refused("think", "save", "--from", "x.md", "--to", "d.md", "--kind", "owner", contains="notes or spec")
 
 
+
+def converge(rnd, **kw):
+    return {"schema": "cf3-think-1", "round": rnd, "mode": "converge", "issues": [], "findings": [], **kw}
+
+
+class BudgetConvergeTests(SessionCase):
+    """Phase 3: Planner rounds are counted against the level budget; at budget cf asks for convergence."""
+
+    def dispatch(self, *flags):
+        return self.cf("think", "dispatch", self.s, *flags)
+
+    def test_dispatch_needs_an_autonomy_level(self):
+        self.refused("think", "dispatch", self.s, contains="autonomy level first")
+        self.assertIn("autonomy", self.status()["next_action"])
+
+    def test_over_budget_dispatch_is_refused_until_budget_extend(self):
+        self.level(1)
+        code, out = self.dispatch()
+        self.assertEqual(code, 0, out)
+        self.assertEqual((out["round"], out["mode"], out["budget"]), (1, "explore", {"used": 0, "allowed": 1}))
+        self.assertTrue(Path(out["snapshot"]).is_file())
+        self.assertTrue(out["outbox"].endswith("outbox/think-1.json"))
+        # a refused output is a re-dispatch: it does not count
+        self.assertEqual(self.planner(think(1, [item("I1", "added", "creative")]))[0], 1)
+        self.assertEqual(self.dispatch()[1]["budget"], {"used": 0, "allowed": 1})
+        self.assertEqual(self.planner(think(1, [item("I1", "optional", "creative")]))[0], 0)
+
+        out = self.refused("think", "dispatch", self.s, contains="Planner budget used (1/1)")
+        self.assertIn("budget_extend", out["error"])
+        self.assertIn("--converge", self.status()["next_action"])
+        # the Lead dispatching anyway: the record is refused too
+        self.refused("think", "record", self.s, "--kind", "proposal", "--from",
+                     self.jfile("r2.json", think(2, [item("I2", "optional", "creative")])), contains="budget used")
+        self.assertEqual(self.dispatch("--converge")[0], 0)  # converging is always allowed
+
+        self.assertEqual(self.lead("budget_extend", {"by": 1, "reason": "Owner: one more round"})[0], 0)
+        code, out = self.dispatch()
+        self.assertEqual((code, out["budget"]), (0, {"used": 1, "allowed": 2}))
+        self.assertEqual(self.planner(think(2, [item("I2", "optional", "creative")]))[0], 0)
+        self.refused("think", "dispatch", self.s, contains="(2/2)")
+
+    def _one_core_round(self):
+        self.level(1)
+        self.planner(think(1, [item("I1", text="fix add in calc"), item("I2", "optional", "build", text="docs"),
+                               item("I3", cls="guarded", text="keep the import check")]))
+
+    def test_converge_spec_draft_with_defaults(self):
+        from test_spec import spec_md
+        self._one_core_round()
+        self.refused("think", "record", self.s, "--kind", "proposal", "--from",
+                     self.jfile("c.json", converge(2, spec_draft=spec_md())), contains="pending core changes (I1, I3)")
+        self.lead("accept", {"proposal": "E3"})
+        self.assertEqual(self.dispatch("--converge")[1]["mode"], "converge")
+        bad = [(converge(2, spec_draft="# no block"), "exactly one"),
+               (converge(2, spec_draft=spec_md(), blocker={"why": "x", "items": ["I1"]}), "exactly one of"),
+               (converge(2, spec_draft=spec_md(), items=[item("I9")]), "no items here"),
+               (converge(2, spec_draft=spec_md(), defaults=[{"text": "x", "items": ["I9"]}]), "not in the ledger")]
+        for obj, msg in bad:
+            self.assertIn(msg, self.planner(obj)[1]["error"], msg)
+        code, out = self.planner(converge(2, spec_draft=spec_md(), defaults=[
+            {"text": "workdir is the repository root", "items": []},
+            {"text": "fix only add, not the other functions", "items": ["I1"]},
+            {"text": "docs left out", "items": ["I2"]}]))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(Path(out["spec_draft"]).read_text(encoding="utf-8"), spec_md())
+        self.assertEqual([d["risky"] for d in out["defaults"]], [False, True, False])
+        st = self.status()
+        self.assertEqual((st["converge"]["kind"], st["spec_draft"]), ("spec", out["spec_draft"]))
+        self.assertIn("spec draft", st["next_action"])
+        snap = Path(self.ok("think", "snapshot", self.s)["snapshot"]).read_text(encoding="utf-8")
+        self.assertIn("- default (risky): fix only add, not the other functions [I1]", snap)
+        # anything that can change the intent outdates the draft: the file goes, cf asks to converge again
+        self.ok("think", "record", self.s, "--kind", "decision", "--from", self.jfile("d.json", {"text": "also sub"}))
+        self.assertFalse(Path(out["spec_draft"]).exists())
+        self.assertIsNone(self.status()["spec_draft"])
+        self.assertIn("--converge", self.status()["next_action"])
+
+    def test_a_blocker_produces_no_spec(self):
+        from test_spec import spec_md
+        self._one_core_round()
+        self.lead("accept", {"proposal": "E3"})
+        self.planner(converge(2, spec_draft=spec_md()))
+        self.assertTrue((self.d / "spec-draft.md").is_file())
+        self.ok("think", "record", self.s, "--kind", "owner", "--from", self.jfile("o.txt", "actually, sub too?"))
+        self.assertIn("is neither", self.planner(converge(3, blocker={"why": "docs scope", "items": ["I2"]}))[1]["error"])
+        code, out = self.planner(converge(3, blocker={"why": "does the Owner want sub fixed too?", "items": ["I1"],
+                                                      "questions": [{"q": "fix sub as well?", "default": "no"}]}))
+        self.assertEqual(code, 0, out)
+        self.assertIsNone(out["spec_draft"])
+        self.assertEqual(out["blocker"]["items"], ["I1"])
+        self.assertFalse((self.d / "spec-draft.md").exists())  # the earlier draft is gone too
+        st = self.status()
+        self.assertEqual((st["converge"]["kind"], st["spec_draft"]), ("blocker", None))
+        self.assertIn("no spec", st["next_action"])
+        snap = Path(self.ok("think", "snapshot", self.s)["snapshot"]).read_text(encoding="utf-8")
+        self.assertIn("## Converge: BLOCKER (E7)", snap)
+        self.assertIn("- fix sub as well? (default: no)", snap)
+
+
 class RoleSwapTemplateTests(unittest.TestCase):
     def setUp(self):
         self.think = (TPL / "think.SKILL.md").read_text(encoding="utf-8")
@@ -239,12 +347,14 @@ class RoleSwapTemplateTests(unittest.TestCase):
         for gone in ("Enhanced prompt", "enhanced prompt", "Approval gate", "go, or tweak?", "What would make this "
                      "exceptional", "passes **all four** tests", "[core|added|optional]"):
             self.assertNotIn(gone, self.think)
-        for want in ("cf think start --owner-from -", "--kind autonomy", "cf think snapshot", "cf think record",
+        for want in ("cf think start --owner-from -", "--kind autonomy", "cf think dispatch", "cf think record",
+                     "cf think dispatch <session> --converge", "BLOCKER",
                      "never write items", "--kind accept", "budget_extend"):
             self.assertIn(want, self.think)
 
     def test_planner_owns_items_and_explores_by_level(self):
         self.assertNotIn("do not run a separate brainstorm", self.planner)
         for want in ("you own the items", "Explore only `creative` items", "passes **all four** tests",
-                     "At most **3** `added` items", "cf3-think-1", "saved <path>", "snapshot path"):
+                     "At most **3** `added` items", "cf3-think-1", "saved <path>", "snapshot path",
+                     '"mode": "converge"', "A blocker is never for `added` or `optional` items"):
             self.assertIn(want, self.planner)
