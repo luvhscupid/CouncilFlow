@@ -124,6 +124,23 @@ items in the ledger.
   carry `judgments: [{id, result: consistent|conflicts, basis}]` for exactly those calls, and a PASS cannot stand on a
   conflict.
 
+## The /councilflow chain (phase 6)
+
+`lead.SKILL.md` runs think -> exec -> read on one session and always takes the execute path. cf enforces the limits of
+what the Lead may assume:
+
+- Converge defaults get ids `D1`, `D2`, … per draft. `accept {defaults: [...], by}` accepts them; it does not outdate
+  the draft (it adds no intent). Only `accept` takes defaults: an Owner who disagrees says so in their own words, and
+  the Planner converges again.
+- `by: lead-assumed` may accept only non-risky defaults and **new** core items that are not `guarded` (the Planner's
+  reading of the Owner's own words). A risky default (one touching a `core` or `guarded` item), and any change, demotion
+  or drop of a core item or any `guarded` item, needs `by: owner`.
+- `approval` takes `by`. A `lead-assumed` approval is only `execute`, and is refused until every default of the current
+  draft is accepted and every risky one is accepted by the Owner. That makes the chain's one Owner stop happen before
+  exec, and only when something is risky.
+- `cf think status` reports `assumed` (every lead-assumed accept, default with its text, decision and approval) and
+  `open_defaults` (`risky` for the Owner, `other` for the Lead), for the stop and the final report.
+
 ## Item ledger
 
 - A proposal that creates, changes, demotes or drops an item that is `core` or `guarded` (before or after) is held as

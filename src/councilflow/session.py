@@ -37,6 +37,7 @@ SOFT, HARD = 1500, 2500  # snapshot size in estimated tokens (characters / 4)
 OWNER_QUOTE = 400  # characters of each Owner message quoted in the snapshot; the full text stays in events.jsonl
 ITEM_ID = re.compile(r"I[1-9][0-9]*")
 EVENT_ID = re.compile(r"E[1-9][0-9]*")
+DEFAULT_ID = re.compile(r"D[1-9][0-9]*")
 BY = ("owner", "lead-assumed")
 
 
@@ -279,9 +280,15 @@ def lead_event(kind: str, obj) -> dict:
         _need(items is None or (isinstance(items, list) and items and all(isinstance(x, str) and ITEM_ID.fullmatch(x)
                                                                            for x in items)),
               f"{kind}: items lists item ids")
-        _need(p or items, f"{kind}: name a proposal (pending core changes) or items (optional items)")
+        dfl = obj.get("defaults")
+        _need(dfl is None or (kind == "accept" and isinstance(dfl, list) and dfl and all(
+            isinstance(x, str) and DEFAULT_ID.fullmatch(x) for x in dfl)),
+              f"{kind}: defaults lists default ids (D1) of the current spec draft; only accept takes them (an Owner who "
+              "disagrees with a default says so in their own words, and the Planner converges again)")
+        _need(not dfl or not (p or items), f"{kind}: accept defaults on their own, not with a proposal or items")
+        _need(p or items or dfl, f"{kind}: name a proposal (pending core changes), items (optional items) or defaults")
         out = {"by": by}
-        out.update({k: v for k, v in (("proposal", p), ("items", items)) if v})
+        out.update({k: v for k, v in (("proposal", p), ("items", items), ("defaults", dfl)) if v})
         if _text(obj.get("note")):
             out["note"] = obj["note"]
         return out
@@ -301,7 +308,11 @@ def lead_event(kind: str, obj) -> dict:
         ch = obj.get("choice")
         _need(ch in ("save", "execute", "notes"), "approval: choice is save, execute or notes (notes only when the "
               "Owner said they are just thinking)")
-        return {"choice": ch} if ch == "notes" else {"choice": ch, "workdir": norm_workdir(obj.get("workdir"))}
+        _need(by in BY, f"approval: by must be one of {', '.join(BY)}")
+        _need(by == "owner" or ch == "execute", "approval: the Lead assumes only the execute path (/councilflow chains); "
+              "save and notes are the Owner's choice")
+        out = {"choice": ch, "by": by}
+        return out if ch == "notes" else dict(out, workdir=norm_workdir(obj.get("workdir")))
     if kind == "gap":
         _need(_text(obj.get("text")), "gap: text is required")
         out = {"text": obj["text"]}
@@ -343,7 +354,8 @@ def _set_item(st: dict, it: dict, eid: str, how: str) -> None:
 def apply(st: dict, e: dict) -> None:
     """Apply one event to the state, refusing an event the state does not allow."""
     eid, k = f"E{e['seq']}", e["kind"]
-    if k in ("owner", "decision", "proposal", "accept", "reject", "budget_extend", "gap") and e.get("mode") != "final":
+    if k in ("owner", "decision", "proposal", "accept", "reject", "budget_extend", "gap") and e.get("mode") != "final" \
+            and not e.get("defaults"):
         # Anything that can change the intent outdates the draft or blocker, the approval and the final output.
         for key in ("converge", "approval", "final"):
             if st[key] and not st[key]["stale"]:
@@ -411,13 +423,31 @@ def apply(st: dict, e: dict) -> None:
         st["proposals"].append({"id": eid, "round": e["round"], "mode": "explore", "sections": e["sections"],
                                 "held": held})
     elif k in ("accept", "reject"):
-        if e.get("proposal"):
+        if e.get("defaults"):
+            c = st["converge"]
+            _need(c and c["kind"] == "spec" and not c["stale"], f"{eid}: no current spec draft to accept defaults of")
+            byid = {x["id"]: x for x in c["defaults"]}
+            miss = [x for x in e["defaults"] if x not in byid]
+            _need(not miss, f"{eid}: {', '.join(miss)} not defaults of {c['id']}")
+            risky = [x for x in e["defaults"] if byid[x]["risky"]]
+            # Prevents: the Lead settling a core outcome or a protection on the Owner's behalf.
+            _need(e["by"] == "owner" or not risky, f"{eid}: {', '.join(risky)} touch a core or guarded item; only the "
+                  "Owner accepts them")
+            for x in e["defaults"]:
+                byid[x]["accepted"] = {"by": e["by"], "event": eid}
+        elif e.get("proposal"):
             mine = {i: p for i, p in st["pending"].items() if p["proposal"] == e["proposal"]}
             _need(mine, f"{eid}: {e['proposal']} has no pending core change (accepted, rejected or superseded "
                   "already, or not a proposal)")
             names = e.get("items") or sorted(mine)
             miss = [i for i in names if i not in mine]
             _need(not miss, f"{eid}: {', '.join(miss)} not pending in {e['proposal']}")
+            if k == "accept" and e["by"] == "lead-assumed":
+                # Prevents: the Lead rewriting, demoting or dropping an Owner requirement, or raising a protection.
+                owner_only = [i for i in names if mine[i]["action"] != "new" or mine[i]["new"]["class"] == "guarded"]
+                _need(not owner_only, f"{eid}: {', '.join(owner_only)}: only the Owner accepts a change, demotion or drop "
+                      "of a core item, or a guarded item; the Lead may assume only new core items read from the Owner's "
+                      "words")
             for iid in names:
                 p = st["pending"].pop(iid)
                 if k == "reject":
@@ -446,7 +476,14 @@ def apply(st: dict, e: dict) -> None:
             _need(c and c["kind"] == "spec" and not c["stale"], f"{eid}: save or execute needs a current spec draft; "
                   "converge first (notes are for an Owner who is just thinking)")
             _need(e.get("base_commit"), f"{eid}: approval has no base_commit")
-        st["approval"] = {"id": eid, **{x: e[x] for x in ("choice", "workdir", "base_commit") if x in e}, "stale": None}
+            if e.get("by") == "lead-assumed":
+                # Prevents: a /councilflow chain executing over a risky default the Owner never saw.
+                open_ = [x["id"] for x in c["defaults"] if not x["accepted"]]
+                _need(not open_, f"{eid}: defaults {', '.join(open_)} are not accepted yet")
+                risky = [x["id"] for x in c["defaults"] if x["risky"] and x["accepted"]["by"] != "owner"]
+                _need(not risky, f"{eid}: risky defaults {', '.join(risky)} need the Owner")
+        st["approval"] = {"id": eid, **{x: e[x] for x in ("choice", "workdir", "base_commit", "by") if x in e},
+                          "stale": None}
     elif k == "gap":
         st["gaps"].append({"id": eid, **{x: e[x] for x in ("text", "tier", "source") if x in e}})
     else:
@@ -465,8 +502,8 @@ def _converge_apply(st: dict, e: dict, eid: str) -> None:
         for x in e["defaults"]:
             miss = [i for i in x["items"] if i not in st["items"]]
             _need(not miss, f"{eid}: default names {', '.join(miss)}, not in the ledger")
-        conv = {"id": eid, "kind": "spec", "defaults": [dict(x, risky=any(risky(i) for i in x["items"]))
-                                                        for x in e["defaults"]]}
+        conv = {"id": eid, "kind": "spec", "defaults": [dict(x, id=f"D{n}", risky=any(risky(i) for i in x["items"]),
+                                                             accepted=None) for n, x in enumerate(e["defaults"], 1)]}
     else:
         b = e["blocker"]
         miss = [i for i in b["items"] if i not in known]
@@ -624,7 +661,43 @@ def status(root: Path, arg: str) -> dict:
             "items": {s: sorted(i for i, v in st["items"].items() if v["status"] == s)
                       for s in sorted({v["status"] for v in st["items"].values()})},
             "pending": {i: p["proposal"] for i, p in sorted(st["pending"].items())},
-            "approval": st["approval"] and st["approval"]["choice"], "next_action": next_action(d, st)}
+            "approval": st["approval"] and st["approval"]["choice"], "assumed": assumed(events, st),
+            "open_defaults": open_defaults(st), "next_action": next_action(d, st)}
+
+
+def open_defaults(st: dict) -> dict:
+    """Defaults of the current spec draft not accepted yet: risky ones need the Owner, the rest the Lead may assume."""
+    c = st["converge"]
+    if not c or c["kind"] != "spec" or c["stale"]:
+        return {"risky": [], "other": []}
+    todo = [x for x in c["defaults"] if not x["accepted"] or (x["risky"] and x["accepted"]["by"] != "owner")]
+    return {"risky": [{"id": x["id"], "text": x["text"], "items": x["items"]} for x in todo if x["risky"]],
+            "other": [{"id": x["id"], "text": x["text"]} for x in todo if not x["risky"]]}
+
+
+def assumed(events: list[dict], st: dict) -> list[dict]:
+    """Everything recorded as lead-assumed, for the final report."""
+    dtext = {}
+    for e in events:  # default ids are per converge round: resolve each against the draft it accepted
+        if e["kind"] == "proposal" and e.get("mode") == "converge" and "spec_draft" in e:
+            dtext[f"E{e['seq']}"] = {f"D{n}": x["text"] for n, x in enumerate(e["defaults"], 1)}
+    out, draft = [], None
+    for e in events:
+        if e["kind"] == "proposal" and e.get("mode") == "converge":
+            draft = f"E{e['seq']}"
+        if e.get("by") != "lead-assumed":
+            continue
+        eid = f"E{e['seq']}"
+        if e["kind"] == "accept" and e.get("defaults"):
+            out += [{"event": eid, "what": "default", "id": x, "draft": draft, "text": dtext.get(draft, {}).get(x, "")}
+                    for x in e["defaults"]]
+        elif e["kind"] == "accept":
+            out.append({"event": eid, "what": "accepted", "proposal": e.get("proposal"), "items": e.get("items")})
+        elif e["kind"] == "decision":
+            out.append({"event": eid, "what": "decision", "text": e["text"]})
+        elif e["kind"] == "approval":
+            out.append({"event": eid, "what": "approval", "choice": e["choice"], "workdir": e.get("workdir")})
+    return out
 
 
 def next_action(d: Path, st: dict) -> str:
@@ -778,7 +851,8 @@ def render(d: Path, events: list[dict], st: dict) -> tuple[str, dict]:
             body += [f"- {q['q']}" + (f" (default: {q['default']})" if q.get("default") else "") for q in c["questions"]]
         else:
             body = [f"## Converge: spec draft ({c['id']}){state}"] + [
-                f"- default{' (risky)' if x['risky'] else ''}: {x['text']}" + (f" [{', '.join(x['items'])}]" if x["items"] else "")
+                f"- {x['id']}{' (risky)' if x['risky'] else ''}: {x['text']}" + (f" [{', '.join(x['items'])}]" if x["items"] else "")
+                + (f" (accepted {x['accepted']['event']}, {x['accepted']['by']})" if x["accepted"] else "")
                 for x in c["defaults"]]
         sec["converge"] = body + [""]
     a = st["approval"]

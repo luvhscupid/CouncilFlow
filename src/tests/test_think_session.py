@@ -306,7 +306,7 @@ class BudgetConvergeTests(SessionCase):
         self.assertEqual((st["converge"]["kind"], st["spec_draft"]), ("spec", out["spec_draft"]))
         self.assertIn("spec draft", st["next_action"])
         snap = Path(self.ok("think", "snapshot", self.s)["snapshot"]).read_text(encoding="utf-8")
-        self.assertIn("- default (risky): fix only add, not the other functions [I1]", snap)
+        self.assertIn("- D2 (risky): fix only add, not the other functions [I1]", snap)
         # anything that can change the intent outdates the draft: the file goes, cf asks to converge again
         self.ok("think", "record", self.s, "--kind", "decision", "--from", self.jfile("d.json", {"text": "also sub"}))
         self.assertFalse(Path(out["spec_draft"]).exists())
