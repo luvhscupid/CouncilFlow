@@ -10,7 +10,7 @@ SCHEMAS = {"baseline": "cf3-baseline", "packet": "cf3-packet", "report": "cf3-re
 MAJOR = 1
 ID = re.compile(r"[A-Za-z0-9_.-]{1,40}")
 VERDICT_KEYS = {"outcome", "nonce", "verdict", "command_meaningfulness", "skill_assessments"}
-BLOCKERS = {"tool_unavailable", "wrong_criteria", "scope", "other"}
+BLOCKERS = {"tool_unavailable", "wrong_criteria", "scope", "spec_gap", "other"}
 
 
 def _need(cond, msg):
@@ -93,6 +93,9 @@ def report(obj) -> dict:
     b = obj.setdefault("blocker", None)
     _need(b is None or (isinstance(b, dict) and b.get("kind") in BLOCKERS and isinstance(b.get("detail"), str)),
           f"report: blocker must be null or {{kind: {'|'.join(sorted(BLOCKERS))}, detail}}")
+    _need(not b or b["kind"] != "spec_gap" or b.get("tier") in (2, 3),
+          "report: a spec_gap blocker needs tier 2 (the Owner can answer it) or 3 (it needs re-planning in /cf:think); "
+          "a tier-1 gap is decided and logged as an issue of kind judgment, never a blocker")
     return obj
 
 
@@ -136,7 +139,7 @@ def slices(obj) -> dict:
     return obj
 
 
-ISSUE_KINDS = {"tool", "scope", "knowledge", "spec", "skill", "other"}
+ISSUE_KINDS = {"tool", "scope", "knowledge", "spec", "skill", "judgment", "other"}
 NOTED = ("plan", "report", "verdict")  # role outputs that carry issues and findings (14-think-exec-read §3)
 
 

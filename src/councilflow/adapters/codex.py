@@ -15,7 +15,8 @@ import shutil
 from .. import __version__
 from .base import BUILTIN_SKILLS, ROLES, TEMPLATES, Adapter, role_prompt, shim_files
 
-DESCRIPTION = {"planner": "CouncilFlow Planner: drafts one packet from the task and pinned criteria. Read-only.",
+DESCRIPTION = {"planner": "CouncilFlow Planner: develops /cf:think ideas into tagged items and plans; drafts packets. "
+                           "Never edits repository files; writes only its outbox JSON.",
                "worker": "CouncilFlow Worker: implements one frozen packet inside its writes and reports JSON.",
                "verifier": "CouncilFlow Verifier: independently judges the change against pinned criteria; never edits."}
 READ_ONLY = ("\n## On Codex\n- Codex cannot make this agent read-only; you are read-only by contract. Run commands "
@@ -64,7 +65,7 @@ class Codex(Adapter):
                  f"`--from -` (PowerShell: `@'` newline, the JSON, newline, `'@ | & \"{cmd / 'cf.cmd'}\" save-json "
                  f"<run> --kind report --from -`), or write it under the system temp folder (`$env:TEMP`, `$TMPDIR`) "
                  f"and pass that path.\n"
-                 f"- Worker and Verifier write their JSON to the outbox path (`<run>/outbox/<kind>-<n>.json`, printed by `cf packet` and `cf dispatch`) and reply `saved <path>`; then run `save-json <run> --kind report|verdict` with no `--from`. The outbox is under `.councilflow/`, so it is not a repo scope change.\n"
+                 f"- Worker and Verifier write their JSON to the outbox path (`<run>/outbox/<kind>-<n>.json`, printed by `cf packet` and `cf dispatch`) and reply `saved <path>`; then run `save-json <run> --kind report|verdict` with no `--from`. In /cf:think the Planner writes cf3-think-1 JSON to `<session>/outbox/think-<round>.json` and replies `saved <path>`; then run `think record <session>` with no `--from`. The outbox is under `.councilflow/`, so it is not a repo scope change.\n"
                  f"- If `cf dispatch` says files changed since the check ran, run `cf check <run>` again.\n"
                  f"- Spawn each role as a **new** subagent by name: `cf_planner`, `cf_worker`, `cf_verifier`. Give it "
                  f"only paths (task, packet, dispatch, check, baseline). Wait for it, take its reply (the Planner's JSON, or `saved <path>`), "

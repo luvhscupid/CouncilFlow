@@ -21,11 +21,18 @@ def texts(files: dict, name: str) -> str:
 
 
 class HostTests(RepoCase):
-    def test_claude_code_verifier_can_write_planner_cannot(self):
+    def test_claude_code_planner_and_verifier_write_only_their_outbox(self):
         files, _ = ClaudeCode().files(self.home, "user", {}, self.repo)
         tools = lambda role: next(l for l in texts(files, f"cf-{role}.md").splitlines() if l.startswith("tools:"))
         self.assertIn("Write", tools("verifier"))
-        self.assertNotIn("Write", tools("planner"))
+        # Owner decision 2026-12-15 (think/exec redesign): the Planner writes its cf3-think-1 JSON to the outbox,
+        # by contract the only file it may write; it still cannot edit files in place or run commands.
+        self.assertIn("Write", tools("planner"))
+        self.assertNotIn("Edit", tools("planner"))
+        self.assertNotIn("Bash", tools("planner"))
+        planner = texts(files, "cf-planner.md")
+        self.assertIn("Never edit repository files", planner)
+        self.assertIn("the only file you may write", planner)
         self.assertIn("outbox", texts(files, "councilflow"))
 
     def test_codex_verifier_is_read_only_by_contract_with_outbox(self):

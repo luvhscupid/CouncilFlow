@@ -19,8 +19,11 @@ ROLES = ("planner", "worker", "verifier")
 
 # Canonical contract footers, appended by cf to every role prompt; a role implementation cannot remove them.
 FOOTER = {
-    "planner": "\n## Contract (appended by CouncilFlow, not negotiable)\n- Read-only. Output one JSON object with "
-               "`schema: cf3-plan-1`. It carries `issues` and `findings` lists (may be empty).\n- You cannot edit files, issue verdicts, change criteria or talk to the Owner.\n",
+    "planner": "\n## Contract (appended by CouncilFlow, not negotiable)\n- Never edit repository files. In /cf:think, write one JSON "
+               "object with `schema: cf3-think-1` to the outbox path you were given (the only file you may write) and make your "
+               "final message the single line `saved <path>`. Otherwise output one JSON object with `schema: cf3-plan-1` in your "
+               "final message. Either carries `issues` and `findings` lists (may be empty).\n- You cannot issue verdicts, change "
+               "criteria or talk to the Owner.\n",
     "worker": "\n## Contract (appended by CouncilFlow, not negotiable)\n- Change only the packet's `writes` plus your outbox file. Write one "
               "JSON object with `schema: cf3-report-1`, no verdict fields, to the outbox path you were given; your final message is the single line `saved <path>`. It carries `issues` and `findings` lists (may be empty).\n- You cannot edit criteria, stage, commit, "
               "issue verdicts or talk to the Owner.\n",

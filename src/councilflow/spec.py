@@ -25,6 +25,12 @@ CHECK_BLOCK = re.compile(r"^```python cf-check ([A-Za-z0-9_.-]+)[ \t]*\n(.*?)^``
 FOLDER_GLOB = re.compile(r"[^*?\[\]]+/\*\*")
 EXPAND_CAP = 500
 REVIEWS = Path(".councilflow") / "lib" / "reviews"
+NOTES = "<!-- cf3-notes-1"  # first line of every notes file cf saves; never runnable
+COMMIT = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
+
+
+def notes_marker(session: str | None) -> str:
+    return f"{NOTES} session={session or 'none'} -->\n"
 
 
 def _need(cond, msg):
@@ -38,6 +44,9 @@ def inside(workdir: str, path: str) -> bool:
 
 def parse(text: str, src: str = "spec") -> dict:
     text = text.replace("\r\n", "\n")
+    # Prevents: think notes ("just thinking") being run as if the Owner had approved a spec.
+    _need(not text.lstrip("\ufeff").startswith(NOTES), f"{src}: these are think notes, not an executable spec; reopen them "
+          "with `cf think start --seed <path>` and end think with save or execute")
     blocks = BLOCK.findall(text)
     _need(len(blocks) == 1, f"{src}: needs exactly one ```json cf-spec block, found {len(blocks)}")
     try:
@@ -63,6 +72,9 @@ def parse(text: str, src: str = "spec") -> dict:
             _globs_ok(s["writes"], src)
         extra = sorted({p for s in obj["slices"] for p in s["writes"]} - set(obj["writes"]))
         _need(not extra, f"{src}: slice writes not in the spec writes: {', '.join(extra)}")
+    for k, ok in (("think_session", lambda v: isinstance(v, str) and v.strip()),
+                  ("base_commit", lambda v: isinstance(v, str) and COMMIT.fullmatch(v))):
+        _need(k not in obj or ok(obj[k]), f"{src}: {k} is malformed")
     sk = obj.setdefault("skills", [])
     _need(isinstance(sk, list) and all(isinstance(x, str) and x.strip() for x in sk), f"{src}: skills lists skill ids")
     scripts = {}
@@ -131,10 +143,16 @@ def load_spec(path: Path) -> tuple[dict, bytes]:
 
 
 def save(root: Path, src: str, to: str, kind: str, force: bool) -> dict:
-    """`cf think save`: write the Planner's Markdown where the Owner chose; a spec is validated first."""
+    """`cf think save --from`: write the Planner's Markdown where the Owner chose; a spec is validated first."""
     raw = Path(src).read_bytes() if src != "-" else sys.stdin.buffer.read()
     _need(raw.strip(), "nothing to save: the input is empty")
     text = raw.decode("utf-8-sig")
+    if kind == "notes" and not text.startswith(NOTES):
+        text = notes_marker(None) + text
+    return save_text(root, text, to, kind, force)
+
+
+def save_text(root: Path, text: str, to: str, kind: str, force: bool) -> dict:
     rel = artifacts.rel_path(to)
     dst = Path(root) / rel
     _need(force or not dst.exists(), f"{rel} already exists; pass --force to overwrite it (ask the Owner first)")
@@ -170,7 +188,35 @@ def save(root: Path, src: str, to: str, kind: str, force: bool) -> dict:
 
 # ---- cf review: the Verifier on its own (/cf:read). Outcome is `reviewed`, never `verified`. ------------------
 
-def review_start(root: Path, spec_path: str) -> dict:
+RUNS = Path(".councilflow") / "lib" / "runs"
+
+
+def judgment_calls(root: Path, raw: bytes, run: str | None) -> tuple[str | None, list[dict]]:
+    """Tier-1 judgment calls (issues of kind `judgment`) the Workers of the run that executed this spec logged."""
+    base = Path(root) / RUNS
+    if run:
+        d = Path(run) if Path(run).is_dir() else next((r for r in base.glob("*") if r.name == run
+                                                        or r.name.split("_", 1)[0] == run), None)
+        _need(d and (d / "baseline.json").is_file(), f"no run {run!r}")
+        _need((load(d / "baseline.json").get("spec") or {}).get("sha256") == sha(raw),
+              f"run {d.name} did not execute this spec (its frozen spec differs)")
+    else:
+        mine = [r for r in sorted(base.glob("[0-9][0-9][0-9]_*")) if (r / "baseline.json").is_file()
+                and (load(r / "baseline.json").get("spec") or {}).get("sha256") == sha(raw)]
+        d = mine[-1] if mine else None
+    if not d:
+        return None, []
+    calls = []
+    for p in sorted((d / "worker").glob("REPORT-*.json"), key=lambda p: int(p.stem.split("-")[1])):
+        rep = load(p)
+        for i in rep.get("issues") or []:
+            if isinstance(i, dict) and i.get("kind") == "judgment":
+                calls.append({"id": f"J{len(calls) + 1}", "attempt": rep.get("attempt"), "what": i.get("what"),
+                              "why": i.get("why"), "chose": i.get("instead", ""), "source": f"worker/{p.name}"})
+    return d.name, calls
+
+
+def review_start(root: Path, spec_path: str, run: str | None = None) -> dict:
     spec, raw = load_spec(Path(spec_path))
     expand(root, spec, allow_large=True)
     base = Path(root) / REVIEWS
@@ -189,15 +235,19 @@ def review_start(root: Path, spec_path: str) -> dict:
     crit = script_criteria(spec, d / "checks")
     results = run_criteria(crit, root)
     hashes = {w: file_sha(Path(root) / w) for w in spec["writes"]}
+    run_id, calls = judgment_calls(root, raw, run)
     disp = {"schema": "cf3-review-1", "nonce": uuid.uuid4().hex, "root": str(Path(root).resolve()), "spec": str(spec_path), "spec_sha256": sha(raw),
-            "criteria": crit, "results": results, "file_hashes": hashes,
+            "criteria": crit, "results": results, "file_hashes": hashes, "run": run_id, "judgment_calls": calls,
             "created_at": datetime.now().astimezone().isoformat(timespec="seconds")}
     (d / "SPEC.md").write_bytes(raw)
     (d / "REVIEW.json").write_bytes(dumps(disp))
     failed = [r["id"] for r in results if r["exit_code"] != 0 or r["timed_out"]]
-    return {"review": str(d), "nonce": disp["nonce"], "failed": failed,
-            "next_action": "dispatch a fresh Verifier with REVIEW.json and SPEC.md (read-only); save its verdict with "
-                           f"`cf review verdict {d} --from <file>`"}
+    judge = (f"; it must also judge each of the {len(calls)} tier-1 judgment calls in REVIEW.json against the spec "
+             "(`judgments`)") if calls else ""
+    return {"review": str(d), "nonce": disp["nonce"], "failed": failed, "run": run_id,
+            "judgment_calls": [c["id"] for c in calls],
+            "next_action": f"dispatch a fresh Verifier with REVIEW.json and SPEC.md (read-only){judge}; save its verdict "
+                           f"with `cf review verdict {d} --from <file>`"}
 
 
 def review_verdict(review_dir: str, src: str) -> dict:
@@ -218,10 +268,26 @@ def review_verdict(review_dir: str, src: str) -> dict:
     # Prevents: a review describing a tree that changed after the commands ran.
     moved = [w for w, h in disp["file_hashes"].items() if file_sha(root / w) != h]
     _need(not moved, f"files changed since the review ran: {', '.join(moved)}; start a new review")
+    calls = {c["id"] for c in disp.get("judgment_calls", [])}
+    js = v.get("judgments", [])
+    _need(isinstance(js, list) and all(isinstance(j, dict) and j.get("result") in ("consistent", "conflicts")
+                                       and _text_ok(j.get("basis")) for j in js),
+          "verdict: judgments are [{id, result: consistent|conflicts, basis}]")
+    _need({j.get("id") for j in js} == calls and len(js) == len(calls),
+          f"verdict must judge exactly the tier-1 judgment calls ({', '.join(sorted(calls)) or 'none'})")
+    conflicts = sorted(j["id"] for j in js if j["result"] == "conflicts")
+    # Prevents: a review passing code whose silent choices contradict the spec.
+    _need(v["outcome"] == "FAIL" or not conflicts, f"a PASS cannot stand on judgment calls that conflict with the spec "
+          f"({', '.join(conflicts)})")
     red = [r["id"] for r in disp["results"] if r["exit_code"] != 0 or r["timed_out"]]
     _need(v["outcome"] == "FAIL" or (not red and all(c["result"] == "pass" for c in v["criteria"])),
           f"a PASS cannot rest on failing commands ({', '.join(red)}) or failed criteria")
     (d / "VERDICT.json").write_bytes(dumps(v))
     cache.record(root, "verifier", d.name, v["findings"])
     cache.render(root)
-    return {"outcome": "reviewed", "verdict": v["outcome"], "review": str(d), "issues": v["issues"]}
+    return {"outcome": "reviewed", "verdict": v["outcome"], "review": str(d), "issues": v["issues"],
+            "judgment_conflicts": conflicts}
+
+
+def _text_ok(v) -> bool:
+    return isinstance(v, str) and bool(v.strip())

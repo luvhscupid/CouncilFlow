@@ -14,9 +14,10 @@ from .base import BUILTIN_SKILLS, ROLES, TEMPLATES, Adapter, role_prompt, shim_f
 
 MODES = ("think", "exec", "read")
 DEFAULT_MODELS = {"planner": "sonnet", "worker": "sonnet", "verifier": "opus"}
-TOOLS = {"planner": "Read, Grep, Glob", "worker": "Read, Grep, Glob, Edit, Write, Bash",
+TOOLS = {"planner": "Read, Grep, Glob, Write", "worker": "Read, Grep, Glob, Edit, Write, Bash",
          "verifier": "Read, Grep, Glob, Bash, Write"}
-DESCRIPTION = {"planner": "CouncilFlow Planner: drafts one packet from the task and pinned criteria. Read-only.",
+DESCRIPTION = {"planner": "CouncilFlow Planner: develops /cf:think ideas into tagged items and plans; drafts packets. "
+                           "Never edits repository files; writes only its outbox JSON.",
                "worker": "CouncilFlow Worker: implements one frozen packet inside its writes and reports JSON.",
                "verifier": "CouncilFlow Verifier: independently judges the change against pinned criteria; never edits code."}
 
@@ -59,7 +60,8 @@ class ClaudeCode(Adapter):
                  f"- `cf` means `\"{cf_sh}\"` (from cmd.exe: `\"{cmd / 'cf.cmd'}\"`). Run it from the repository root.\n"
                  f"- The Worker and Verifier write their JSON to the outbox path in their task (`cf packet` and `cf dispatch` print it) and reply `saved <path>`. "
                  f"Then run `\"{cf_sh}\" save-json <run> --kind report|verdict` with no `--from`. "
-                 f"The Planner returns its JSON in its final message: save it with `\"{cf_sh}\" save-json <run> --kind plan --from - <<'EOF'` … `EOF`.\n"
+                 f"In /cf:think the Planner writes cf3-think-1 JSON to the think outbox and replies `saved <path>`; then run `\"{cf_sh}\" think record <session>` with no `--from`. "
+                 f"In a run the Planner returns its JSON in its final message: save it with `\"{cf_sh}\" save-json <run> --kind plan --from - <<'EOF'` … `EOF`.\n"
                  f"- Dispatch roles with the Agent tool as `{ns}cf-planner`, `{ns}cf-worker`, `{ns}cf-verifier`; "
                  f"models: {', '.join(f'{r} {models[r]}' for r in ROLES)}.\n"
                  f"- Give the Verifier the nonce `cf dispatch` printed; the dispatch file stores only its hash.\n")
