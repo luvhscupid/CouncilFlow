@@ -102,8 +102,7 @@ CouncilFlow/
 | `CLAUDE.md` | Claude Code loads project instructions from `./CLAUDE.md` **or** `./.claude/CLAUDE.md` | Move to `.claude/CLAUDE.md` — hidden, still loaded [verify at M5 with a live session] |
 | `AGENTS.md` | Codex reads `AGENTS.md` from the repo root (and directories toward the working dir); no hidden alternative known [INFERRED] | Drop it from root until the Codex adapter (M6); at M6, either accept it as the one extra root file or find a Codex config alternative |
 | `tests/` | Not in the four folders | `src/tests/` (core) — test discovery path updated in CI |
-| `site/`, `wrangler.jsonc` | Website + Cloudflare config | `tools/site/` with `wrangler.jsonc` inside it; deploy runs with `--config tools/site/wrangler.jsonc` |
-| `GLOSSARY.md`, `PRODUCT.md`, `RELEASE.md` | Extra root docs | `lib/docs/` |
+| `GLOSSARY.md`, `RELEASE.md` | Extra root docs | `lib/docs/` |
 | `bin/` name | Almost every tool and developer reads `bin/` as "executables" (the plan's own `cf` shim lives in `~/.councilflow/bin/`) | Owner's name kept; the shim folder is renamed to `~/.councilflow/cmd/` so `bin` means only trash in CouncilFlow. `bin/` is git-ignored in the repo so junk never ships |
 | `lib/` name | Usually means code libraries | Owner's name kept; README states "lib = records, not code" in its first lines |
 
