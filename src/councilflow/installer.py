@@ -13,7 +13,7 @@ from .adapters import ADAPTERS
 from .state import Refused, dumps
 
 # OD-1: the recommended default profile pre-fills the Lead slot; user-owned entries, never core capabilities.
-RECOMMENDED = {"lead": {"mcps": ["codebase-memory"], "skills": ["codebase-design", "improve-codebase-architecture"]}}
+RECOMMENDED = {"lead": {"mcps": ["codanna"], "skills": ["codebase-design", "improve-codebase-architecture"]}}
 WORK = {  # interview question 2 -> which discovered skills are suggested for which role
     "backend": {"worker": ("karpathy-guidelines", "tdd", "ponytail")},
     "frontend": {"worker": ("karpathy-guidelines", "frontend-design"), "verifier": ("browser-verification",)},
@@ -22,12 +22,12 @@ WORK = {  # interview question 2 -> which discovered skills are suggested for wh
     "docs": {"worker": ("antislop-copywriting",)},
     "other": {},
 }
-# Derived once from the archived 2.x capabilities.json (lib/archive/v2/); vendored so zip installs have it.
+# Vendored so zip installs have it.
 TWO_X = Path(__file__).resolve().parent / "presets" / "2x.json"
 
 
 def two_x_profile() -> dict:
-    """The optional "2.x-like" profile from the old capability list: every entry optional, frontend ones conditional."""
+    """The optional broad profile: every entry optional, frontend ones conditional."""
     return json.loads(TWO_X.read_text(encoding="utf-8"))
 
 
@@ -113,6 +113,10 @@ def cmd_init(a, root: Path | None) -> dict:
                     notes.append(f"removed {it['id']} from the {role} (your choice)")
                 elif ans == "required":
                     it["required"] = True
+    if getattr(a, "stack", None):  # 14 §5: opt-in; checked before every run by `cf stack` and preflight
+        from .stack import NAMES
+        prof["stack"] = {"require": list(NAMES), "launcher": a.stack_launcher or ""}
+        notes.append("owner stack required: " + ", ".join(NAMES))
     dups, ovl, conf = check_profile(prof, found)
     if conf and not a.allow_conflicts:
         raise Refused("conflicting skills chosen: " + "; ".join(conf) + ". Remove one, or pass --allow-conflicts")

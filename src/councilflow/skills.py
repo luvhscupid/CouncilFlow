@@ -67,6 +67,10 @@ def validate_profile(obj, src: str) -> dict:
             raise Refused(f"{src}: {k} must be true or false")
     if obj.get("skill_verification", "evidence") not in ("evidence", "verifier"):
         raise Refused(f"{src}: skill_verification must be evidence or verifier")
+    from .stack import validate as validate_stack  # late: stack imports this module
+    validate_stack(obj.get("stack"), src)
+    if not all(isinstance(x, str) for x in obj.get("library", [])):
+        raise Refused(f"{src}: library lists skill ids")
     roles = obj.get("roles", {})
     if not isinstance(roles, dict) or set(roles) - set(ROLES):
         raise Refused(f"{src}: roles may only be {', '.join(ROLES)}")
@@ -184,7 +188,8 @@ def skill_dirs(root: Path | None) -> list[tuple[str, Path]]:
     out = []
     if root:
         out += [("repo", Path(root) / ".claude" / "skills"), ("repo", Path(root) / ".agents" / "skills")]
-    out += [("user", h / ".claude" / "skills"), ("user", h / ".agents" / "skills"), ("cursor", h / ".cursor" / "skills"),
+    out += [("user", h / ".claude" / "skills"), ("user", h / ".agents" / "skills"),
+            ("library", h / ".councilflow" / "skills"), ("cursor", h / ".cursor" / "skills"),
             ("gemini", h / ".gemini" / "skills")]
     return out
 
@@ -361,10 +366,14 @@ def _resolve(item: dict, found: dict, mcps: set[str], kind: str = "skill") -> di
             "conflicts": side.get("conflicts", []), "duplicates": [x["path"] for x in (found.get(item["id"]) or [])[1:]]}
 
 
-def snapshot(root: Path, task: str, strict_pins: bool = False) -> tuple[dict, list[str]]:
-    """(skills snapshot for cf/SKILLS-SNAPSHOT.json, problems that must pause the run). Frozen for the whole run."""
+def snapshot(root: Path, task: str, strict_pins: bool = False, spec_skills: list[str] = ()) -> tuple[dict, list[str]]:
+    """(skills snapshot for cf/SKILLS-SNAPSHOT.json, problems that must pause the run). Frozen for the whole run.
+    `spec_skills`: library skills the Planner put in the spec (the contract); they become required Worker skills."""
     profile, origins, used = load_profile(root)
     found, mcps = discover(root), configured_mcps(root)
+    unknown = [x for x in spec_skills if x not in found]
+    if unknown:
+        raise Refused(f"the spec names skills that are not installed: {', '.join(unknown)} (see `cf skills list`)")
     cats = task_categories(task)
     words = _words(task)
     roles, tools, problems, impls = {}, [], [], {}
@@ -375,6 +384,14 @@ def snapshot(root: Path, task: str, strict_pins: bool = False) -> tuple[dict, li
             for c in r.get("conditional", []):
                 if c.get("when_category") in cats or c.get("when_keyword", "\0").lower() in words:
                     items += [_resolve(s, found, mcps) for s in c["skills"]]
+        if role == "worker":
+            for sid in spec_skills:
+                have = next((it for it in items if it["id"] == sid), None)
+                if have:
+                    have["required"] = True
+                else:
+                    items.append(_resolve({"id": sid, "required": True}, found, mcps))
+                    origins.setdefault(role, {})[sid] = "spec"
         for it in items:
             it["origin"] = origins.get(role, {}).get(it["id"], "global")
         roles[role] = items
@@ -399,7 +416,7 @@ def snapshot(root: Path, task: str, strict_pins: bool = False) -> tuple[dict, li
     if "worker" in impls and "verifier" in impls and impls["worker"]["path"] == impls["verifier"]["path"]:
         problems.append("the same implementation cannot be both the Worker and the Verifier")
     snap = {"schema": "cf3-skills-snapshot-1", "profile": used or None,
-            "settings": {k: profile.get(k) for k in ("profile", "strict_pins", "mutation_probe", "skill_verification")
+            "settings": {k: profile.get(k) for k in ("profile", "strict_pins", "mutation_probe", "skill_verification", "stack")
                          if k in profile},
             "categories": [{"id": c, "source": "cf", "reason": "task text"} for c in cats],
             "roles": roles, "tools": tools, "implementations": impls,

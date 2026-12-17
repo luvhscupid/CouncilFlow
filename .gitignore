@@ -2,8 +2,6 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .coverage
-.codex-runtime/
-reports/runtime/
 
 # Local development and reproducible tool output (not source or evidence).
 .mypy_cache/
@@ -17,7 +15,7 @@ Thumbs.db
 # Local per-task host state; explicit fixtures and canonical reports stay tracked.
 .councilflow/
 
-# Dashboard build dependencies (the built app.js is committed).
+# Website build dependencies (web/)
 node_modules/
 
 # Local tool state

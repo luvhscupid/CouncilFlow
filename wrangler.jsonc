@@ -1,10 +1,10 @@
-// Cloudflare Workers Builds. The site is archived (it describes 2.x and is not maintained); this keeps the
-// live deployment identical until the Owner disconnects the build. Mirrors what `wrangler deploy` auto-generated without a config;
-// the `previews` block is required by `wrangler preview` on non-production branches.
+// Cloudflare Workers Builds. `site/` is the built React single page; its source is in `web/`.
+// Built with `npm --prefix web run build` and committed; served as static assets. Unknown paths fall back to the home page.
+// Mirrors what `wrangler deploy` auto-generated without a config; the `previews` block is required by `wrangler preview` on non-production branches.
 {
   "name": "councilflow",
   "compatibility_date": "2026-12-01",
   "observability": { "enabled": true },
-  "assets": { "directory": "lib/archive/v2/site" },
+  "assets": { "directory": "site", "not_found_handling": "single-page-application" },
   "previews": {}
 }

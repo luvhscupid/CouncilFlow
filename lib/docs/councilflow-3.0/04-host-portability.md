@@ -11,7 +11,7 @@ The "global plugin" the Owner wants is therefore *one install command that confi
 
 ## 2. Host capability matrix
 
-From Grok's review with cited official docs (Dec 2026). Treat as **[VERIFIED per source, re-check at each adapter's spike]** — host formats change fast.
+From cited official docs (Dec 2026). Treat as **[VERIFIED per source, re-check at each adapter's spike]** — host formats change fast.
 
 | Capability | Claude Code | Codex CLI | Cursor | Gemini CLI | OpenCode |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -28,7 +28,7 @@ Sources: code.claude.com docs (plugins, sub-agents, hooks); developers.openai.co
 
 ## 3. Adapter design
 
-An adapter is **install-time generation + a capability descriptor**, not a runtime. It never spawns models or drives a session — the Lead does that with the host's own tools. (Gemini's plan proposed a runtime `dispatch_role()` interface and a `generic_cli` adapter that drives model CLIs; that would make CouncilFlow an orchestration runtime, which `CLAUDE.md` rules out. See `10-merge-notes.md`.)
+An adapter is **install-time generation + a capability descriptor**, not a runtime. It never spawns models or drives a session — the Lead does that with the host's own tools.
 
 ```python
 # councilflow/adapters/base.py
@@ -59,7 +59,7 @@ class Adapter:
 
 A host is listed as **supported** only when:
 1. adapter unit tests pass on that OS in CI;
-2. at least one live run of a non-trivial task ends `verified` under the same evidence rules as Claude Code, with a sanitized record in `reports/3.0/`;
+2. at least one live run of a non-trivial task ends `verified` under the same evidence rules as Claude Code, with a sanitized record;
 3. its known limits are written down (e.g. "skills advisory only, no preload").
 
 Until then it is **experimental** or **not supported**. Linux/macOS *offline* support starts in M0; *live* support per OS needs its own recorded run.

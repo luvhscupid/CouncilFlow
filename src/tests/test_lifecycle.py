@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import unittest
@@ -48,7 +47,7 @@ class LifecycleTests(RepoCase):
         self.start()
         self.refused("packet", self.d, "--from", self.jfile("p.json", self.packet_obj(planner="used")),
                      contains="no plan was saved")
-        plan = {"schema": "cf3-plan-1", "attempt": 1, "summary": "one-line fix", "risks": []}
+        plan = {"schema": "cf3-plan-1", "attempt": 1, "summary": "one-line fix", "risks": [], "issues": [], "findings": []}
         self.ok("save-json", self.d, "--kind", "plan", "--from", self.jfile("plan.json", plan))
         self.ok("packet", self.d, "--from", self.jfile("p.json", self.packet_obj(planner="used")))
 
@@ -63,12 +62,6 @@ class LifecycleTests(RepoCase):
                            cwd=self.repo, capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(SRC)})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(json.loads(r.stdout)["ok"])
-
-    def test_core_never_imports_the_2x_plugin(self):
-        for py in (SRC / "councilflow").rglob("*.py"):
-            text = py.read_text(encoding="utf-8")
-            self.assertIsNone(re.search(r"^\s*(from|import)\s+.*plugins", text, re.M), py)
-            self.assertNotIn("plugins/councilflow", text, py)
 
     def test_every_gate_names_the_failure_it_prevents(self):
         gates = (SRC / "councilflow" / "gates.py").read_text(encoding="utf-8")

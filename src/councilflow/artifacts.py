@@ -49,13 +49,15 @@ def criteria(obj) -> list[dict]:
     _need(isinstance(obj, list) and obj, "criteria must be a non-empty JSON list")
     seen = set()
     for c in obj:
-        _need(isinstance(c, dict) and set(c) <= {"id", "text", "command", "timeout"}, f"criterion {c!r}: keys are id, "
-              "text, command, timeout")
+        _need(isinstance(c, dict) and set(c) <= {"id", "text", "command", "script", "timeout"}, f"criterion {c!r}: keys are id, "
+              "text, command, script, timeout")
         _need(isinstance(c.get("id"), str) and ID.fullmatch(c["id"]), f"criterion id {c.get('id')!r} is invalid")
         _need(c["id"] not in seen, f"criterion id {c['id']} is duplicated")
         seen.add(c["id"])
         _need(_text(c.get("text")), f"criterion {c['id']}: text is required")
         _need("command" not in c or _text(c["command"]), f"criterion {c['id']}: command must be a non-empty string")
+        _need("script" not in c or "command" not in c, f"criterion {c['id']}: use command or script, not both")
+        _need("script" not in c or c["script"] == c["id"] + ".py", f"criterion {c['id']}: script must be named {c['id']}.py")
         _need("timeout" not in c or (type(c["timeout"]) is int and 1 <= c["timeout"] <= 3600),
               f"criterion {c['id']}: timeout must be 1..3600 seconds")
     return obj
@@ -131,6 +133,37 @@ def slices(obj) -> dict:
         isinstance(s, dict) and _text(s.get("slice_id")) and _text(s.get("goal")) and _strs(s.get("writes"))
         and s.get("writes") and _strs(s.get("depends_on", [])) and _strs(s.get("criteria", [])) for s in items),
         "slices: slices are {slice_id, goal, writes (non-empty), depends_on, criteria}")
+    return obj
+
+
+ISSUE_KINDS = {"tool", "scope", "knowledge", "spec", "skill", "other"}
+NOTED = ("plan", "report", "verdict")  # role outputs that carry issues and findings (14-think-exec-read §3)
+
+
+def _note_path(p) -> str:
+    """Like rel_path, but a finding may point into .councilflow/ (it describes files, it never writes them)."""
+    _need(isinstance(p, str) and p.strip(), "a finding path must be a non-empty string")
+    q = p.replace("\\", "/")
+    _need(not q.startswith("/") and not re.match(r"[A-Za-z]:", q) and ".." not in q.split("/"),
+          f"finding path {p!r} must be relative and inside the repository")
+    return "/".join(x for x in q.split("/") if x not in ("", "."))
+
+
+def role_notes(obj: dict, kind: str, required: bool) -> dict:
+    """`issues`: what went wrong, why, what the role did instead. `findings`: where things live, for the cache."""
+    # Prevents: a role that hit a wall leaving no trace for the Lead's end-of-run lessons.
+    _need(not required or ("issues" in obj and "findings" in obj),
+          f"{kind}: `issues` and `findings` are required (empty lists are fine): issues [{{what, why, kind, instead}}], "
+          "findings [{path, note}]")
+    iss = obj.setdefault("issues", [])
+    _need(isinstance(iss, list) and all(isinstance(i, dict) and _text(i.get("what")) and _text(i.get("why"))
+                                        and i.get("kind", "other") in ISSUE_KINDS
+                                        and isinstance(i.get("instead", ""), str) for i in iss),
+          f"{kind}: issues are {{what, why, kind: {'|'.join(sorted(ISSUE_KINDS))}, instead}}")
+    fnd = obj.setdefault("findings", [])
+    _need(isinstance(fnd, list) and all(isinstance(f, dict) and _text(f.get("note")) for f in fnd),
+          f"{kind}: findings are {{path, note}}")
+    obj["findings"] = [dict(f, path=_note_path(f.get("path"))) for f in fnd]
     return obj
 
 

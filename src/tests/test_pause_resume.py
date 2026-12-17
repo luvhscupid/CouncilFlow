@@ -37,7 +37,7 @@ class PauseResumeTests(RepoCase):
         self.write("calc.py", FIXED)
         self.report()
         before = self.evidence()
-        out = self.ok("pause", self.d, "--reason", "codebase-memory MCP stopped", "--item", "codebase-memory",
+        out = self.ok("pause", self.d, "--reason", "codanna MCP stopped", "--item", "codanna",
                       "--offer", "restart the MCP server")
         self.assertEqual(out["status"], "PAUSED")
         self.assertEqual(self.evidence(), before)
@@ -94,7 +94,7 @@ class PauseResumeTests(RepoCase):
         self.git("commit", "-q", "-m", "more")
         self.write("notes.txt", "owner's own uncommitted work\n")  # already dirty at start
         self.start()
-        plan = {"schema": "cf3-plan-1", "attempt": 1, "summary": "edit three files", "risks": []}
+        plan = {"schema": "cf3-plan-1", "attempt": 1, "summary": "edit three files", "risks": [], "issues": [], "findings": []}
         self.ok("save-json", self.d, "--kind", "plan", "--from", self.jfile("plan.json", plan))
         self.packet(writes=("calc.py", "a.py", "new.py", "notes.txt"), planner="used")
         self.write("calc.py", "def add(a, b):\n    return a +")  # half-written

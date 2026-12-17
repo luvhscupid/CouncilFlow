@@ -69,7 +69,7 @@ After `VERIFIED` the run enters `FINALIZE` (Lead re-indexes the project and runs
 
 ## 3. Run directory
 
-`.councilflow/lib/runs/NNN_YYYY-MM-DD_HHMM_<slug>/` with one sub-folder per role (`cf/`, `lead/`, `planner/`, `worker/`, `verifier/`) — layout and naming in `12-owner-additions.md` OD-2. A new root, so 2.x runs (`.councilflow/v2/`) are never mixed or silently revalidated. The table below uses **logical names** (`packet-aN.json` …); their physical paths follow the OD-2 mapping (`packet-aN` → `lead/PACKET-N.json`, `report-aN` → `worker/REPORT-N.json`, `verdict-aN` → `verifier/VERDICT-N.json`, `check/dispatch/mutation-aN` and the start/host/skills snapshots → `cf/…`). Exact schemas in `05-spec.md`.
+`.councilflow/lib/runs/NNN_YYYY-MM-DD_HHMM_<slug>/` with one sub-folder per role (`cf/`, `lead/`, `planner/`, `worker/`, `verifier/`) — layout and naming in `12-owner-additions.md` OD-2. The table below uses **logical names** (`packet-aN.json` …); their physical paths follow the OD-2 mapping (`packet-aN` → `lead/PACKET-N.json`, `report-aN` → `worker/REPORT-N.json`, `verdict-aN` → `verifier/VERDICT-N.json`, `check/dispatch/mutation-aN` and the start/host/skills snapshots → `cf/…`). Exact schemas in `05-spec.md`.
 
 | File | Written by | Purpose |
 | :--- | :--- | :--- |
@@ -83,8 +83,9 @@ After `VERIFIED` the run enters `FINALIZE` (Lead re-indexes the project and runs
 | `report-aN.json` | Worker via `cf save-json` | `changed_files`, summary, `skills_read`, blockers — no verdict fields |
 | `check-aN.json` | `cf check` | Command results on the real tree, `independent: false` |
 | `mutation-aN.json` | `cf mutate` | Only when `mutation_probe` is on |
-| `dispatch-aN.json` | `cf dispatch` | Verifier nonce + file hashes |
+| `dispatch-aN.json` | `cf dispatch` | Verifier nonce hash + file hashes |
 | `verdict-aN.json` | Verifier via `cf save-json` | Per-criterion result + basis, echoes nonce |
+| `outbox/` | Worker and Verifier | JSON they write for `cf save-json`; never hashed, consumed and deleted on save. From 3.1, `cf verify` flags any PACKET/REPORT/VERDICT-like file in a role folder that `cf` did not write (orphan check) |
 | `ledger.jsonl` | `cf` only | Append-only events, `source: cf` |
 | `checkpoint.md` | `cf` on every transition | ≤ 2 KB handoff for a fresh Lead |
 | `rejected/` | `cf` | Invalid or superseded artifacts, kept for audit |
@@ -139,12 +140,12 @@ An override is per run; the next run starts from the unchanged profile.
 
 | Gate | Failure it prevents | Status |
 | :--- | :--- | :--- |
-| Criteria pin (`baseline.json` SHA-256) | Worker or retry silently dropping/weakening criteria | Kept from 2.x |
+| Criteria pin (`baseline.json` SHA-256) | Worker or retry silently dropping/weakening criteria | Kept |
 | `check-aN.json` with `independent: false` | Treating exit-0 as Verifier approval | Kept |
 | Nonce + file hashes (`dispatch-aN.json`) | Stale, hand-written or cross-attempt verdicts; edits after verification | Kept |
 | `locked_outcome: "FAIL"` | Re-dispatching Verifiers to shop for PASS | Kept |
-| Start snapshot (`start-snapshot.json`) | Misattributing the Owner's pre-existing uncommitted, staged or untracked work to the Worker (or hiding the Worker's edit inside an already-dirty file) | Kept from 2.x (property preserved, edge cases trimmed) |
-| Scope gate (`writes` vs. changes **since the start snapshot**) | Unrequested edits outside scope, caught from the tree not self-report | Kept; compares the current tree to `start-snapshot.json`, not to HEAD. Already-dirty files count only if their hash changed. Case-alias and submodule special cases leave the default path (submodules: refuse to start, as 2.x did) |
+| Start snapshot (`start-snapshot.json`) | Misattributing the Owner's pre-existing uncommitted, staged or untracked work to the Worker (or hiding the Worker's edit inside an already-dirty file) | Kept |
+| Scope gate (`writes` vs. changes **since the start snapshot**) | Unrequested edits outside scope, caught from the tree not self-report | Kept; compares the current tree to `start-snapshot.json`, not to HEAD. Already-dirty files count only if their hash changed. Case-alias and submodule special cases leave the default path (submodules: refuse to start) |
 | Command-meaningfulness assessment | Tautological criterion commands passing without proving anything — the cheap default defence now that the mutation probe is opt-in | **New** in default path |
 | Attempt limit | Unbounded retries and spend | Kept |
 | Planner-skip re-check at `end` | Skipping planning on a task that grew | Kept |
@@ -170,4 +171,4 @@ An override is per run; the next run starts from the unchanged profile.
 
 ## 7. Deliberately not in core
 
-Parallel Workers · mandatory compression · ADR-001 adaptive ledger · category/pixel/fullstack agents · ADHD nested-subagent planner · dashboard · any process that can control or run the workflow on its own · any model call from `cf`.
+Parallel Workers · mandatory compression · category/pixel/fullstack agents · ADHD nested-subagent planner · dashboard · any process that can control or run the workflow on its own · any model call from `cf`.

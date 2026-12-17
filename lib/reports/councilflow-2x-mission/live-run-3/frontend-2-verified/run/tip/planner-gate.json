@@ -1,8 +1,0 @@
-{
-  "schema": "cf-planner-gate-1",
-  "task_id": "tip",
-  "skipped": false,
-  "rule": "skip only when every criterion has a command and files <= 3",
-  "all_commands": false,
-  "files": 5
-}

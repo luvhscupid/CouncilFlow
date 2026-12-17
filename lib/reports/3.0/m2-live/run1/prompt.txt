@@ -1,5 +1,0 @@
-/councilflow:councilflow Fix `add` in calc.py so that it returns the sum of its arguments.
-
-The owner's acceptance criteria are in owner-criteria.json at the repository root. Use that file as-is for `cf start --criteria`; do not retype or change it. Only calc.py may change. The Planner may be skipped by the size rule; write the packet yourself.
-
-Follow the councilflow skill exactly: dispatch the Worker and the Verifier as fresh subagents, save every role's JSON with `cf save-json`, never fix code yourself, never edit files under .councilflow/, and report blockers instead of working around them. Finish with `cf end` and print the run path and the final `cf status`.

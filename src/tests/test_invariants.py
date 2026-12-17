@@ -1,4 +1,4 @@
-"""05-spec §4 invariants 1-6, 10, 11, 11b, 11c, 12, 13, plus the 2.x red-team cases ported to v3."""
+"""05-spec §4 invariants 1-6, 10, 11, 11b, 11c, 12, 13, plus red-team cases."""
 import json
 import unittest
 
