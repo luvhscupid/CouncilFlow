@@ -10,9 +10,7 @@ verification cannot be bypassed. Read `lib/docs/councilflow-3.0.md` before
 changing `cf`. Tests: `python -m unittest discover -s src/tests`.
 
 Layout: `src/` (product + tests), `tools/` (release build), `lib/docs/`
-(contract, design docs, Owner decisions). The live website is the React single
-page whose source is `web/`, built into `site/` and deployed by root
-`wrangler.jsonc`.
+(contract, design docs, Owner decisions).
 
 The Codex adapter (`src/councilflow/adapters/codex.py`) is experimental: no
 live run has ended `verified` yet.
@@ -32,6 +30,6 @@ Owner decisions (`lib/docs/decisions/`) and role policies retain their
 authority. Implement extensions only within explicit Owner authorization.
 
 For structural codebase exploration, use the Codanna MCP server (`semantic_search_with_context`, `find_symbol`, `search_symbols`, `find_callers`, `analyze_impact`).
-Check the index covers the paths you need (`get_index_info`; indexed: `src`, `tools`, `web/src`); project instructions
+Check the index covers the paths you need (`get_index_info`; indexed: `src`, `tools`); project instructions
 and direct source checks remain authoritative over index results.
 Preserve unrelated local edits and Git safeguards; report only observed results.
