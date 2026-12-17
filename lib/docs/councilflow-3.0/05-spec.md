@@ -22,8 +22,7 @@ src/councilflow/                # 3.0 core, Python 3.11+ stdlib only
   adapters/{base,claude_code,codex,agentskills}.py
   templates/{lead.SKILL.md,planner.md,worker.md,verifier.md}
   builtin_skills/cf-criteria-discipline/SKILL.md
-src/tests/                       # all 3.0 tests; never imports plugins/councilflow
-plugins/councilflow/            # 2.x, untouched
+src/tests/                       # all tests
 ```
 
 ## 2. CLI
@@ -79,7 +78,7 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 | Git index **entries** (staging area) | **Yes** | `index_entries` stores the full `git ls-files -s -z` list — `mode, blob, stage, path` for every index entry (blob ids only; blob content is already in the object store) — and `index_entries_sha256` hashes it. At `check` and `end`, a different hash is a scope violation (`index_changed`) listing the differing entries, even if no working-tree byte changed. Roles must not stage. **Covered:** which paths are in the index, with which mode, blob and merge stage. **Not covered:** stat cache, index extensions (split index, untracked cache, sparse-checkout, fsmonitor), skip-worktree/assume-unchanged bits, index format version. Docs call this "index entries", never "the whole index" |
 | HEAD and the current branch | **Yes** | The snapshot records `head` (commit id), `branch` (symbolic ref name, or `null` when detached) and that branch's target. Different HEAD, a switch to another branch/detached HEAD, or the current branch pointing elsewhere → scope violation (`head_moved`). Roles must not commit, reset, checkout or rebase. Committing verified work is a separate, Owner-requested Lead action **after** `end verified` |
 | **All other refs** (other branches, tags, remotes, notes), stash, reflog, git config, hooks dir | **No** | Not snapshotted or compared — a Worker moving another branch or a tag is **not detected**. Documented limit, chosen to keep the default gate small |
-| Ignored paths (e.g. `node_modules/`, `dist/`, caches) | **No, except sensitive patterns** | Recorded by name only; edits inside them are **not attributed or enforced**. Exception, as in 2.x: a **new** ignored path matching a sensitive pattern (`.env*`, `*.pem`, `*.key`, `secrets*`, risk-rule paths) is a violation |
+| Ignored paths (e.g. `node_modules/`, `dist/`, caches) | **No, except sensitive patterns** | Recorded by name only; edits inside them are **not attributed or enforced**. Exception: a **new** ignored path matching a sensitive pattern (`.env*`, `*.pem`, `*.key`, `secrets*`, risk-rule paths) is a violation |
 | Files outside the repo root | **No** | Documented limit; packets must not authorize them |
 
 `cf` output, docs and release notes describe this as "scope enforcement for tracked/untracked files, index and HEAD"; they must not claim complete repository-change attribution.
@@ -249,5 +248,5 @@ Recorded in the M1 commit, as the header of this spec requires for any adjustmen
 ## 11. M8 implementation notes
 
 1. `cf runs`: read-only overview of every run (status, state, attempt, active slice, gaps, degraded guarantees, ledger integrity). It never recovers, locks or writes; a run whose ledger does not verify is listed as `not verified`, not repaired. This is the "optional dashboard" item, as a verb rather than a server.
-2. Not built, by the roadmap's own bar: `--parallel` slices, cheap-model routing (`routes.json`) and a Lead context plugin. Each needs paired benchmark runs in `lib/experiments/` showing a CPAT improvement before it may exist even behind a flag as a candidate default; those live runs are outside the approved budget.
+2. Not built, by the roadmap's own bar: `--parallel` slices, cheap-model routing (`routes.json`) and a Lead context plugin. Each needs paired benchmark runs showing a CPAT improvement before it may exist even behind a flag as a candidate default; those live runs are outside the approved budget.
 3. From the M6 live run: `cf check` may run again in DISPATCH_VERIFIER (before the Verifier is dispatched); the superseded check is kept in `rejected/`. `cf dispatch` refuses a moved tree with that hint.

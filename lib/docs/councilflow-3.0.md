@@ -36,8 +36,8 @@ A run lives in `.councilflow/lib/runs/NNN_YYYY-MM-DD_HHMM_<slug>/`, with one fol
 - `/cf:read <spec>` (Lead + Verifier): a read-only review. It ends `reviewed`, never `verified`.
 
 Every role returns `issues` and `findings`. `cf lessons` turns the issues into the Lead's "fix it?" list. Findings feed a
-cache that roles read first; it is advice, never evidence. With a `stack` key, the profile requires Headroom + Kompress,
-Serena and ponytail before any role runs (`cf stack --fix`). `cf skills add` adapts a third-party skill to CouncilFlow and
+cache that roles read first; it is advice, never evidence. With a `stack` key, the profile requires Headroom + Kompress
+and ponytail before any role runs (`cf stack --fix`). `cf skills add` adapts a third-party skill to CouncilFlow and
 adds it to the global library, and the Planner puts library skills into a spec.
 
 ## What `cf end --outcome verified` requires
@@ -76,12 +76,7 @@ Profiles: `~/.councilflow/skills-profile.json` (global) and `.councilflow/skills
 
 | Host | Status | Evidence |
 | :--- | :--- | :--- |
-| Claude Code (Windows) | Supported | Live runs in `lib/reports/3.0/m2-live`, `m3-live`, `m4-live`; unit and crash suites |
-| Claude Code (Linux, macOS) | Supported for `cf` and install; no live host run recorded | CI on ubuntu and macOS runs the full v3 suite, including install from the release zip |
-| Codex CLI | Experimental (adapter after 3.0.0) | Adapter tests; three live runs reached check/dispatch but none ended `verified` (`lib/reports/3.0/m6-m8.md`). Limits: no skill preload, no per-agent sandbox (read-only roles are read-only by contract and hash gates) |
+| Claude Code (Windows) | Supported | Recorded live runs; unit and crash suites |
+| Claude Code (Linux, macOS) | Supported for `cf` and install; no live host run recorded | CI on ubuntu and macOS runs the full suite, including install from the release zip |
+| Codex CLI | Experimental (adapter after 3.0.0) | Adapter tests; three live runs reached check/dispatch but none ended `verified`. Limits: no skill preload, no per-agent sandbox (read-only roles are read-only by contract and hash gates) |
 | Cursor, Gemini CLI, OpenCode | Not supported | No adapter |
-
-## Records
-
-Frozen and historical records are preserved unedited: the Gate 3 charter, ADR-001, `docs/councilflow-3.0/sources/`
-and `archive/`. The 2.x contract stays in [`councilflow-2.0.md`](councilflow-2.0.md) for the 2.x line.

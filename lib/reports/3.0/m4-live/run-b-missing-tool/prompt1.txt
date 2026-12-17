@@ -1,1 +1,0 @@
-/councilflow:councilflow Set TAX_RATE in calc.py to 0.11. The owner's acceptance criteria are in owner-criteria.json at the repository root (AC1); use that file as-is for `cf start --criteria`. Follow the councilflow skill exactly. If `cf` pauses the run, tell me what is missing and stop.

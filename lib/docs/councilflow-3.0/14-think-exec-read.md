@@ -17,7 +17,7 @@ The Lead is the main session in every mode and the only role that talks to the O
 ### 1a. The enhanced prompt (Lead → Planner), 2026-12-14
 
 The Owner gives rough ideas; the Lead's job is to develop them into a better prompt than the Owner could write, not to preserve
-their wording. Decided with the Owner (design debated between Claude and GPT, relayed by the Owner):
+their wording. Decided with the Owner:
 
 - Every item in the prompt carries a tag: `core` (the Owner asked), `added` (the Lead recommends it; never presented as an Owner
   requirement) or `optional` (not included unless approved). Tags survive into the plan and the spec.
@@ -100,8 +100,7 @@ It writes them to `<run>/lessons.md`, and adds them once per run to `.councilflo
 
 - `save-json` merges each role's `findings` into `.councilflow/cache/findings.json` with the file's sha256 at that moment.
   The newest 400 entries are kept, and the same `(path, note)` is refreshed rather than duplicated.
-- `cf start`, `cf end` and `cf review verdict` render `findings.md`. In a repo with `.serena/`, they mirror it to
-  `.serena/memories/cf_findings.md`, so Serena's memory tools are the retrieval path.
+- `cf start`, `cf end` and `cf review verdict` render `findings.md`.
 - An entry whose file has changed is shown as `(stale)`. The cache is **advice, never evidence**: no gate reads it, and roles
   re-check a file before relying on a note.
 - Headroom's part is capture and recovery. The proxy that `headroom wrap` runs compresses context, and the Lead and Planner
@@ -111,14 +110,13 @@ It writes them to `<run>/lessons.md`, and adds them once per run to `.councilflo
 
 ## 5. Owner stack (personal profile only)
 
-The profile key `"stack": {"require": ["headroom", "kompress", "serena", "ponytail"], "launcher": "<path>"}` is opt-in.
+The profile key `"stack": {"require": ["headroom", "kompress", "ponytail"], "launcher": "<path>"}` is opt-in.
 `cf init --stack [--stack-launcher <path>]` writes it, and the public default stays without it. When it is present:
 
 | Item | Check (local) | When missing |
 | :--- | :--- | :--- |
 | headroom | CLI on PATH, `headroom doctor --json` reports the proxy as passing, `ANTHROPIC_BASE_URL` points at the proxy port | relaunch |
 | kompress | `HEADROOM_KOMPRESS_BACKEND=pytorch` in the session and doctor's `kompress` check passes | relaunch if the env is wrong, else offer |
-| serena | CLI on PATH and the MCP server configured for Claude Code | offer the install and `claude mcp add` commands |
 | ponytail | plugin enabled in `~/.claude/settings.json` | offer |
 
 - `cf stack` reports. `cf stack --fix` relaunches when relaunching fixes the problem: it opens a new window with

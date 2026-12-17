@@ -1,4 +1,4 @@
-"""Start snapshot and changes since start (ported from 2.x cfexec, case-alias handling dropped; 05-spec §3).
+"""Start snapshot and changes since start (05-spec §3).
 
 In scope: working-tree content of tracked and untracked non-ignored files, git index entries, HEAD and the current
 branch. Not in scope: other refs, stash, reflog, config, hooks, ignored paths (except new sensitive ones), files outside

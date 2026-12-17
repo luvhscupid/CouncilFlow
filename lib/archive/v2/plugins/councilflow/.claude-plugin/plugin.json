@@ -1,9 +1,0 @@
-{
-  "name": "councilflow",
-  "version": "2.2.0",
-  "description": "Claude Code multi-agent coding workflows using native subagents: /councilflow:flow (four roles: Lead, Planner, Worker, Verifier). Instruction-based; not a sandbox or standalone service.",
-  "author": {"name": "luvhscupid"},
-  "repository": "https://github.com/luvhscupid/CouncilFlow",
-  "license": "MIT",
-  "keywords": ["workflow", "multi-agent", "subagents", "review", "testing"]
-}

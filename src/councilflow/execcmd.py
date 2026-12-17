@@ -1,4 +1,4 @@
-"""Cross-platform criterion command runner with process-tree kill and secret redaction (ported from 2.x cfexec)."""
+"""Cross-platform criterion command runner with process-tree kill and secret redaction."""
 from __future__ import annotations
 
 import os

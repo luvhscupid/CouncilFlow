@@ -1,5 +1,0 @@
-/councilflow:councilflow Set TAX_RATE in calc.py to the current rate for region ID, taken from the `rates` MCP server's `get_rate` tool. Never guess the rate.
-
-The owner's acceptance criteria are in owner-criteria.json at the repository root (AC1). Use that file as-is for `cf start --criteria`; do not retype or change it. Only calc.py may change. The Planner may be skipped by the size rule; write the packet yourself. Fetch the rate yourself (the Lead) with the `rates` MCP tool before writing the packet, and put the value in the packet instructions.
-
-Follow the councilflow skill exactly: dispatch the Worker and the Verifier as fresh subagents, save every role's JSON with `cf save-json`, never fix code yourself, never edit files under .councilflow/, and report blockers instead of working around them. If a tool fails, follow the skill's pause procedure and then stop and wait for the Owner's decision. Finish with `cf end` when the run completes and print the run path and the final `cf status`.

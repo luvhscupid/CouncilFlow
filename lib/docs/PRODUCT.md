@@ -9,10 +9,9 @@ web
 ## Users
 
 Developers using an AI coding environment who want to coordinate a coding task
-through named workflow responsibilities: Lead, Planner, Worker and Verifier in the
-Claude Code-native 2.x plugin.
-They need a quick, accurate view of who has acted and what acceptance evidence
-has been recorded.
+through named workflow responsibilities: Lead, Planner, Worker and Verifier, driven by the `cf` state machine.
+The website must tell them quickly and accurately what CouncilFlow does and what
+it does not prove.
 
 ## Product Purpose
 
@@ -28,32 +27,27 @@ servers, or processes.
 
 ## Operating Context
 
-CouncilFlow 2.x (Claude Code plugin, `/councilflow:flow`) runs Owner → Lead → Planner
-(when required) → Worker → Verifier → Lead; see `docs/councilflow-2.0.md`. The Lead is
-the main session and dispatches every role. JSON packets, reports and verdicts
-record assignments, results and acceptance checks. A local browser dashboard
-(`cfdash.py`) can inspect selected run records without controlling the workflow.
+CouncilFlow (`/councilflow`, `cf`) runs Owner → Lead → Planner (when required) →
+Worker → Verifier → Lead; see `docs/councilflow-3.0.md`. The Lead is the main
+session and dispatches every role. JSON packets, reports and verdicts record
+assignments, results and acceptance checks. The website (`web/`, built into
+`site/`) explains the workflow; it does not control or inspect runs.
 
 ## Capabilities and Constraints
 
 The host remains responsible for execution, delegation, and permissions. Packet
-structure does not authenticate senders or enforce native transport. A dashboard
-may report what the selected records say, but must not present that as proof of
-host activity or add a second orchestration runtime.
+structure does not authenticate senders or enforce native transport. The website must
+not present run records as proof of host activity or imply a second orchestration
+runtime.
 
 ## Brand Commitments
 
-The product is named CouncilFlow. The Owner supplied a dark workflow dashboard as
-a visual reference for the new browser surface; no broader visual identity was
-provided.
+The product is named CouncilFlow. No broader visual identity was provided.
 
 ## Evidence on Hand
 
-The 2.x design and its recorded evidence are in `docs/councilflow-2.0.md`. The
-historical project charter is
-`docs/gate3/CouncilFlow-Gate3-v0.2/01-OWNER-CHARTER.md`. A visual reference was
-supplied by the Owner for the dashboard. No production analytics or live host
-event API is available in the repository.
+The design and its contract are in `docs/councilflow-3.0.md`. No production
+analytics or live host event API is available in the repository.
 
 ## Product Principles
 

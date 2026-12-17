@@ -22,12 +22,12 @@ WORK = {  # interview question 2 -> which discovered skills are suggested for wh
     "docs": {"worker": ("antislop-copywriting",)},
     "other": {},
 }
-# Derived once from the archived 2.x capabilities.json (git tag v2-final); vendored so zip installs have it.
+# Vendored so zip installs have it.
 TWO_X = Path(__file__).resolve().parent / "presets" / "2x.json"
 
 
 def two_x_profile() -> dict:
-    """The optional "2.x-like" profile from the old capability list: every entry optional, frontend ones conditional."""
+    """The optional broad profile: every entry optional, frontend ones conditional."""
     return json.loads(TWO_X.read_text(encoding="utf-8"))
 
 

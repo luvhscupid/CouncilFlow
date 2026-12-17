@@ -10,11 +10,11 @@
 
 The core ships **zero** third-party skills. It ships one tiny built-in reference skill, `cf-criteria-discipline` (how to write command criteria and report honestly), so a fresh install can complete a trivial task.
 
-Skills are never new roles. They decorate Planner, Worker, Verifier **and the Lead**. The Lead always has a skill slot; the recommended default profile pre-fills it with `codebase-memory`, `codebase-design` and `improve-codebase-architecture` for the `FINALIZE` stage (`12-owner-additions.md` OD-1). They remain user-owned profile entries, not core capabilities.
+Skills are never new roles. They decorate Planner, Worker, Verifier **and the Lead**. The Lead always has a skill slot; the recommended default profile pre-fills it with `codanna`, `codebase-design` and `improve-codebase-architecture` for the `FINALIZE` stage (`12-owner-additions.md` OD-1). They remain user-owned profile entries, not core capabilities.
 
 ## 2. Two files, two jobs
 
-The plans disagreed here (Grok: one profile file, skills untouched; Gemini: a `skill.json` per skill). Both are kept, each for what it is good at.
+Two pieces, each for what it is good at: one profile file, and an optional `skill.json` per skill.
 
 ### 2a. `skills-profile.json` — the user's choices (required)
 
@@ -33,14 +33,14 @@ Location: `~/.councilflow/skills-profile.json` (global, default) with an optiona
   "profile": "standard",
   "roles": {
     "lead":     { "skills": [], "context": [{"id": "headroom", "required": false}], "model": "opus" },
-    "planner":  { "skills": ["writing-plans"], "mcps": ["codebase-memory"], "model": "sonnet" },
+    "planner":  { "skills": ["writing-plans"], "mcps": ["codanna"], "model": "sonnet" },
     "worker":   {
       "skills": [{"id": "karpathy-guidelines", "required": true}, "tdd"],
       "conditional": [
         {"when_category": "frontend", "skills": ["frontend-design"]},
         {"when_keyword": "tailwind", "skills": ["tailwind"]}
       ],
-      "mcps": ["codebase-memory"],
+      "mcps": ["codanna"],
       "model": "sonnet"
     },
     "verifier": {
@@ -172,7 +172,7 @@ Canonical Worker contract  (input: packet-aN.json · output: report-aN.json · a
 - **Compatibility contract:** every canonical artifact carries `schema` with a version (`cf3-packet-1`, …). A sidecar declares `"contract": ">=1,<2"`; `cf start` refuses an implementation whose range doesn't include the current contract version and says which version it needs.
 - **Trust modes** (sidecar `"trust"`, default `community`): `builtin` (ships with core), `owner` (the Owner's own), `community`. In 3.0 the mode only affects what `cf init` warns about and how the summary labels the run; it never grants extra authority. Anything heavier (signing, sandboxing) is out of scope until there is a real third-party ecosystem.
 
-This model implements the existing direction ED1–ED5 recorded in `07-risks-and-decisions.md` (hybrid role replacement: replace the **methodology**, never the **authority**). D11 only asks the Owner to confirm the thin form before M4. **A custom implementation of one role can never act as another role in the same run — in particular a Worker implementation can never be the Verifier.**
+This model implements the existing direction ED1–ED5 (hybrid role replacement: replace the **methodology**, never the **authority**). D11 only asks the Owner to confirm the thin form before M4. **A custom implementation of one role can never act as another role in the same run — in particular a Worker implementation can never be the Verifier.**
 
 ## 5. Failure modes prevented
 
@@ -185,6 +185,3 @@ This model implements the existing direction ED1–ED5 recorded in `07-risks-and
 | Core bloat from every domain | Skills live outside core |
 | Users with 0 skills can't run | Built-in reference skill; 4-role skeleton runs with an empty profile |
 
-## 6. From 2.x capabilities
-
-`capabilities.json` + resolve/pin/lock was a working prototype of "declare → resolve → block". 3.0 keeps the idea, makes the list user-owned, and turns blocking into pausing. The 21 old capabilities become an optional "2.x-like" recommended profile that `cf init` can offer to users who want the old behaviour.
