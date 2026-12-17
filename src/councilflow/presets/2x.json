@@ -13,7 +13,7 @@
       ],
       "mcps": [
         "headroom",
-        "codebase-memory"
+        "codanna"
       ],
       "conditional": []
     },
@@ -27,7 +27,7 @@
       ],
       "mcps": [
         "headroom",
-        "codebase-memory"
+        "codanna"
       ],
       "conditional": [
         {
@@ -99,7 +99,7 @@
       ],
       "mcps": [
         "headroom",
-        "codebase-memory"
+        "codanna"
       ],
       "conditional": [
         {

@@ -37,7 +37,7 @@ class InitTests(InstallerCase):
         self.assertEqual([s["id"] for s in prof["roles"]["lead"]["skills"]], ["codebase-design"])
         self.assertEqual([s["id"] for s in prof["roles"]["worker"]["skills"]], ["karpathy-guidelines"])
         skipped = {s["id"] for s in prof["skipped_recommendations"]}
-        self.assertEqual(skipped, {"improve-codebase-architecture", "codebase-memory"})
+        self.assertEqual(skipped, {"improve-codebase-architecture", "codanna"})
         self.assertIn("not installed", " ".join(out["missing_on_this_host"]))
         self.assertTrue((self.home / ".claude/agents/cf-worker.md").is_file())
         worker = (self.home / ".claude/agents/cf-worker.md").read_text(encoding="utf-8")
@@ -54,8 +54,8 @@ class InitTests(InstallerCase):
 
     def test_init_stack_is_opt_in_and_pauses_start_when_missing(self):
         self.ok("init", "--non-interactive", "--yes", "--host", "claude-code", "--stack", "--stack-launcher", "x.cmd")
-        self.assertEqual(self.profile_json()["stack"]["require"], ["headroom", "kompress", "serena", "ponytail"])
-        missing = [{"item": "serena", "ok": False, "why": "serena CLI not on PATH", "fix": "offer", "offer": "x"}]
+        self.assertEqual(self.profile_json()["stack"]["require"], ["headroom", "kompress", "ponytail"])
+        missing = [{"item": "headroom", "ok": False, "why": "headroom CLI not on PATH", "fix": "offer", "offer": "x"}]
         with mock.patch("councilflow.stack.check", return_value=missing):
             code, out = self.cf("start", "--task", "t", "--criteria", self.jfile("c.json", CRITERIA))
         self.assertEqual(code, 3, out)

@@ -15,7 +15,6 @@ from .state import file_sha, load, now
 
 CACHE = Path(".councilflow") / "cache"
 CAP = 400  # newest entries kept; shortcut: flat list, move to per-path index if repos outgrow it
-MIRROR = Path(".serena") / "memories" / "cf_findings.md"
 
 
 def _write(p: Path, text: str) -> None:
@@ -46,7 +45,7 @@ def record(root: Path, role: str, run_id: str, findings: list[dict]) -> int:
 
 
 def render(root: Path) -> str | None:
-    """findings.md for roles to read; mirrored into Serena's memories when the repo uses Serena."""
+    """findings.md for roles to read."""
     entries = _entries(root)
     if not entries:
         return None
@@ -57,8 +56,6 @@ def render(root: Path) -> str | None:
         lines.append(f"- `{e['path']}`: {e['note']} ({e['role']}, {e['run'][:3]})" + (" (stale)" if stale else ""))
     text = "\n".join(lines) + "\n"
     _write(Path(root) / CACHE / "findings.md", text)
-    if (Path(root) / ".serena").is_dir():
-        _write(Path(root) / MIRROR, text)
     return (CACHE / "findings.md").as_posix()
 
 

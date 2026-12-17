@@ -1,4 +1,4 @@
-"""Owner stack check (14-think-exec-read §5): Headroom (+ local Kompress), Serena and ponytail before any role runs.
+"""Owner stack check (14-think-exec-read §5): Headroom (+ local Kompress) and ponytail before any role runs.
 
 Only when the skills profile has a `stack` key (the Owner's personal build); the public default stays optional.
 Local, deterministic checks. cf never installs or registers anything here: a session not routed through Headroom is
@@ -16,12 +16,10 @@ from urllib.parse import urlparse
 from . import skills as sk
 from .state import Refused
 
-NAMES = ("headroom", "kompress", "serena", "ponytail")
+NAMES = ("headroom", "kompress", "ponytail")
 OFFERS = {
     "headroom": "pip install headroom-ai, then start the session through the launcher (headroom wrap claude)",
     "kompress": "set HEADROOM_KOMPRESS_BACKEND=pytorch (the launcher does) and check `headroom doctor`",
-    "serena": "uv tool install -p 3.13 serena-agent; claude mcp add --scope user serena -- serena start-mcp-server "
-              "--context claude-code --project-from-cwd",
     "ponytail": "install and enable the ponytail plugin in Claude Code (/plugin)",
 }
 
@@ -74,13 +72,6 @@ def check(stack: dict, root: Path | None, env=None, run=subprocess.run) -> list[
             add("kompress", False, f"Kompress not ready: {summary}", "offer")
         else:
             add("kompress", True)
-    if "serena" in req:
-        if not shutil.which("serena"):
-            add("serena", False, "serena CLI not on PATH", "offer")
-        elif not sk.mcp_present("serena", sk.configured_mcps(root)):
-            add("serena", False, "Serena MCP server not configured for Claude Code", "offer")
-        else:
-            add("serena", True)
     if "ponytail" in req:
         try:
             enabled = json.loads((sk.home() / ".claude" / "settings.json").read_text(encoding="utf-8")).get(

@@ -28,7 +28,6 @@ class StackTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
         (self.home / ".claude").mkdir()
         (self.home / ".claude/settings.json").write_text(json.dumps({"enabledPlugins": {"ponytail@ponytail": True}}))
-        (self.home / ".claude.json").write_text(json.dumps({"mcpServers": {"serena": {}}}))
         p = mock.patch.dict(os.environ, {"CF_HOME": str(self.home)})
         p.start()
         self.addCleanup(p.stop)
@@ -54,12 +53,10 @@ class StackTests(unittest.TestCase):
         self.assertEqual(bad["headroom"]["fix"], "relaunch")
         self.assertIn("not pytorch", bad["kompress"]["why"])
 
-    def test_missing_serena_and_ponytail_are_offered_never_fixed(self):
-        (self.home / ".claude.json").write_text("{}")
+    def test_missing_ponytail_is_offered_never_fixed(self):
         (self.home / ".claude/settings.json").write_text(json.dumps({"enabledPlugins": {"ponytail@ponytail": False}}))
         bad = self.bad(stack.check(ALL, None, WRAPPED, doctor()))
-        self.assertEqual({k: v["fix"] for k, v in bad.items()}, {"serena": "offer", "ponytail": "offer"})
-        self.assertIn("claude mcp add", bad["serena"]["offer"])
+        self.assertEqual({k: v["fix"] for k, v in bad.items()}, {"ponytail": "offer"})
 
     def test_fix_relaunches_once_then_loop_guard_stops(self):
         launched = []

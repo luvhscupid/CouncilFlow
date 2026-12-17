@@ -37,7 +37,7 @@ class PauseResumeTests(RepoCase):
         self.write("calc.py", FIXED)
         self.report()
         before = self.evidence()
-        out = self.ok("pause", self.d, "--reason", "codebase-memory MCP stopped", "--item", "codebase-memory",
+        out = self.ok("pause", self.d, "--reason", "codanna MCP stopped", "--item", "codanna",
                       "--offer", "restart the MCP server")
         self.assertEqual(out["status"], "PAUSED")
         self.assertEqual(self.evidence(), before)

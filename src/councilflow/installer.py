@@ -13,7 +13,7 @@ from .adapters import ADAPTERS
 from .state import Refused, dumps
 
 # OD-1: the recommended default profile pre-fills the Lead slot; user-owned entries, never core capabilities.
-RECOMMENDED = {"lead": {"mcps": ["codebase-memory"], "skills": ["codebase-design", "improve-codebase-architecture"]}}
+RECOMMENDED = {"lead": {"mcps": ["codanna"], "skills": ["codebase-design", "improve-codebase-architecture"]}}
 WORK = {  # interview question 2 -> which discovered skills are suggested for which role
     "backend": {"worker": ("karpathy-guidelines", "tdd", "ponytail")},
     "frontend": {"worker": ("karpathy-guidelines", "frontend-design"), "verifier": ("browser-verification",)},
@@ -22,7 +22,7 @@ WORK = {  # interview question 2 -> which discovered skills are suggested for wh
     "docs": {"worker": ("antislop-copywriting",)},
     "other": {},
 }
-# Derived once from the archived 2.x capabilities.json (lib/archive/v2/); vendored so zip installs have it.
+# Derived once from the archived 2.x capabilities.json (git tag v2-final); vendored so zip installs have it.
 TWO_X = Path(__file__).resolve().parent / "presets" / "2x.json"
 
 
