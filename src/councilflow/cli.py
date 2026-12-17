@@ -38,7 +38,7 @@ NEXT = {
     "CHECK": "run `cf check <run>`",
     "DISPATCH_VERIFIER": "run `cf dispatch <run>`",
     "VERIFYING": "dispatch a fresh Verifier with the nonce printed by cf dispatch (shown once) and the outbox verdict "
-                 "path; then run `cf save-json <run> --kind verdict` (no --from)",
+                 "path; then run `cf save-json <run> --kind verdict` (no --from); if files changed, `cf check <run>` re-measures",
     "PASSED": "run `cf end <run> --outcome verified`",
     "FAILED": "run `cf retry <run>`, or `cf end <run> --outcome escalated`",
 }
@@ -111,7 +111,8 @@ def next_action(run: dict) -> str:
                 f"replies \"saved <path>\"; then run cf save-json <run> --kind report (no --from)")
     if run["state"] == "VERIFYING":
         return (f"dispatch a fresh Verifier with the nonce printed by cf dispatch (shown once) and the outbox path "
-                f"<run>/outbox/verdict-{n}.json; then run cf save-json <run> --kind verdict (no --from)")
+                f"<run>/outbox/verdict-{n}.json; then run cf save-json <run> --kind verdict (no --from). If files "
+                f"changed since the dispatch, run cf check <run> to re-measure and dispatch again")
     return NEXT[run["state"]]
 
 
@@ -555,7 +556,7 @@ def notes_required(run: dict) -> bool:
 def cmd_check(a) -> dict:
     with state_changing(a.run) as (d, run):
         # Re-measuring before the Verifier is dispatched is allowed: the tree may have moved since the last check.
-        running(run, "CHECK", "DISPATCH_VERIFIER")
+        running(run, "CHECK", "DISPATCH_VERIFIER", "VERIFYING")
         n, baseline, root = run["attempt"], load(d / BASELINE), gates.root_of(d)
         packet = load(d / art("packet", n))
         results = run_criteria(gates.criteria_view(run, baseline)["criteria"], root, TAIL)
@@ -565,6 +566,8 @@ def cmd_check(a) -> dict:
         failed = gates.check_failures(check)
         old = d / art("check", n)
         kept = {f"rejected/CHECK-{n}-superseded-{uuid.uuid4().hex[:8]}.json": old.read_bytes()} if old.is_file() else {}
+        if run["state"] == "VERIFYING":  # the dispatch no longer matches the tree: void it so a new nonce follows
+            kept[f"rejected/DISPATCH-{n}-voided-{uuid.uuid4().hex[:8]}.json"] = (d / art("dispatch", n)).read_bytes()
         run = commit(d, "check", f"check attempt {n}: {len(results) - len(failed)}/{len(results)} commands green"
                      + (f", scope problems: {len(sc['problems'])}" if sc["problems"] else ""),
                      dict(run, state="DISPATCH_VERIFIER", mutated=False), {art("check", n): dumps(check), **kept})
@@ -1007,7 +1010,7 @@ def parser() -> argparse.ArgumentParser:
     it.add_argument("--allow-conflicts", action="store_true")
     it.add_argument("--layout", choices=("user", "plugin"), default="user")
     it.add_argument("--target", help="home folder (user layout) or plugin folder (plugin layout)")
-    it.add_argument("--stack", action="store_true", help="require Headroom + Kompress, Serena and ponytail before every run")
+    it.add_argument("--stack", action="store_true", help="require Headroom + Kompress and ponytail before every run")
     it.add_argument("--stack-launcher", help="launcher that starts the host through the stack (e.g. cfstack.cmd)")
     sub.add_parser("runs", help="read-only overview of every run in this repository")
     dc = sub.add_parser("doctor")
@@ -1026,7 +1029,7 @@ def parser() -> argparse.ArgumentParser:
     ad.add_argument("--target", help="home folder (user layout, default ~) or plugin folder (plugin layout)")
     ad.add_argument("--layout", choices=("user", "plugin"), default="user")
     ad.add_argument("--model", action="append", help="role=model, e.g. worker=sonnet (repeatable)")
-    sub.add_parser("stack", help="check the Owner stack (Headroom, Kompress, Serena, ponytail) from the profile").add_argument(
+    sub.add_parser("stack", help="check the Owner stack (Headroom, Kompress, ponytail) from the profile").add_argument(
         "--fix", action="store_true", help="relaunch through the stack launcher when the session is not wrapped")
     th = sub.add_parser("think", help="save /cf:think output where the Owner chose")
     th.add_argument("action", choices=("save",))
