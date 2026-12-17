@@ -17,7 +17,7 @@ import sys
 import time
 import uuid
 
-from . import __version__, adapt, artifacts, cache, gates, installer, mutation, skills as sk, spec as specmod, stack
+from . import __version__, adapt, artifacts, backlog as backlog_mod, cache, gates, installer, mutation, skills as sk, spec as specmod, stack
 from .adapters import ADAPTERS
 from .execcmd import run_criteria
 from .gates import BASELINE, HOST, SKILLS, SNAPSHOT, START_FILES, art, need
@@ -190,6 +190,10 @@ def cmd_start(a) -> dict:
     why = refuse_reason(root)
     if why:
         raise EnvProblem(why)
+    try:
+        backlog_mod.deliver_pending(root)  # finish a delivery a crash interrupted; never blocks start
+    except Exception:  # noqa: BLE001 - delivery trouble must never fail start; a later start retries
+        pass
     need(bool(a.spec) != bool(a.criteria), "pass exactly one of --criteria or --spec")
     sp, sp_raw = specmod.load_spec(Path(a.spec)) if a.spec else (None, b"")
     exp = specmod.expand(root, sp, a.allow_large_expansion) if sp else {}
@@ -722,13 +726,16 @@ def cmd_finalize(a) -> dict:
         run = commit(d, "finalize", f"finalize done: review {'saved' if a.review else 'missing'}, re-index "
                      f"{a.reindexed}, {len(gaps)} gaps", dict(run, state="CLOSED", gaps=run["gaps"] + gaps), files)
         root = gates.root_of(d)
+        delivery = None
         if backlog:  # proposals only; each one the Owner wants becomes a new run with its own criteria
-            bl = root / ".councilflow" / "lib" / "backlog.md"
-            bl.parent.mkdir(parents=True, exist_ok=True)
-            with open(bl, "a", encoding="utf-8") as f:
-                f.write(f"\n## From {run['run_id']}\n\n{backlog}\n")
+            try:
+                backlog_mod.deliver(root, d)
+                delivery = "delivered"
+            except OSError:  # the run is committed; `cf start` delivers it later
+                delivery = "pending"
         write_index(root)
-        return {"state": run["state"], "saved": sorted(files), "gaps": gaps, "next_action": next_action(run)}
+        return {"state": run["state"], "saved": sorted(files), "gaps": gaps, "next_action": next_action(run),
+                **({"backlog": delivery} if delivery else {})}
 
 
 def cmd_stack(a) -> dict:

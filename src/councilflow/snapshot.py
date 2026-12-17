@@ -7,6 +7,7 @@ the repository root.
 from __future__ import annotations
 
 import fnmatch
+import os
 from pathlib import Path
 import subprocess
 
@@ -58,6 +59,11 @@ def head_state(root: Path) -> dict:
     return {"head": head.stdout.decode().strip() if head.returncode == 0 else None, "branch": branch}
 
 
+def path_sha(p: Path) -> str | None:
+    # a symlink hashes its link text, never its target (nothing outside the repo is read)
+    return sha(b"symlink\0" + os.fsencode(os.readlink(p))) if p.is_symlink() else file_sha(p)
+
+
 def repo_state(root: Path) -> dict:
     """HEAD plus a sha256 (None if deleted) for every path that differs from HEAD, and ignored paths by name."""
     hs = head_state(root)
@@ -67,7 +73,7 @@ def repo_state(root: Path) -> dict:
     runs.append(git(root, "ls-files", "--others", "--exclude-standard", "-z"))
     names = {n for r in runs for n in _names(_ok(r, "the working tree")) if n.split("/")[0] != ".councilflow"}
     ign = _names(_ok(git(root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"), "ignores"))
-    return {**hs, "files": {n: file_sha(root / n) for n in sorted(names)}, "ignored": sorted(ign)}
+    return {**hs, "files": {n: path_sha(root / n) for n in sorted(names)}, "ignored": sorted(ign)}
 
 
 def refuse_reason(root: Path) -> str | None:
@@ -85,7 +91,7 @@ def take(root: Path) -> tuple[dict, dict[str, bytes]]:
     kept, total = {}, 0
     for name, h in st["files"].items():
         p = root / name
-        if h is None or not p.is_file():
+        if h is None or p.is_symlink() or not p.is_file():
             continue
         size = p.stat().st_size
         if size > START_FILE_CAP or total + size > START_FILES_CAP:
@@ -115,7 +121,7 @@ def changes_since_start(root: Path, snap: dict) -> list[str]:
         committed = set(_names(_ok(git(root, "diff", "--name-only", "--no-renames", "-z", snap["head"], "HEAD", "--"),
                                    "the start commit")))
     changed = {f for f in committed | set(st["files"]) if f not in snap["files"]}
-    changed |= {f for f, h in snap["files"].items() if file_sha(root / f) != h}
+    changed |= {f for f, h in snap["files"].items() if path_sha(root / f) != h}
     # Prevents: a new secrets/key file hidden by .gitignore escaping the scope gate.
     changed |= {f.rstrip("/") for f in set(st["ignored"]) - set(snap["ignored"]) if _sensitive(f.rstrip("/"))}
     return sorted(f for f in changed if not CACHE_DIRS & set(f.split("/")) and f.split("/")[0] != ".councilflow")

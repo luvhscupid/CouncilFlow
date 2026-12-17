@@ -187,17 +187,29 @@ def review_start(root: Path, spec_path: str) -> dict:
         (d / rel_).parent.mkdir(exist_ok=True)
         (d / rel_).write_bytes(data)
     crit = script_criteria(spec, d / "checks")
-    results = run_criteria(crit, root)
+    # Detect (never undo) repository changes made by a criterion command, per criterion; each snapshot is the next baseline.
+    snap, _ = snapshot.take(Path(root))
+    results, mutations = [], []
+    for c in [c for c in crit if c.get("command")]:
+        results += run_criteria([c], root)
+        after, _ = snapshot.take(Path(root))
+        paths, ih = snapshot.changes_since_start(Path(root), snap), snapshot.index_head_problems(Path(root), snap)
+        if paths or ih:
+            mutations.append({"id": c["id"], "paths": paths, "index_head": ih})
+        snap = after
     hashes = {w: file_sha(Path(root) / w) for w in spec["writes"]}
     disp = {"schema": "cf3-review-1", "nonce": uuid.uuid4().hex, "root": str(Path(root).resolve()), "spec": str(spec_path), "spec_sha256": sha(raw),
-            "criteria": crit, "results": results, "file_hashes": hashes,
+            "criteria": crit, "results": results, "file_hashes": hashes, "mutations": mutations,
             "created_at": datetime.now().astimezone().isoformat(timespec="seconds")}
     (d / "SPEC.md").write_bytes(raw)
     (d / "REVIEW.json").write_bytes(dumps(disp))
     failed = [r["id"] for r in results if r["exit_code"] != 0 or r["timed_out"]]
-    return {"review": str(d), "nonce": disp["nonce"], "failed": failed,
+    mutated = [m["id"] for m in mutations]
+    note = (f" WARNING: the criterion commands {', '.join(mutated)} changed the repository; nothing was reverted and a PASS "
+            "verdict will be refused. Review the changes yourself.") if mutated else ""
+    return {"review": str(d), "nonce": disp["nonce"], "failed": failed, "mutated": mutated,
             "next_action": "dispatch a fresh Verifier with REVIEW.json and SPEC.md (read-only); save its verdict with "
-                           f"`cf review verdict {d} --from <file>`"}
+                           f"`cf review verdict {d} --from <file>`" + note}
 
 
 def review_verdict(review_dir: str, src: str) -> dict:
@@ -212,8 +224,8 @@ def review_verdict(review_dir: str, src: str) -> dict:
         raise Refused(f"verdict is not valid JSON: {exc}")
     v = artifacts.role_notes(artifacts.verdict(v), "verdict", True)
     _need(v["nonce"] == disp["nonce"], "verdict nonce does not match this review")
-    ids = {c["id"] for c in disp["criteria"]}
-    _need({c["id"] for c in v["criteria"]} == ids, f"verdict must judge exactly the spec criteria ({', '.join(sorted(ids))})")
+    ids, got = [c["id"] for c in disp["criteria"]], [c["id"] for c in v["criteria"]]
+    _need(sorted(got) == sorted(ids), f"verdict must judge every criterion exactly once ({', '.join(ids)})")
     root = Path(disp["root"])
     # Prevents: a review describing a tree that changed after the commands ran.
     moved = [w for w, h in disp["file_hashes"].items() if file_sha(root / w) != h]
@@ -221,6 +233,10 @@ def review_verdict(review_dir: str, src: str) -> dict:
     red = [r["id"] for r in disp["results"] if r["exit_code"] != 0 or r["timed_out"]]
     _need(v["outcome"] == "FAIL" or (not red and all(c["result"] == "pass" for c in v["criteria"])),
           f"a PASS cannot rest on failing commands ({', '.join(red)}) or failed criteria")
+    mut = [m["id"] for m in disp.get("mutations", [])]
+    _need(v["outcome"] == "FAIL" or not mut,
+          f"a PASS cannot rest on a review whose commands changed the repository ({', '.join(mut)}); "
+          "review the changes, nothing was reverted")
     (d / "VERDICT.json").write_bytes(dumps(v))
     cache.record(root, "verifier", d.name, v["findings"])
     cache.render(root)
