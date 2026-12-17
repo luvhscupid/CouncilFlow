@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 from . import skills as sk
 from .state import Refused
 
+WINDOWS = os.name == "nt"
 NAMES = ("headroom", "kompress", "ponytail")
 OFFERS = {
     "headroom": "pip install headroom-ai, then start the session through the launcher (headroom wrap claude)",
@@ -89,7 +90,7 @@ def relaunch(launcher: str, root: Path, env=None, popen=subprocess.Popen) -> dic
     path = Path(os.path.expanduser(launcher)) if launcher else None
     if not path or not path.is_file():
         return {"relaunched": False, "why": f"launcher not found: {launcher or '(stack.launcher not set)'}"}
-    if os.name != "nt":  # shortcut: Windows only (the Owner's machine); add a terminal launcher for mac/linux when needed
+    if not WINDOWS:  # shortcut: Windows only (the Owner's machine); add a terminal launcher for mac/linux when needed
         return {"relaunched": False, "why": f"automatic relaunch is Windows-only; run {path} --continue yourself"}
     env["CF_STACK_RELAUNCHED"] = "1"
     popen(["cmd", "/c", "start", "CouncilFlow", "cmd", "/k", str(path), "--continue"], cwd=str(root), env=env)

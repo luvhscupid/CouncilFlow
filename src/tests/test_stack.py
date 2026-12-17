@@ -62,7 +62,7 @@ class StackTests(unittest.TestCase):
         launched = []
         st = dict(ALL, launcher=str(self.launcher))
         env = {"HEADROOM_KOMPRESS_BACKEND": "pytorch"}
-        with mock.patch.object(stack.os, "name", "nt"):
+        with mock.patch.object(stack, "WINDOWS", True):
             out = stack.run_stack(self.home, {"stack": st}, True, env, doctor(), lambda *a, **k: launched.append((a, k)))
         self.assertEqual((out["_exit"], out.get("relaunched")), (3, True))
         self.assertEqual(launched[0][1]["env"]["CF_STACK_RELAUNCHED"], "1")

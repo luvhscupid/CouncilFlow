@@ -112,7 +112,7 @@ class NotesTests(RepoCase):
         self.packet()
         self.write("calc.py", FIXED)
         self.report(findings=[{"path": "calc.py", "note": "add() is the only function"},
-                              {"path": f"{self.d.relative_to(self.repo).as_posix()}/planner", "note": "run plans"}])
+                              {"path": f"{self.d.resolve().relative_to(self.repo.resolve()).as_posix()}/planner", "note": "run plans"}])
         cache = (self.repo / ".councilflow/cache/findings.json")
         self.assertEqual(json.loads(cache.read_text(encoding="utf-8"))["entries"][0]["role"], "worker")
         self.ok("end", self.d, "--outcome", "abandoned")
