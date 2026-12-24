@@ -56,8 +56,9 @@ class BoundedOutputTests(unittest.TestCase):
     def test_timeout_with_detached_child_returns_promptly(self):
         if os.name == "nt":
             self.skipTest("setsid is POSIX only")
+        child = py("import os, time; os.setsid(); time.sleep(30)")  # macOS has no setsid command
         t0 = time.monotonic()
-        code, text, timed_out = execcmd.run_shell("setsid sleep 30 & echo hi", timeout=2)
+        code, text, timed_out = execcmd.run_shell(child + " & echo hi", timeout=2)
         self.assertLess(time.monotonic() - t0, 10)
         self.assertTrue(timed_out)
 
