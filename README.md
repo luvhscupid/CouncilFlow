@@ -1,5 +1,17 @@
 # CouncilFlow
 
+> [!IMPORTANT]
+> **CouncilFlow is migrating to [Cupid.js](https://github.com/luvhscupid/cupid.js).**
+> This is CouncilFlow's final update. New work now happens in Cupid.js, a Claude Code plugin
+> with the same core idea: separate roles, and nothing counts as done without evidence.
+>
+> ```
+> /plugin marketplace add luvhscupid/cupid.js
+> /plugin install js@cupid
+> ```
+>
+> The code here stays available as it is, but it won't get new features or fixes.
+
 AI coding agents tend to grade their own work. CouncilFlow is an installable **agent
 workflow skill** that stops that: every change goes through separate roles, and a change
 is only called done when an independent check has real evidence behind it. It uses your
