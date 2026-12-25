@@ -5,7 +5,7 @@ description: CouncilFlow read mode. Independently check the current code against
 
 # CouncilFlow: read (Lead + Verifier)
 
-You are the Lead. Read mode changes nothing: it reports whether the code meets the spec today.
+You are the Lead. Read mode never edits code itself: it reports whether the code meets the spec today. If a spec command changes the repository, `cf review start` reports it, a PASS is refused, and nothing is reverted.
 
 1. Run `cf stack --fix`.
    - Exit 3: tell the Owner to continue in the new window, then stop.

@@ -89,6 +89,17 @@ def analyze(path: str) -> dict:
             "conflicts": sk.conflicts([me] + lib), "_secs": secs}
 
 
+def skill_dir(sid: str) -> Path:
+    """The one authority for where a library skill lives; a refusal here happens before anything is written."""
+    _need(re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", sid) is not None and sid.strip(".") != "", f"skill id {sid!r} is invalid")
+    root = library_dir().resolve()  # a symlinked library root is allowed: its resolved path is the boundary
+    dst = root / sid
+    _need(not dst.is_symlink() and dst.resolve().parent == root, f"skill id {sid!r} is invalid: it leaves the skill library")
+    _need(not any((dst / f).is_symlink() for f in ("SKILL.md", "councilflow.json")),
+          f"skill {sid!r} contains a symlinked SKILL.md or councilflow.json; refusing to write through it")
+    return dst
+
+
 def add(path: str, take: str | None, new_id: str | None, replace: str | None, keep_both: bool) -> dict:
     a = analyze(path)
     secs = a.pop("_secs")
@@ -117,8 +128,7 @@ def add(path: str, take: str | None, new_id: str | None, replace: str | None, ke
     _need(not a["overlaps"] or replace or keep_both, "overlaps the library: " + "; ".join(a["overlaps"]) +
           ". Ask the Owner: --replace <id>, --keep-both, or take only the sections that add something new")
     sid = new_id or a["id"]
-    _need(re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", sid) is not None, f"skill id {sid!r} is invalid")
-    dst = library_dir() / sid
+    dst = skill_dir(sid)
     taken = [s for s in secs if s["n"] in chosen]
     md = (f"---\nname: {sid}\ndescription: {json.dumps(a['description'] or sid, ensure_ascii=False)}\n---\n\n"
           f"> Adapted for CouncilFlow from `{a['source']}` (sha256 {a['source_sha256'][:12]}). CouncilFlow's rules win "

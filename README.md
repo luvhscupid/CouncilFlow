@@ -37,7 +37,7 @@ escalates to you.
 | Lead | The main session. Pins criteria, drives `cf`, dispatches every role, talks to you. |
 | Planner | Prepares the Worker's packet. Required when more than 3 files change or a criterion has no command. |
 | Worker | A fresh instance per attempt. Implements the packet; never approves its own work. |
-| Verifier | Judges independently, with a one-time nonce that binds its verdict to that dispatch. |
+| Verifier | Judges independently of the Worker's reasoning. A one-time nonce binds its verdict to that dispatch; it does not authenticate which agent submitted it. |
 | Skills profile | Which installed skills each role gets. Required skills are delivered and must be acknowledged. |
 
 The gates catch mistakes, stale records and skipped steps. They do not stop a malicious
