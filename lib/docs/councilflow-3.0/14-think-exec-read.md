@@ -11,7 +11,7 @@ The Lead is the main session in every mode and the only role that talks to the O
 | :--- | :--- | :--- | :--- |
 | `/cf:think` | `/cf-think` | Lead + Planner | The Lead turns the Owner's idea into an enhanced prompt (§1a); the Planner plans from it; rounds iterate on the prompt. Then **Save for now?** (notes in a docs path the Owner names) or **Execute now?** (asks for the workdir, writes an executable spec, continues with exec) |
 | `/cf:exec <spec>` | `/cf-exec` | Lead + Worker + Verifier | `cf start --spec`, then the normal loop. It asks the Owner nothing except for a tool pause or the attempt limit, and retries FAIL on its own up to the limit |
-| `/cf:read <spec>` | `/cf-read` | Lead + Verifier | `cf review`: runs the spec's commands and gets an independent verdict. The outcome is `reviewed`, never `verified` |
+| `/cf:read <spec>` | `/cf-read` | Lead + Verifier | `cf review`: runs the spec's commands and gets an independent verdict. The outcome is `reviewed`, never `verified`. A spec command that changes the repository is reported and blocks a PASS (§8) |
 | `/cf:councilflow` | `/councilflow` | all | The original single loop |
 
 ### 1a. The enhanced prompt (Lead → Planner), 2026-12-14
@@ -156,6 +156,45 @@ The profile key `"stack": {"require": ["headroom", "kompress", "ponytail"], "lau
 
 - The four roles and their authority.
 - `verified` still requires the full `cf end` gate set with an independent Verifier PASS. A review can never produce it.
-- `cf` never calls a model, never installs software, and never edits global config.
+- `cf` never calls a model and never installs software. The commands that do write global configuration are listed in §8.
 - The scope gate is still exact-path. The workdir is an extra limit for spec runs, not a replacement for `writes`.
 - The Codex adapter does not ship the mode skills yet. It stays experimental.
+
+## 8. 3.1 integrity fixes (2026-12-17)
+
+### Read-only boundary
+
+`cf review start` (`/cf:read`) runs the spec's command criteria. It snapshots the repository before the first command and again after each command, so a change is attributed to the criterion that made it (`mutations` in `REVIEW.json`, `mutated` in the result).
+
+- Detected: working-tree content of tracked and untracked non-ignored files; deletions; symlink retargets (the link text is compared, never the target); git index entries; HEAD and branch; new ignored files with sensitive names (`.env*`, `*.pem`, `*.key`, `secrets*`).
+- Blind spots: `.councilflow/`, `__pycache__`, `.pytest_cache`, `.mypy_cache` and `.ruff_cache` are excluded; other ignored paths are not compared; empty directories, git config, hooks, refs and stash, and anything outside the repository are not observed. Commands are not sandboxed and can write anywhere. File timestamps are not compared; `git diff` may refresh index stat data, which is not an entry change.
+- Nothing is reverted. A detected mutation blocks a PASS verdict only; a FAIL verdict is still recorded.
+- `cf think save` also runs the spec's commands unsandboxed, with no mutation check.
+
+### Skill ids
+
+`adapt.skill_dir` is the single boundary: ids made only of dots, ids with separators and symlinked destinations are refused before anything is written. A symlinked library root is allowed; its resolved path is the boundary.
+
+### Backlog delivery
+
+Proposals are committed with the run (`lead/BACKLOG-PROPOSALS.md`, in the same transaction as `CLOSED`) and delivered to `.councilflow/lib/backlog.md` as an entry bracketed by `cf-backlog:begin|end <run id>` marker lines, written in one append. The run id is the identity; the end marker is the acknowledgement. `cf finalize` delivers inside the run lock (`backlog: delivered`, or `pending` if the append failed), and `cf start` delivers any closed run that still owes its proposals. A torn entry (no end marker) is kept as it is and a complete entry is appended after it; earlier-format entries (`## From <run id>`) count as delivered. `backlog.md` stays append-only.
+
+### Bounded command output
+
+`run_shell` keeps only the last 64 KiB (`OUTPUT_CAP`) of a command's merged stdout and stderr, read by one thread, so memory is bounded (the tail plus one 64 KiB read in flight) and a full pipe cannot deadlock the command. A truncated result starts with `[output truncated: showing last N bytes]`. `run_criteria` still keeps a 2000-character redacted tail of that, which can cut the marker off.
+
+### Review verdicts
+
+A review verdict must judge every spec criterion exactly once; duplicates, missing, extra and empty id lists are refused. The run-mode gate already did the same.
+
+### Nonce guarantee
+
+The nonce binds a verdict to one dispatch; it does not authenticate which agent or process submitted it. `cf dispatch` mints it and stores only its hash, the Lead hands it to the Verifier, the Verifier echoes it into its verdict, and the gate compares hashes. The "same implementation" refusal compares configured profile paths, not runtime identity. A real Verifier identity mechanism would be a separate Owner decision with host capabilities and a threat model; none is claimed.
+
+### Commands that write global configuration
+
+- `cf init`: writes `~/.councilflow/skills-profile.json` (`<repo>/.councilflow/skills-profile.json` with `--scope repo`), overwriting it after keeping a `.bak` copy (not atomic), and installs the host adapter files (for Claude Code under `~/.claude/`).
+- `cf skills add <skill> --take ...`: creates `~/.councilflow/skills/<id>/` and read-merge-writes the `library` list of the global profile (adds the id, removes `--replace`); no backup, not atomic.
+- `cf adapter install|uninstall`: host files under `--target` (default the real home folder; unlike `cf init` it ignores `CF_HOME`).
+
+Every other verb, including think, exec, read and review, writes only inside the repository's `.councilflow/` or the path the Owner named (`cf think save --to`). `cf stack --fix` may open a new terminal window but writes no configuration, and offers (for example enabling ponytail in `~/.claude/settings.json`) are never applied. Criterion commands run by `cf check`, `cf review start` and `cf think save` are unsandboxed shell commands and can write anywhere.

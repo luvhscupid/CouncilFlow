@@ -70,6 +70,7 @@ Profiles: `~/.councilflow/skills-profile.json` (global) and `.councilflow/skills
 - The gates catch mistakes, stale or mismatched records, and roles skipping steps. They do **not** stop a malicious Lead or a person who edits files and recomputes hashes. The ledger is tamper-evident between `cf` verbs, not tamper-proof (spec §5).
 - `skills_read` means a skill was **delivered and acknowledged**. It does not mean the skill was applied. Only declared evidence keys, or a Verifier assessment, are checked.
 - Criterion commands run unsandboxed with the user's permissions, in the repo and, for `cf mutate`, in a temporary copy.
+- The nonce binds a verdict to one dispatch; it does not authenticate which agent or process submitted it.
 - The meaningfulness judgement is the Verifier's opinion. Only `mutation_probe` checks it mechanically.
 
 ## Hosts

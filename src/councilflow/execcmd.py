@@ -4,8 +4,10 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import threading
 import time
 
+OUTPUT_CAP = 65536  # bytes of output tail kept per command; read at call time so tests can patch it
 EXEC_TIMEOUT = 120  # seconds per criterion command; read at call time so tests can patch it
 
 # Substrings anywhere in the name, plus short words only as whole `_`/`-` separated parts (PAT not PATH, AUTH not AUTHOR,
@@ -46,24 +48,63 @@ def redact(text: str) -> str:
     return _PROVIDER_TOKEN.sub("[REDACTED]", text)
 
 
+def _decode(buf: bytearray, truncated: bool) -> str:
+    data = bytes(buf)
+    if truncated:
+        n = 0
+        while n < 3 and n < len(data) and 0x80 <= data[n] <= 0xBF:  # drop a cut multibyte character, no U+FFFD at the cut
+            n += 1
+        data = data[n:]
+    text = data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    return f"[output truncated: showing last {len(buf)} bytes]\n{text}" if truncated else text
+
+
 def run_shell(command: str, cwd=None, timeout=None, env=None) -> tuple[int | None, str, bool]:
     """Run a criterion command through the shell, unsandboxed. Returns (exit code or None, stdout+stderr, timed_out).
 
+    Output is read by one thread into a buffer holding only the last OUTPUT_CAP bytes, so memory stays bounded
+    (the tail plus at most one 65536-byte read chunk in flight) however much the command prints.
     On timeout the shell's process group is killed (POSIX), or its process tree via taskkill /T (Windows); descendants that
     detach (setsid, re-parented or detached Windows processes) can survive. The call returns without waiting on stragglers.
     """
     timeout = EXEC_TIMEOUT if timeout is None else timeout
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     try:
-        proc = subprocess.Popen(command, shell=True, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, encoding="utf-8", errors="replace", **kw)
+        proc = subprocess.Popen(command, shell=True, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
     except OSError as exc:
         return None, f"could not start the command: {exc}", False
+    buf, state, cap = bytearray(), {"truncated": False}, OUTPUT_CAP
+
+    def pump():
+        # only this thread closes proc.stdout: close() from another thread waits on the reader's lock while read1 blocks
+        try:
+            while True:
+                chunk = proc.stdout.read1(65536)
+                if not chunk:
+                    return
+                buf.extend(chunk)
+                if len(buf) > cap:
+                    del buf[:len(buf) - cap]
+                    state["truncated"] = True
+        except (OSError, ValueError):
+            return
+        finally:
+            try:
+                proc.stdout.close()
+            except (OSError, ValueError):
+                pass
+
+    reader = threading.Thread(target=pump, daemon=True)
+    reader.start()
+    t0 = time.monotonic()
     try:
-        out, _ = proc.communicate(timeout=timeout)
-        return proc.returncode, out or "", False
-    except subprocess.TimeoutExpired as exc:
-        partial = exc.output or ""
+        proc.wait(timeout)
+        reader.join(max(0.0, timeout - (time.monotonic() - t0)))
+        timed_out = reader.is_alive()
+    except subprocess.TimeoutExpired:
+        timed_out = True
+    if not timed_out:
+        return proc.returncode, _decode(buf, state["truncated"]), False
     if os.name == "nt":
         try:
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=30)
@@ -77,13 +118,11 @@ def run_shell(command: str, cwd=None, timeout=None, env=None) -> tuple[int | Non
         except ProcessLookupError:
             pass
     try:
-        out, _ = proc.communicate(timeout=5)
-        return None, out or "", True
+        proc.wait(5)
     except subprocess.TimeoutExpired:
-        # a detached process still holds the pipe; on Windows close() would block on communicate's reader thread
-        if os.name != "nt":
-            proc.stdout.close()
-        return None, partial if isinstance(partial, str) else "", True
+        pass
+    reader.join(5)  # a detached process may still hold the pipe; the daemon reader closes it on EOF
+    return None, _decode(buf, state["truncated"]), True
 
 
 def run_criteria(criteria: list[dict], cwd, tail: int = 2000) -> list[dict]:

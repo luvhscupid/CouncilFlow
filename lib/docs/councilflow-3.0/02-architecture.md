@@ -142,7 +142,7 @@ An override is per run; the next run starts from the unchanged profile.
 | :--- | :--- | :--- |
 | Criteria pin (`baseline.json` SHA-256) | Worker or retry silently dropping/weakening criteria | Kept |
 | `check-aN.json` with `independent: false` | Treating exit-0 as Verifier approval | Kept |
-| Nonce + file hashes (`dispatch-aN.json`) | Stale, hand-written or cross-attempt verdicts; edits after verification | Kept |
+| Nonce + file hashes (`dispatch-aN.json`) | Stale, hand-written or cross-attempt verdicts (binds to the dispatch, not to a host identity); edits after verification | Kept |
 | `locked_outcome: "FAIL"` | Re-dispatching Verifiers to shop for PASS | Kept |
 | Start snapshot (`start-snapshot.json`) | Misattributing the Owner's pre-existing uncommitted, staged or untracked work to the Worker (or hiding the Worker's edit inside an already-dirty file) | Kept |
 | Scope gate (`writes` vs. changes **since the start snapshot**) | Unrequested edits outside scope, caught from the tree not self-report | Kept; compares the current tree to `start-snapshot.json`, not to HEAD. Already-dirty files count only if their hash changed. Case-alias and submodule special cases leave the default path (submodules: refuse to start) |
