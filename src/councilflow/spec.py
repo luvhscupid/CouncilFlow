@@ -147,7 +147,7 @@ def save(root: Path, src: str, to: str, kind: str, force: bool) -> dict:
     out = {"saved": rel, "kind": kind, "sha256": sha(text.encode("utf-8"))}
     if spec:
         out.update(task=spec["task"], workdir=spec["workdir"] or ".", criteria=[c["id"] for c in spec["criteria"]],
-                   next_action=f"run /cf:exec on {rel}: `cf start --spec {rel}`")
+                   next_action=f"run it in exec mode (/cf-exec; /cf:exec in the plugin): `cf start --spec {rel}`")
         # A command that already passes proves nothing; the Verifier must call it meaningless and verified is
         # refused (05-spec §3). Warn now, before /cf:exec spends a Worker and a Verifier on it.
         # shortcut: no bytecode, but other files a command writes stay; run in a copy (like mutation.py) if that bites
@@ -173,6 +173,7 @@ def save(root: Path, src: str, to: str, kind: str, force: bool) -> dict:
 def review_start(root: Path, spec_path: str) -> dict:
     spec, raw = load_spec(Path(spec_path))
     expand(root, spec, allow_large=True)
+    snapshot.keep_out_of_commits(root)
     base = Path(root) / REVIEWS
     base.mkdir(parents=True, exist_ok=True)
     while True:

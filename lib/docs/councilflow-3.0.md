@@ -22,14 +22,18 @@ behind each gate: [`councilflow-3.0/02-architecture.md`](councilflow-3.0/02-arch
 
 `cf start` → `PLANNING` → `cf packet` → Worker → `cf save-json --kind report` → `cf check` → [`cf mutate`] →
 `cf dispatch` → Verifier → `cf save-json --kind verdict` → `PASSED` or `FAILED` → `cf end --outcome verified`, or
-`cf retry` (at most `max_attempts`, default 3) and then `escalated`. After `verified`, an optional report-only
+`cf retry` (at most `max_attempts`, default 3) and then `escalated`. A `PASSED` run that `cf end` refuses, for example
+because of a file outside the packet's `writes`, can also be retried. After `verified`, an optional report-only
 `cf finalize` stage closes the run. Any verb may pause the run (exit code 3) when a required tool, skill or MCP server
 is missing. `cf resume --decision retry|skip|abort` continues it.
 
 A run lives in `.councilflow/lib/runs/NNN_YYYY-MM-DD_HHMM_<slug>/`, with one folder per role. `checkpoint.md`
-(2 KB or less) lets a fresh Lead session continue from `cf next` alone.
+(2 KB or less) lets a fresh Lead session continue from `cf next` alone. `cf` adds `.councilflow/.gitignore`, so run
+records stay out of your commits; a repo skills profile stays visible.
 
 ## Modes (3.1, [`14-think-exec-read.md`](councilflow-3.0/14-think-exec-read.md))
+
+The names below are the plugin's. `src/install.py` installs them as `/cf-think`, `/cf-exec` and `/cf-read`.
 
 - `/cf:think` (Lead + Planner): brainstorm, then save notes or write an executable `cf3-spec-1`.
 - `/cf:exec <spec>` (Lead + Worker + Verifier): runs the spec end to end without asking the Owner anything.

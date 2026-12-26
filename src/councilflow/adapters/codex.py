@@ -13,6 +13,7 @@ from pathlib import Path
 import shutil
 
 from .. import __version__
+from ..state import Refused
 from .base import BUILTIN_SKILLS, ROLES, TEMPLATES, Adapter, role_prompt, shim_files
 
 DESCRIPTION = {"planner": "CouncilFlow Planner: drafts one packet from the task and pinned criteria. Read-only.",
@@ -40,7 +41,7 @@ class Codex(Adapter):
 
     def files(self, target: Path, layout: str, models: dict, root: Path | None = None) -> tuple[dict[Path, str], Path]:
         if layout != "user":
-            raise ValueError(f"unknown layout {layout!r}: codex supports user")
+            raise Refused(f"unknown layout {layout!r}: codex supports user")
         skills, agents = target / ".agents/skills", target / ".codex/agents"
         cmd = target / ".councilflow/cmd/codex"  # own folder: the Claude Code shim carries a different CF_HOST
         manifest = target / ".councilflow" / "installed-codex.json"

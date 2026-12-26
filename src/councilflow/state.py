@@ -89,7 +89,8 @@ def run_lock(d: Path):
         except OSError:
             holder = "unknown"
         raise EnvProblem(f"run is locked by {holder or 'unknown'} ({p}); a lock whose process is gone is not cleared "
-                         "automatically")
+                         f"automatically. If no other cf command is working on this run, clear it: `cf resume {Path(d).name} "
+                         "--break-lock`")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(json.dumps({"pid": os.getpid(), "at": now()}))
     try:

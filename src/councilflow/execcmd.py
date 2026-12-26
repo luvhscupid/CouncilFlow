@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import subprocess
 import threading
 import time
@@ -59,6 +60,20 @@ def _decode(buf: bytearray, truncated: bool) -> str:
     return f"[output truncated: showing last {len(buf)} bytes]\n{text}" if truncated else text
 
 
+def _kill_tree(proc: subprocess.Popen) -> None:
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        proc.kill()  # fallback when taskkill is missing or failed
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
 def run_shell(command: str, cwd=None, timeout=None, env=None) -> tuple[int | None, str, bool]:
     """Run a criterion command through the shell, unsandboxed. Returns (exit code or None, stdout+stderr, timed_out).
 
@@ -103,20 +118,12 @@ def run_shell(command: str, cwd=None, timeout=None, env=None) -> tuple[int | Non
         timed_out = reader.is_alive()
     except subprocess.TimeoutExpired:
         timed_out = True
+    except BaseException:  # cf itself is being stopped: take the command down with it
+        _kill_tree(proc)
+        raise
     if not timed_out:
         return proc.returncode, _decode(buf, state["truncated"]), False
-    if os.name == "nt":
-        try:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=30)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-        proc.kill()  # fallback when taskkill is missing or failed
-    else:
-        import signal
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+    _kill_tree(proc)
     try:
         proc.wait(5)
     except subprocess.TimeoutExpired:

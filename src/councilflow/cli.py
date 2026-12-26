@@ -22,7 +22,7 @@ from .adapters import ADAPTERS
 from .execcmd import run_criteria
 from .gates import BASELINE, HOST, SKILLS, SNAPSHOT, START_FILES, art, need
 from .recovery import reset_to_start, tree_state_id
-from .snapshot import changes_since_start, refuse_reason, repo_root, take
+from .snapshot import changes_since_start, keep_out_of_commits, refuse_reason, repo_root, take
 from .state import (EnvProblem, Paused, Refused, Tampered, canon, cf_since, dumps, events, load, now, read_ledger,
                     recover, run_lock, sha, transact, verify)
 
@@ -31,8 +31,8 @@ TERMINAL = ("VERIFIED", "ESCALATED", "ABANDONED")
 TAIL = 2000  # characters of command output kept per criterion
 
 NEXT = {
-    "PLANNING": "optionally dispatch the Planner (save its plan with `cf save-json --kind plan`), then write the packet "
-                "and run `cf packet <run> --from <file>`",
+    "PLANNING": "optionally dispatch the Planner (save its plan with `cf save-json <run> --kind plan --from <file>`), then "
+                "write the packet and run `cf packet <run> --from <file>`",
     "DISPATCH_WORKER": "dispatch a fresh Worker with the packet; it writes its report to the outbox path and replies "
                        "\"saved <path>\"; then run `cf save-json <run> --kind report` (no --from)",
     "CHECK": "run `cf check <run>`",
@@ -103,6 +103,15 @@ def next_action(run: dict) -> str:
     if run.get("spec") and run["state"] == "PLANNING":
         return ("the spec is the plan: write the packet (instructions: execute <run>/planner/SPEC.md in full; writes from "
                 "the spec; planner: used) and run `cf packet <run> --from <file>`; never ask the Owner")
+    if run["state"] == "PLANNING" and run.get("planned"):
+        return "write the packet from the saved plan (planner: used) and run `cf packet <run> --from <file>`"
+    if run["state"] == "PLANNING" and run.get("planner_required"):
+        return NEXT["PLANNING"].replace("optionally dispatch the Planner", "a criterion has no command, so dispatch the "
+                                        "Planner first")
+    if run["state"] == "DISPATCH_VERIFIER" and run.get("scope_problems"):
+        return (f"the check found scope problems, which block `verified` ({'; '.join(run['scope_problems'])[:300]}). Remove "
+                "anything left over by accident and run `cf check <run>` again. If the change belongs there, run `cf dispatch "
+                "<run>`: the Verifier judges it, then `cf retry <run>` takes a packet with the right writes")
     if run["state"] == "DISPATCH_VERIFIER" and run["settings"]["mutation_probe"] and not run.get("mutated"):
         return "run `cf mutate <run>` (mutation_probe is on), then `cf dispatch <run>`"
     n = run["attempt"]
@@ -207,13 +216,14 @@ def cmd_start(a) -> dict:
     pins = a.strict_pins == "on" if a.strict_pins else prof.get("strict_pins", preset == "strict")
     if pins:
         snap_skills, problems = sk.snapshot(root, a.task, strict_pins=True, spec_skills=(sp or {}).get("skills", []))
-    crit = sp["criteria"] if sp else artifacts.criteria(load(Path(a.criteria)))
+    crit = sp["criteria"] if sp else artifacts.criteria(read_input(a.criteria)[0])
     need(sp or not any(c.get("script") for c in crit), "script criteria need --spec")
     need(1 <= a.max_attempts <= 10, "--max-attempts must be 1..10")
     slug = re.sub(r"[^a-z0-9]+", "-", a.task.lower()).strip("-")[:40].strip("-") or "task"
     snap, kept = take(root)  # before the run folder exists, so a git failure leaves nothing behind
     runs = root / RUNS
     runs.mkdir(parents=True, exist_ok=True)
+    keep_out_of_commits(root)
     while True:  # NNN is the next free number; mkdir is the atomic claim
         n = 1 + max([int(p.name[:3]) for p in runs.glob("[0-9][0-9][0-9]_*")] or [0])
         d = runs / f"{n:03d}_{datetime.now().strftime('%Y-%m-%d_%H%M')}_{slug}"
@@ -230,7 +240,8 @@ def cmd_start(a) -> dict:
            "attempt": 1, "max_attempts": a.max_attempts, "attempts": [], "pause": None,
            "settings": {"mutation_probe": mutation, "strict_pins": pins,
                         "skill_verification": a.skill_verification or prof.get("skill_verification", "evidence")},
-           "active_slice": None, "gaps": [], "overrides": [], "cf_version": __version__}
+           "active_slice": None, "gaps": [], "overrides": [], "cf_version": __version__,
+           "planner_required": not all(c.get("command") for c in crit)}
     files = {}
     if sp:  # the spec is the plan: frozen into the run, so the Worker reads exactly what was approved
         base["spec"] = {"path": str(a.spec), "sha256": sha(sp_raw), "workdir": sp["workdir"], "writes": sp["writes"],
@@ -493,7 +504,8 @@ def cmd_packet(a) -> dict:
         if sl:
             p["slice"] = {"slice_id": sl["slice_id"], "goal": sl["goal"], "criteria": sl["criteria"]}
         first = n == run.get("slice_base", 1)  # a passed earlier slice's verdict is not a prior failure
-        p.update(prior_failure=art("verdict", n - 1) if not first and (d / art("verdict", n - 1)).is_file() else None,
+        failed = {"n": n - 1, "result": "FAIL"} in run["attempts"]
+        p.update(prior_failure=art("verdict", n - 1) if not first and failed else None,
                  partial_state=ps if ps and ps["attempt"] == n else None, categories=cats,
                  required_skills=sk.bound(chosen["worker"]), verifier_skills=sk.bound(chosen["verifier"]),
                  implementations={r: {k: v for k, v in i.items() if k in ("id", "trust", "template_sha256")}
@@ -534,6 +546,8 @@ def cmd_save_json(a) -> dict:
                          "slices are accepted once, on attempt 1 before the first packet")
                     extra = {"slices": gates.slices_plan(load(d / BASELINE), obj), "active_slice": 0,
                              "slice_base": 1, "slice_frozen": {}}
+                if a.kind in ("plan", "slices"):
+                    extra["planned"] = True
                 run = commit(d, "save-json", f"{a.kind} accepted for attempt {n}", dict(run, state=state, **extra),
                              {art(a.kind, n): dumps(obj)})
         except Refused as exc:
@@ -574,7 +588,7 @@ def cmd_check(a) -> dict:
             kept[f"rejected/DISPATCH-{n}-voided-{uuid.uuid4().hex[:8]}.json"] = (d / art("dispatch", n)).read_bytes()
         run = commit(d, "check", f"check attempt {n}: {len(results) - len(failed)}/{len(results)} commands green"
                      + (f", scope problems: {len(sc['problems'])}" if sc["problems"] else ""),
-                     dict(run, state="DISPATCH_VERIFIER", mutated=False), {art("check", n): dumps(check), **kept})
+                     dict(run, state="DISPATCH_VERIFIER", mutated=False, scope_problems=sc["problems"]), {art("check", n): dumps(check), **kept})
         return {"check": art("check", n), "failed": failed, "scope_problems": sc["problems"], "state": run["state"],
                 "next_action": next_action(run)}
 
@@ -627,7 +641,7 @@ def cmd_advance(a) -> dict:
         sl = gates.active_slice(run)
         need(sl and sl["slice_id"] != "integration", "only a sliced run with a passed slice (not integration) advances")
         errs = gates.completion(d, run, gates.criteria_view(run, load(d / BASELINE)))
-        need(not errs, f"refusing to close slice {sl['slice_id']}: " + "; ".join(errs))
+        need(not errs, f"refusing to close slice {sl['slice_id']}: " + "; ".join(errs) + _way_out(run))
         n = run["attempt"]
         run = dict(run, state="PLANNING", attempt=n + 1, slice_base=n + 1, active_slice=run["active_slice"] + 1,
                    slice_frozen=gates.changed_hashes(d), partial_state=None, mutated=False,
@@ -638,20 +652,31 @@ def cmd_advance(a) -> dict:
                 "next_action": next_action(run)}
 
 
+def _way_out(run: dict) -> str:
+    if run["state"] != "PASSED":
+        return ""
+    return ("; run `cf retry <run>` to fix this in a new attempt" if gates.slice_attempt(run) < run["max_attempts"] else
+            "; the attempt limit is reached: `cf end <run> --outcome escalated`")
+
+
 def cmd_retry(a) -> dict:
     with state_changing(a.run) as (d, run):
-        running(run, "FAILED")
-        n = run["attempt"]
+        running(run, "FAILED", "PASSED")
+        n, reasons = run["attempt"], []
+        if run["state"] == "PASSED":
+            # Prevents: a dead end when the Verifier passed a tree that `end --outcome verified` refuses.
+            reasons = gates.completion(d, run, gates.criteria_view(run, load(d / BASELINE)))
+            need(reasons, f"attempt {n} passed and nothing blocks it; next: {next_action(run)}")
         # Prevents: unbounded retries and spend (invariant 5).
         need(gates.slice_attempt(run) < run["max_attempts"],
              f"attempt limit {run['max_attempts']} reached; only `cf end --outcome escalated`")
         # Prevents: --reset (back to the run's start) wiping slices that already passed.
         need(not (a.reset and run.get("active_slice")), "--reset would undo slices that already passed")
         restored = reset_to_start(gates.root_of(d), load(d / SNAPSHOT), d / START_FILES) if a.reset else []
-        run = commit(d, "retry", f"attempt {n + 1} opened after FAIL"
+        run = commit(d, "retry", f"attempt {n + 1} opened after " + (f"a PASS that cannot end: {reasons[0][:120]}" if reasons else "FAIL")
                      + (f"; reset {len(restored)} paths to start" if a.reset else ""),
                      dict(run, state="PLANNING", attempt=n + 1, partial_state=None))
-        return {"attempt": run["attempt"], "prior_failure": art("verdict", n), "state": run["state"],
+        return {"attempt": run["attempt"], **({"reasons": reasons} if reasons else {"prior_failure": art("verdict", n)}), "state": run["state"],
                 "outbox": outbox(d, "report", n + 1),
                 "next_action": next_action(run)}
 
@@ -674,7 +699,7 @@ def cmd_end(a) -> dict:
         if a.outcome == "verified":
             errs = gates.completion(d, run, gates.criteria_view(run, load(d / BASELINE))) if run["state"] == "PASSED" else \
                 [f"the run is in {run['state']}; verified needs a PASS verdict for the current attempt"]
-            need(not errs, "refusing `end verified`: " + "; ".join(errs))
+            need(not errs, "refusing `end verified`: " + "; ".join(errs) + _way_out(run))
             n = run["attempt"]
             packet, report, v = (load(d / art(k, n)) for k in ("packet", "report", "verdict"))
             gaps = gates.evidence_problems(d, run, packet, report, v)[1]
@@ -879,12 +904,14 @@ def cmd_adapter(a) -> dict:
     adapter = ADAPTERS[a.host]()
     target = Path(a.target) if a.target else Path.home()
     if a.action == "install":
+        need(all("=" in m for m in a.model or []), "--model takes role=model, e.g. worker=sonnet")
         models = dict(m.split("=", 1) for m in a.model or [])
         need(set(models) <= {"planner", "worker", "verifier"}, "--model takes planner=, worker= or verifier=")
         try:
             root = repo_root(Path.cwd())
         except EnvProblem:
             root = None
+        models = {**adapter.profile_models(root), **models}
         return {"installed": [str(p) for p in adapter.install(target, a.layout, models, root=root)]}
     if a.action == "uninstall":
         return adapter.uninstall(target, a.layout)
@@ -1064,6 +1091,8 @@ VERBS = {"start": cmd_start, "packet": cmd_packet, "save-json": cmd_save_json, "
 
 
 def main(argv=None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):  # a Windows pipe defaults to cp1252, which cannot print every task text
+        sys.stdout.reconfigure(encoding="utf-8")
     a = parser().parse_args(argv)
     try:
         out = dict(ok=True, **VERBS[a.verb](a))
@@ -1074,7 +1103,7 @@ def main(argv=None) -> int:
         out, code = {"ok": False, "paused": True, "error": str(exc)}, 3
     except Refused as exc:
         out, code = {"ok": False, "error": str(exc)}, 1
-    except EnvProblem as exc:
+    except (EnvProblem, OSError) as exc:
         out, code = {"ok": False, "error": str(exc)}, 2
     print(json.dumps(out, ensure_ascii=False, separators=(",", ":")))
     return code
