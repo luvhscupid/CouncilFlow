@@ -83,7 +83,10 @@ class Adapter:
     def profile_models(self, root: Path | None) -> dict:
         """{role: model} the skills profile chooses."""
         from .. import skills as sk
-        roles = sk.load_profile(root)[0]["roles"]
+        try:
+            roles = sk.load_profile(root)[0]["roles"]
+        except Exception:  # reported by cf doctor
+            return {}
         return {r: roles[r]["model"] for r in ROLES if roles[r].get("model")}
 
     def installed(self, target: Path, layout: str = "user") -> bool:

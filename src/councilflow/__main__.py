@@ -11,10 +11,13 @@ from councilflow.cli import main  # noqa: E402
 
 def _stopped(signum, _frame):
     # Prevents: a host that stops a slow `cf check` leaving the run locked and the command still running.
+    for s in (signal.SIGTERM, signal.SIGHUP):  # a second signal must not interrupt the clean-up
+        signal.signal(s, lambda *_: None)
     sys.exit(128 + signum)
 
 
 if os.name != "nt":
     for s in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(s, _stopped)
+        if signal.getsignal(s) != signal.SIG_IGN:  # nohup stays nohup
+            signal.signal(s, _stopped)
 sys.exit(main())

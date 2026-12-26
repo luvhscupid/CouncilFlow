@@ -83,7 +83,8 @@ class KilledCheckTests(ShimCase):
             time.sleep(0.05)
         child = int(pidfile.read_text())
         self.addCleanup(lambda: _alive(child) and os.kill(child, signal.SIGKILL))
-        p.send_signal(signal.SIGTERM)
+        p.send_signal(signal.SIGHUP)
+        p.send_signal(signal.SIGTERM)  # hosts often send more than one
         self.assertNotEqual(p.wait(20), 0)
         self.assertFalse((self.d / ".lock").exists())
         for _ in range(100):
@@ -122,8 +123,24 @@ class RecoverableRunTests(RepoCase):
 
     def test_check_says_what_to_do_about_a_file_outside_the_packet(self):
         self.pass_with_stray_file()
-        self.assertIn("stray.log", self.check["next_action"])
+        self.assertIn("stray.log", self.check["scope_problems"][0])
         self.assertIn("cf check", self.check["next_action"])
+        self.assertIn("cf retry", self.check["next_action"])
+
+    def test_check_offers_a_wider_packet_only_where_one_can_help(self):
+        self.start(CRITERIA, "--mutation-probe", "on")
+        self.packet()
+        self.write("calc.py", FIXED)
+        for i in range(12):
+            self.write(f"\u5728\u5eab{i}.txt", "x")
+        self.report()
+        self.assertIn("cf mutate", self.ok("check", self.d)["next_action"])
+        nxt = self.ok("next", self.d)
+        self.assertLessEqual(len(json.dumps(nxt)), 1100)
+        self.assertIn("lead/PACKET-1.json", nxt["paths"])
+        self.git("add", "calc.py")
+        self.git("commit", "-q", "-m", "a role must not commit")
+        self.assertNotIn("cf retry", self.ok("check", self.d)["next_action"])
 
     def test_a_pass_that_cannot_end_verified_can_be_retried(self):
         self.pass_with_stray_file()
@@ -185,6 +202,12 @@ class HousekeepingTests(RepoCase):
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.write(".councilflow/skills-profile.json", "{}")  # a repo profile is the user's to commit
         self.assertIn("skills-profile.json", self.git("status", "--porcelain", "-uall"))
+
+    def test_a_broken_profile_does_not_stop_an_update(self):
+        gp = sk.global_profile_path()
+        gp.parent.mkdir(parents=True)
+        gp.write_text("{oops", encoding="utf-8")
+        self.ok("adapter", "install", "--host", "claude-code", "--target", self.home)
 
     def test_updating_keeps_added_skills_and_chosen_models(self):
         gp = sk.global_profile_path()

@@ -108,10 +108,14 @@ def next_action(run: dict) -> str:
     if run["state"] == "PLANNING" and run.get("planner_required"):
         return NEXT["PLANNING"].replace("optionally dispatch the Planner", "a criterion has no command, so dispatch the "
                                         "Planner first")
-    if run["state"] == "DISPATCH_VERIFIER" and run.get("scope_problems"):
-        return (f"the check found scope problems, which block `verified` ({'; '.join(run['scope_problems'])[:300]}). Remove "
-                "anything left over by accident and run `cf check <run>` again. If the change belongs there, run `cf dispatch "
-                "<run>`: the Verifier judges it, then `cf retry <run>` takes a packet with the right writes")
+    if run["state"] == "DISPATCH_VERIFIER" and run.get("scope"):
+        text = (f"the check found scope problems, listed in cf/CHECK-{run['attempt']}.json; they block `verified`. Have what "
+                "does not belong undone, then run `cf check <run>` again")
+        if run["scope"] == "outside" and not sl:  # only an unsliced run can take a packet with more writes
+            first = "`cf mutate <run>`, then " if run["settings"]["mutation_probe"] and not run.get("mutated") else ""
+            text += (f". If the file belongs to the change, run {first}`cf dispatch <run>`; after the verdict, `cf retry <run>` "
+                     "takes a packet that lists it")
+        return text
     if run["state"] == "DISPATCH_VERIFIER" and run["settings"]["mutation_probe"] and not run.get("mutated"):
         return "run `cf mutate <run>` (mutation_probe is on), then `cf dispatch <run>`"
     n = run["attempt"]
@@ -582,13 +586,14 @@ def cmd_check(a) -> dict:
         check = {"schema": "cf3-check-1", "attempt": n, "independent": False, "results": results, "scope": sc,
                  "file_hashes": gates.tree_hashes(d, packet)}
         failed = gates.check_failures(check)
+        kind = None if not sc["problems"] else "outside" if len(sc["problems"]) == 1 and sc["outside"] else "other"
         old = d / art("check", n)
         kept = {f"rejected/CHECK-{n}-superseded-{uuid.uuid4().hex[:8]}.json": old.read_bytes()} if old.is_file() else {}
         if run["state"] == "VERIFYING":  # the dispatch no longer matches the tree: void it so a new nonce follows
             kept[f"rejected/DISPATCH-{n}-voided-{uuid.uuid4().hex[:8]}.json"] = (d / art("dispatch", n)).read_bytes()
         run = commit(d, "check", f"check attempt {n}: {len(results) - len(failed)}/{len(results)} commands green"
                      + (f", scope problems: {len(sc['problems'])}" if sc["problems"] else ""),
-                     dict(run, state="DISPATCH_VERIFIER", mutated=False, scope_problems=sc["problems"]), {art("check", n): dumps(check), **kept})
+                     dict(run, state="DISPATCH_VERIFIER", mutated=False, scope=kind), {art("check", n): dumps(check), **kept})
         return {"check": art("check", n), "failed": failed, "scope_problems": sc["problems"], "state": run["state"],
                 "next_action": next_action(run)}
 

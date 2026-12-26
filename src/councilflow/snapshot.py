@@ -69,7 +69,7 @@ def keep_out_of_commits(root: Path) -> None:
     p = Path(root) / ".councilflow" / ".gitignore"
     if not p.exists():
         p.parent.mkdir(exist_ok=True)
-        p.write_text("/.gitignore\n/bin/\n/cache/\n/lessons.md\n/lib/\n", encoding="utf-8", newline="\n")
+        p.write_bytes(b"/.gitignore\n/bin/\n/cache/\n/lessons.md\n/lib/\n")
 
 
 def repo_state(root: Path) -> dict:
