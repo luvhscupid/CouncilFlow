@@ -64,6 +64,14 @@ def path_sha(p: Path) -> str | None:
     return sha(b"symlink\0" + os.fsencode(os.readlink(p))) if p.is_symlink() else file_sha(p)
 
 
+def keep_out_of_commits(root: Path) -> None:
+    """Run records, caches and lessons are local. A repo skills profile stays visible: it is the user's to commit."""
+    p = Path(root) / ".councilflow" / ".gitignore"
+    if not p.exists():
+        p.parent.mkdir(exist_ok=True)
+        p.write_bytes(b"/.gitignore\n/bin/\n/cache/\n/lessons.md\n/lib/\n")
+
+
 def repo_state(root: Path) -> dict:
     """HEAD plus a sha256 (None if deleted) for every path that differs from HEAD, and ignored paths by name."""
     hs = head_state(root)

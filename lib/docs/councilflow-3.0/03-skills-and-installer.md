@@ -107,7 +107,7 @@ Runs from the shell (`cf init`) or inside a host (`/councilflow:init`). Determin
 **Step 4 — Interview (4–5 questions, defaults offered).**
 1. Global or this repo only?
 2. What kind of work? (backend / frontend / mixed / infra / docs / other) — drives suggested role mapping.
-3. Role mapping: discovered skills grouped by suggested role; include / skip / reassign / mark required.
+3. Role mapping: discovered skills grouped by suggested role; include / skip / reassign / mark required (asked last).
 4. Optional tools: codebase search/memory (suggested for repos > ~50 files), context compression (explained as optional — `cf resume` already handles long runs).
 5. Strictness: minimal / standard (recommended) / strict.
 

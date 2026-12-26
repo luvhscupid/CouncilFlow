@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shlex
 import sys
 
 from .. import __version__
@@ -37,13 +38,16 @@ def role_prompt(role: str, template: Path | None = None) -> str:
 
 
 def shim_files(cmd_dir: Path, host: str, manifest: Path | None = None) -> dict[Path, str]:
-    """`cf` (POSIX sh, also used by Git Bash on Windows) and `cf.cmd`, calling the interpreter resolved now."""
-    py, src = Path(sys.executable).resolve(), PKG.parent
-    man_sh = f" CF_MANIFEST='{Path(manifest).as_posix()}'" if manifest else ""
+    """`cf` (POSIX sh, also used by Git Bash on Windows) and `cf.cmd`, calling the interpreter resolved now.
+
+    `-I` keeps the user's repository and PYTHONPATH out of cf itself; both still reach the criterion commands."""
+    py, entry = Path(sys.executable).resolve(), PKG / "__main__.py"
+    q = lambda p: shlex.quote(Path(p).as_posix())  # noqa: E731
+    man_sh = f" CF_MANIFEST={q(manifest)}" if manifest else ""
     man_cmd = f"set \"CF_MANIFEST={manifest}\"\r\n" if manifest else ""
-    sh = (f"#!/bin/sh\nCF_HOST={host}{man_sh} PYTHONPATH='{src.as_posix()}' exec '{py.as_posix()}' -m councilflow \"$@\"\n")
-    cmd = (f"@echo off\r\nsetlocal\r\nset \"CF_HOST={host}\"\r\n{man_cmd}set \"PYTHONPATH={src}\"\r\n"
-           f"\"{py}\" -m councilflow %*\r\n")
+    sh = f"#!/bin/sh\nCF_HOST={host}{man_sh} exec {q(py)} -I {q(entry)} \"$@\"\n"
+    cmd = (f"@echo off\r\nsetlocal\r\nset \"CF_HOST={host}\"\r\n{man_cmd}"
+           f"\"{py}\" -I \"{entry}\" %*\r\n")
     return {cmd_dir / "cf": sh, cmd_dir / "cf.cmd": cmd}
 
 
@@ -75,6 +79,15 @@ class Adapter:
                 if impl:
                     out[role] = impl
         return out
+
+    def profile_models(self, root: Path | None) -> dict:
+        """{role: model} the skills profile chooses."""
+        from .. import skills as sk
+        try:
+            roles = sk.load_profile(root)[0]["roles"]
+        except Exception:  # reported by cf doctor
+            return {}
+        return {r: roles[r]["model"] for r in ROLES if roles[r].get("model")}
 
     def installed(self, target: Path, layout: str = "user") -> bool:
         return bool(self._manifest(self.files(Path(target), layout, {})[1]))

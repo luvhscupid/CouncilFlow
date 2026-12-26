@@ -131,19 +131,23 @@ def merge(glob: dict | None, repo: dict | None) -> tuple[dict, dict]:
     return merged, origins
 
 
+def read_profile(p: Path) -> dict | None:
+    if not p.is_file():
+        return None
+    try:
+        obj = json.loads(p.read_text(encoding="utf-8-sig"))
+    except ValueError as exc:
+        raise Refused(f"{p} is not valid JSON: {exc}")
+    return validate_profile(obj, str(p))
+
+
 def load_profile(root: Path | None) -> tuple[dict, dict, list[str]]:
     """(merged profile, origins, source files used). No profile anywhere = empty profile (the 4 roles still run)."""
     used, parts = [], []
     for p in (global_profile_path(), repo_profile_path(root) if root else None):
-        if p is not None and p.is_file():
-            try:
-                obj = json.loads(p.read_text(encoding="utf-8-sig"))
-            except ValueError as exc:
-                raise Refused(f"{p} is not valid JSON: {exc}")
-            parts.append(validate_profile(obj, str(p)))
+        parts.append(read_profile(p) if p is not None else None)
+        if parts[-1] is not None:
             used.append(str(p))
-        else:
-            parts.append(None)
     merged, origins = merge(*parts)
     return merged, origins, used
 

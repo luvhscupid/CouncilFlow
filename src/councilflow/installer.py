@@ -102,12 +102,12 @@ def cmd_init(a, root: Path | None) -> dict:
         raise Refused("--scope repo needs to run inside a git repository")
     work = a.work or _ask("2. What kind of work?", "mixed", tuple(WORK), interactive)
     preset = a.preset or _ask("3. Start from which profile?", "recommended", ("recommended", "2x", "empty"), interactive)
-    strict = a.strictness or _ask("5. Strictness?", "standard", ("minimal", "standard", "strict"), interactive)
+    strict = a.strictness or _ask("4. Strictness?", "standard", ("minimal", "standard", "strict"), interactive)
     prof, notes = build_profile(root, work, strict, preset, found, mcps)
     if interactive:
         for role in sk.ROLES:
             for it in list(prof["roles"][role]["skills"]):
-                ans = _ask(f"4. Keep {it['id']} on the {role}? (yes / no / required)", "yes", ("yes", "no", "required"))
+                ans = _ask(f"5. Keep {it['id']} on the {role}? (yes / no / required)", "yes", ("yes", "no", "required"))
                 if ans == "no":
                     prof["roles"][role]["skills"].remove(it)
                     notes.append(f"removed {it['id']} from the {role} (your choice)")
@@ -130,6 +130,16 @@ def cmd_init(a, root: Path | None) -> dict:
         if not interactive or _ask(f"{target} exists. Replace it (a .bak copy is kept)?", "no", ("yes", "no")) != "yes":
             raise Refused(f"{target} exists; re-run with --yes to replace it (a .bak copy is kept)")
     if target.exists():
+        # Prevents: re-running the installer to update dropping what the interview never asks about.
+        try:
+            old = sk.read_profile(target) or {}
+        except Refused:  # a broken profile is being replaced; the .bak keeps it
+            old = {}
+        if old.get("library"):
+            prof["library"] = old["library"]
+        for role, r in old.get("roles", {}).items():
+            if r.get("model"):
+                prof["roles"].setdefault(role, {}).setdefault("model", r["model"])
         shutil.copy2(target, target.with_name(target.name + ".bak"))
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(dumps(prof))
@@ -180,7 +190,7 @@ def doctor(root: Path | None, layout: str = "user", target: Path | None = None) 
 
 
 def skills_list(root: Path | None) -> dict:
-    snap, problems = sk.snapshot(root, "") if root else ({"roles": {}}, [])
+    snap, problems = sk.snapshot(root, "")
     out = {role: [{"id": s["id"], "required": s["required"], "path": s.get("path"), "from": s.get("origin")}
                   for s in items] for role, items in snap["roles"].items()}
     return {"roles": out, "conditional": {r: [{k: v for k, v in c.items() if k != "skills"} |

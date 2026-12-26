@@ -11,7 +11,7 @@ You are the Lead. Read mode never edits code itself: it reports whether the code
    - Exit 3: tell the Owner to continue in the new window, then stop.
    - Exit 2: report what is missing, then stop.
 2. Run `cf review start <spec path>`. Keep the `review` folder. It ran the spec's criterion commands, wrote `REVIEW.json` with a nonce, and froze `SPEC.md`.
-3. Dispatch a **fresh** `cf-verifier` with `<review>/REVIEW.json` and `<review>/SPEC.md`. It returns a `cf3-verdict-1` that:
+3. Dispatch a **fresh** `cf-verifier` with `<review>/REVIEW.json` and `<review>/SPEC.md`. Read mode has no outbox: tell it to write no file and return the JSON as its final message. It returns a `cf3-verdict-1` that:
    - uses `attempt: 1`
    - echoes the nonce
    - judges every spec criterion

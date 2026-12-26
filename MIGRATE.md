@@ -6,7 +6,7 @@
 Read https://raw.githubusercontent.com/luvhscupid/CouncilFlow/main/MIGRATE.md and move me to Cupid.js.
 ```
 
-Moving is optional. CouncilFlow keeps working as it is, but it gets no new features or fixes. To stay and stop the reminder, tell your agent "keep CouncilFlow".
+Moving is optional. CouncilFlow keeps working and may get fixes, but no new features. To stay and stop the reminder, tell your agent "keep CouncilFlow".
 
 ---
 

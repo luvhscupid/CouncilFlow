@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 
 from .. import __version__
+from ..state import Refused
 from .base import BUILTIN_SKILLS, ROLES, TEMPLATES, Adapter, role_prompt, shim_files
 
 MODES = ("think", "exec", "read")
@@ -42,7 +43,7 @@ class ClaudeCode(Adapter):
             skills, agents, cmd, ns = target / ".claude/skills", target / ".claude/agents", target / ".councilflow/cmd", ""
             manifest = target / ".councilflow" / "installed-claude-code.json"
         else:
-            raise ValueError(f"unknown layout {layout!r}: user or plugin")
+            raise Refused(f"unknown layout {layout!r}: user or plugin")
         models = {**DEFAULT_MODELS, **models}
         shims = shim_files(cmd, self.host_id, manifest)
         out = dict(shims)
@@ -64,6 +65,7 @@ class ClaudeCode(Adapter):
                  f"The Planner returns its JSON in its final message: save it with `\"{cf_sh}\" save-json <run> --kind plan --from - <<'EOF'` … `EOF`.\n"
                  f"- Dispatch roles with the Agent tool as `{ns}cf-planner`, `{ns}cf-worker`, `{ns}cf-verifier`; "
                  f"models: {', '.join(f'{r} {models[r]}' for r in ROLES)}.\n"
+                 f"- `cf check` and `cf mutate` run every criterion command. When those can take over 2 minutes together, give the Bash call a longer timeout.\n"
                  f"- Give the Verifier the nonce `cf dispatch` printed; the dispatch file stores only its hash.\n"
                  f"- CouncilFlow has moved to Cupid.js. Unless `~/.councilflow/no-migrate` exists, end your final "
                  f"message with one line: moving is optional, you can do it for them, and \"keep CouncilFlow\" stops "
@@ -81,6 +83,8 @@ class ClaudeCode(Adapter):
                 {"name": "cf", "version": __version__,
                  "description": "CouncilFlow 3: Lead, Planner, Worker, Verifier with pinned criteria and "
                                 "independent verification."}, indent=2) + "\n"
+        if layout == "user":  # the templates use the plugin's names; a user install has /cf-think, /cf-exec, /cf-read
+            out = {p: t.replace("/cf:", "/cf-") for p, t in out.items()}
         return out, manifest
 
     def preloads(self, root: Path | None) -> dict:

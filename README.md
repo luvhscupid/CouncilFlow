@@ -2,7 +2,7 @@
 
 > [!IMPORTANT]
 > **CouncilFlow is migrating to [Cupid.js](https://github.com/luvhscupid/cupid.js).**
-> This is CouncilFlow's final update. New work now happens in Cupid.js, a Claude Code plugin
+> New work now happens in Cupid.js, a Claude Code plugin
 > with the same core idea: separate roles, and nothing counts as done without evidence.
 >
 > Moving is optional, and your agent can do it for you. Paste this in Claude Code:
@@ -11,7 +11,7 @@
 > Read https://raw.githubusercontent.com/luvhscupid/CouncilFlow/main/MIGRATE.md and move me to Cupid.js.
 > ```
 >
-> Staying? CouncilFlow keeps working as it is, without new features or fixes. Tell your agent
+> Staying? CouncilFlow keeps working and may get fixes, but no new features. Tell your agent
 > "keep CouncilFlow" and it stops reminding you. The steps are in [MIGRATE.md](MIGRATE.md).
 
 AI coding agents tend to grade their own work. CouncilFlow is an installable **agent
@@ -47,14 +47,21 @@ Lead; the trust boundaries are in the contract.
 
 ### Install (Claude Code)
 
-From a release: download `councilflow-<version>.zip` and its `.sha256` from GitHub Releases,
-extract them to a folder you will keep, then run this inside your repository:
+You need git and Python 3.11 or newer. Clone this repository into a folder you will keep (the installed command runs
+from it), then run the installer inside your own project (`python3` on macOS and Linux, `python` on Windows):
 
 ```sh
-python <folder>/install.py      # interview: skills per role, strictness, host files
+git clone https://github.com/luvhscupid/CouncilFlow.git ~/councilflow
+cd <your project>
+python3 ~/councilflow/src/install.py      # interview: skills per role, strictness, host files
 ```
 
-From this checkout: `python src/install.py`. Then ask Claude Code `/councilflow <task>`.
+Start a new Claude Code session and ask `/councilflow <task>`. To plan first, use `/cf-think`, then `/cf-exec <spec>`;
+`/cf-read <spec>` only reviews. To update, run `git pull` in the folder, then
+`~/.councilflow/cmd/cf adapter install --host claude-code`.
+
+The `councilflow-3.0.0.zip` on GitHub Releases is older than this page: it has none of the `/cf-*` commands or later fixes.
+
 The installer puts the `cf` command in `~/.councilflow/cmd/`. Run `~/.councilflow/cmd/cf doctor` to check the
 install and `~/.councilflow/cmd/cf skills list` to see what each role gets.
 
