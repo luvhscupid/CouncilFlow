@@ -2,7 +2,7 @@
 
 > [!IMPORTANT]
 > **CouncilFlow is migrating to [Cupid.js](https://github.com/luvhscupid/cupid.js).**
-> This is CouncilFlow's final update. New work now happens in Cupid.js, a Claude Code plugin
+> New work now happens in Cupid.js, a Claude Code plugin
 > with the same core idea: separate roles, and nothing counts as done without evidence.
 >
 > Moving is optional, and your agent can do it for you. Paste this in Claude Code:
@@ -11,7 +11,7 @@
 > Read https://raw.githubusercontent.com/luvhscupid/CouncilFlow/main/MIGRATE.md and move me to Cupid.js.
 > ```
 >
-> Staying? CouncilFlow keeps working as it is, without new features or fixes. Tell your agent
+> Staying? CouncilFlow keeps working and may get fixes, but no new features. Tell your agent
 > "keep CouncilFlow" and it stops reminding you. The steps are in [MIGRATE.md](MIGRATE.md).
 
 AI coding agents tend to grade their own work. CouncilFlow is an installable **agent
