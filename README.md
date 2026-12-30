@@ -1,18 +1,9 @@
 # CouncilFlow
 
-> [!IMPORTANT]
-> **CouncilFlow is migrating to [Cupid.js](https://github.com/luvhscupid/cupid.js).**
-> New work now happens in Cupid.js, a Claude Code plugin
-> with the same core idea: separate roles, and nothing counts as done without evidence.
->
-> Moving is optional, and your agent can do it for you. Paste this in Claude Code:
->
-> ```
-> Read https://raw.githubusercontent.com/luvhscupid/CouncilFlow/main/MIGRATE.md and move me to Cupid.js.
-> ```
->
-> Staying? CouncilFlow keeps working and may get fixes, but no new features. Tell your agent
-> "keep CouncilFlow" and it stops reminding you. The steps are in [MIGRATE.md](MIGRATE.md).
+> [!NOTE]
+> **CouncilFlow has a planned successor, [Cupid.js](https://github.com/luvhscupid/cupid.js), but moving is paused.**
+> Cupid.js isn't ready for other people yet, so you can't install it right now. CouncilFlow keeps working and may get
+> fixes, but no new features. When the move opens, [MIGRATE.md](MIGRATE.md) will have the steps.
 
 AI coding agents tend to grade their own work. CouncilFlow is an installable **agent
 workflow skill** that stops that: every change goes through separate roles, and a change
@@ -47,7 +38,8 @@ Lead; the trust boundaries are in the contract.
 
 ### Install (Claude Code)
 
-You need git and Python 3.11 or newer. Clone this repository into a folder you will keep (the installed command runs
+You need git and Python 3.11 or newer. Your project must be a git repository without submodules, because CouncilFlow
+uses git to tell your changes from the Worker's. Clone this repository into a folder you will keep (the installed command runs
 from it), then run the installer inside your own project (`python3` on macOS and Linux, `python` on Windows):
 
 ```sh
@@ -60,10 +52,24 @@ Start a new Claude Code session and ask `/councilflow <task>`. To plan first, us
 `/cf-read <spec>` only reviews. To update, run `git pull` in the folder, then
 `~/.councilflow/cmd/cf adapter install --host claude-code`.
 
+Running the installer again keeps your profile; `--preset` or `--work` rebuilds its skill lists. "This repo only" covers
+the skills profile. The role prompts and models live in one shared folder, so they are the same in every repository.
+
 The `councilflow-3.0.0.zip` on GitHub Releases is older than this page: it has none of the `/cf-*` commands or later fixes.
 
 The installer puts the `cf` command in `~/.councilflow/cmd/`. Run `~/.councilflow/cmd/cf doctor` to check the
 install and `~/.councilflow/cmd/cf skills list` to see what each role gets.
+
+## While a run is open
+
+- **Don't commit or switch branch until the run ends.** `cf` compares everything with the commit the run started from. If
+  it happens anyway, `cf` prints the way back.
+- **You can keep working in the same folder**, but a file you change outside the packet blocks `verified` until it is
+  sorted out, because `cf` can't know whose it is.
+- **Undoing a run** (`--reset`) puts back only the files its packets list. It copies them into the run folder first and
+  leaves every other file alone.
+- **A one-line fix** isn't worth it: a full run takes two agents and about 17 `cf` calls. Use CouncilFlow where a wrong
+  "done" would cost you more than that.
 
 ## Start here
 
