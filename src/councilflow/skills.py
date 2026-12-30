@@ -236,6 +236,13 @@ def discover(root: Path | None) -> dict[str, list[dict]]:
     return found
 
 
+def prefer_library(found: dict[str, list[dict]], profile: dict) -> dict[str, list[dict]]:
+    """The same map with the adapted copy first for every skill in the profile's library."""
+    # Prevents: a role being sent to the original skill, with the sections the adaptation dropped still in it.
+    lib = set(profile.get("library", []))
+    return {sid: sorted(locs, key=lambda x: x["source"] != "library") if sid in lib else locs for sid, locs in found.items()}
+
+
 def configured_mcps(root: Path | None) -> set[str]:
     """Names of MCP servers configured for Claude Code (user, project, repo .mcp.json, plugins). Local files only."""
     names, h = set(), home()
@@ -374,7 +381,7 @@ def snapshot(root: Path, task: str, strict_pins: bool = False, spec_skills: list
     """(skills snapshot for cf/SKILLS-SNAPSHOT.json, problems that must pause the run). Frozen for the whole run.
     `spec_skills`: library skills the Planner put in the spec (the contract); they become required Worker skills."""
     profile, origins, used = load_profile(root)
-    found, mcps = discover(root), configured_mcps(root)
+    found, mcps = prefer_library(discover(root), profile), configured_mcps(root)
     unknown = [x for x in spec_skills if x not in found]
     if unknown:
         raise Refused(f"the spec names skills that are not installed: {', '.join(unknown)} (see `cf skills list`)")

@@ -22,7 +22,7 @@ from .adapters import ADAPTERS
 from .execcmd import RAN_WITH, run_criteria
 from .gates import BASELINE, HOST, SKILLS, SNAPSHOT, START_FILES, art, need
 from .recovery import reset_to_start, tree_state_id
-from .snapshot import changes_since_start, keep_out_of_commits, refuse_reason, repo_root, take
+from .snapshot import changes_since_start, index_head_problems, keep_out_of_commits, nested_repo, refuse_reason, repo_root, take
 from .state import (EnvProblem, Paused, Refused, Tampered, canon, cf_since, dumps, events, load, now, read_ledger,
                     recover, run_lock, sha, transact, verify)
 
@@ -91,6 +91,14 @@ def _write_derived(p: Path, text: str) -> None:
 
 
 def next_action(run: dict) -> str:
+    text = _next_action(run)
+    if run["state"] == "PLANNING" and run.get("carry_over"):
+        text += (f". The packet's writes must include what an earlier attempt changed: {', '.join(run['carry_over'])[:300]} (or have it "
+                 "undone first)")
+    return text
+
+
+def _next_action(run: dict) -> str:
     if run["status"] == "VERIFIED" and run["state"] == "VERIFIED":
         return ("FINALIZE (report-only, never edit code): re-index the project, run the architecture review into a file, "
                 "then `cf finalize <run> --review <file> [--backlog <file>] --reindexed done|unavailable`; "
@@ -101,12 +109,27 @@ def next_action(run: dict) -> str:
         return "none: the run is closed"
     if run["status"] == "PAUSED":
         p = run["pause"]
-        extra = (" (skipping this required item needs --override)" if p.get("required") else "") + \
+        worker = (p.get("interrupted") or {}).get("role") == "worker"
+        extra = (" (the tries have run out: one more needs --extra-attempt)"
+                 if worker and gates.slice_attempt(run) >= run["max_attempts"] else "") + \
+                (f" (say with --side-effects done|not-done|unknown what happened to {', '.join(p['side_effects'])[:100]})"
+                 if p.get("side_effects") else "") + \
+                (" (skipping this required item needs --override)" if p.get("required") else "") + \
                 (f" (the Worker was interrupted: {RESET})"
-                 if (p.get("interrupted") or {}).get("role") == "worker" and not run.get("active_slice") else "")
+                 if worker and not run.get("active_slice") else "")
         return (f"tell the Owner once what failed ({p['reason'][:200]})" +
                 (f" and the proposed fix ({p['offer'][:150]})" if p.get("offer") else "") +
-                "; wait for their choice; then `cf resume <run> --decision retry|skip|abort`" + extra)
+                f"; wait for their choice; then `cf resume <run> --decision retry|{'skip|' if p.get('item') else ''}abort`" + extra)
+    if run["state"] == "FAILED" and run.get("passes_anyway"):
+        ids = ", ".join(run["passes_anyway"])[:80]
+        return (f"Don't retry: the Verifier found that the command for {ids} also passes without the change, so no attempt can end "
+                "verified. The criterion is the problem, and the code may be right. Tell the Owner. For a verified result: `cf end <run> "
+                "--outcome abandoned --reset` (puts the packets' files back, keeps a copy), then a new run that joins the commands in one "
+                "criterion: `<new test> && <old tests>`. To keep the code unverified: `cf end <run> --outcome escalated`")
+    if run["state"] == "CHECK" and run.get("worker_note"):
+        return run["worker_note"]
+    if run["state"] == "DISPATCH_VERIFIER" and run.get("history"):
+        return "the check found: HEAD or the staged files moved during the run" + run["history"]
     if run["state"] == "FAILED" and gates.slice_attempt(run) >= run["max_attempts"]:
         return ("attempt limit reached: run `cf end <run> --outcome escalated`. The Worker's edits stay in the files" +
                 ("" if run.get("active_slice") else f"; to undo them, {RESET}"))
@@ -132,7 +155,8 @@ def next_action(run: dict) -> str:
         return too_many_verifiers(run)
     if run["state"] == "DISPATCH_VERIFIER" and run.get("scope"):
         text = (f"the check found scope problems, listed in cf/CHECK-{run['attempt']}.json; they block `verified`. Have what "
-                "does not belong undone, then run `cf check <run>` again")
+                "a role left behind undone, then run `cf check <run>` again; if you don't know where a file came from, ask the Owner, "
+                "since it may be theirs")
         if run["scope"] == "outside" and not sl:  # only an unsliced run can take a packet with more writes
             first = "`cf mutate <run>`, then " if run["settings"]["mutation_probe"] and not run.get("mutated") else ""
             text += (f". If the file belongs to the change, run {first}`cf dispatch <run>`; after the verdict, `cf retry <run>` "
@@ -147,8 +171,21 @@ def next_action(run: dict) -> str:
     if run["state"] == "VERIFYING":
         return (f"dispatch a fresh Verifier with the nonce printed by cf dispatch (shown once) and the outbox path "
                 f"<run>/outbox/verdict-{n}.json; then run cf save-json <run> --kind verdict (no --from). If files "
-                f"changed since the dispatch, run cf check <run> to re-measure and dispatch again")
+                f"changed since the dispatch, run cf check <run> to re-measure and dispatch again. If the nonce is lost, `cf check <run>` and then "
+                f"`cf dispatch <run>` give a new one")
     return NEXT[run["state"]]
+
+
+def worker_note(report: dict) -> str | None:
+    """What the Worker said that the Lead must act on before it pays a Verifier."""
+    b = report.get("blocker")
+    if b:
+        return (f"the Worker stopped ({b['kind']}): {b['detail'][:300]}. Tell the Owner and settle it before the check: `cf pause <run> "
+                "--reason ...` for a missing tool, `cf end <run> --outcome escalated` for wrong criteria; `cf check <run>` only if the "
+                "work is done anyway")
+    warn = next((i for i in report.get("issues", []) if i.get("kind") == "spec"), None)
+    return (f"the Worker warns about the criteria: {warn['what'][:200]} ({warn['why'][:200]}). If that means a command can't prove the "
+            "change, tell the Owner now; otherwise run `cf check <run>`") if warn else None
 
 
 def outbox_path(d: Path, kind: str, n: int) -> Path:
@@ -260,6 +297,7 @@ def cmd_start(a) -> dict:
             continue
     if sp:
         crit = specmod.script_criteria(sp, d / "checks")
+    warnings = artifacts.pipe_warnings(crit) + open_runs(root, d.name)
     base = {"schema": "cf3-baseline-1", "run_id": d.name, "criteria": crit, "max_attempts": a.max_attempts,
             "profile": preset, "sha256": sha(canon({"criteria": crit, "max_attempts": a.max_attempts}))}
     run = {"schema": "cf3-run-1", "run_id": d.name, "task": a.task, "status": "RUNNING", "state": "PLANNING",
@@ -298,7 +336,23 @@ def cmd_start(a) -> dict:
             "lead_mcps": [t["id"] for t in snap_skills["tools"] if t.get("role") == "lead" and t["kind"] == "mcp"],
             **({"spec": "planner/SPEC.md", "workdir": sp["workdir"] or "."} if sp else {}),
             **({"expansion": {k: len(v) for k, v in exp.items()}} if exp else {}),
+            **({"warnings": warnings} if warnings else {}),
+            "tell_owner": "please don't commit, stage or switch branch in this repository until the run ends",
             **cache.pointer(root), "next_action": next_action(run), "_exit": 3 if run["status"] == "PAUSED" else 0}
+
+
+def open_runs(root: Path, but: str) -> list[str]:
+    # Prevents: a second run built on the half-finished edits of a forgotten first one.
+    out = []
+    for p in sorted((root / RUNS).glob("*/run.json")):
+        try:
+            r = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if p.parent.name != but and isinstance(r, dict) and r.get("status") in ("RUNNING", "PAUSED"):
+            out.append(f"run {p.parent.name} is still open ({r.get('state')}); edits it left in the files now count as the Owner's own. Tell "
+                       f"the Owner; to go back to it: `cf next {p.parent.name[:3]}`; to give it up: `cf end {p.parent.name[:3]} --outcome abandoned`")
+    return out[:3]
 
 
 # ---- preflight, pause, resume (02-architecture §4) ----------------------------------------------------------------
@@ -313,7 +367,7 @@ def preflight_findings(skills: dict) -> tuple[list[dict], list[dict]]:
             continue
         seen.add(it["id"])
         if it["kind"] == "skill":
-            ok, why = bool(it.get("path")) and Path(it["path"]).is_file(), f"skill file missing: {it.get('path')}"
+            ok, why = bool(it.get("path")) and Path(it["path"]).is_file(), f"skill {it['id']} missing" + (f": {it['path']}" if it.get("path") else " (not installed)")
         elif it["kind"] == "tool":
             ok, why = shutil.which(it.get("cli") or it["id"]) is not None, f"CLI not on PATH: {it.get('cli') or it['id']}"
         else:
@@ -369,6 +423,9 @@ def apply_preflight(run: dict, required: list[dict], optional: list[dict]) -> di
 def cmd_preflight(a) -> dict:
     if not a.run:
         root = repo_root(Path.cwd())
+        why = refuse_reason(root)
+        if why:  # say it before the Owner has spent time on criteria
+            raise EnvProblem(why)
         snap, problems = sk.snapshot(root, "")
         required, optional = preflight_findings(snap)
         required = [{"item": "profile", "kind": "profile", "why": w} for w in problems] + required
@@ -393,9 +450,31 @@ def cmd_pause(a) -> dict:
             need(run["state"] == st, f"--interrupted {a.interrupted} needs the run in {st}; it is in {run['state']}")
             intr = {"role": a.interrupted, "attempt": run["attempt"],
                     "tree_state_id": tree_state_id(gates.root_of(d), load(d / SNAPSHOT))}
-        run = commit(d, "pause", f"paused: {a.reason[:120]}" + (f" ({a.interrupted} interrupted)" if intr else ""),
-                     paused(run, a.reason, a.item, a.offer, item_required(load(d / SKILLS), a.item), intr))
+        held = paused(run, a.reason, a.item, a.offer, item_required(load(d / SKILLS), a.item), intr)
+        if a.interrupted == "worker":
+            held["pause"]["side_effects"] = risky_steps(load(d / art("packet", run["attempt"])))
+        run = commit(d, "pause", f"paused: {a.reason[:120]}" + (f" ({a.interrupted} interrupted)" if intr else ""), held)
         return {"status": run["status"], "pause": run["pause"], "next_action": next_action(run)}
+
+
+def risky_steps(packet: dict) -> list[str]:
+    return [s["id"] for s in packet.get("steps", []) if s.get("side_effect")]
+
+
+def recheck(d: Path, run: dict, root: Path) -> dict:
+    """Before a retry: refuse while a required item is still missing. Returns the skills snapshot to store when a run that
+    was stopped by preflight, before any packet, now finds what was missing (its frozen one has no path for it)."""
+    skills, problems, fresh = load(d / SKILLS), [], False
+    if run["pause"]["reason"].startswith("preflight") and not list((d / "lead").glob("PACKET-*.json")):
+        sp = specmod.parse((d / run["spec"]).read_text(encoding="utf-8-sig")) if run.get("spec") else {}
+        skills, problems = sk.snapshot(root, run["task"], run["settings"]["strict_pins"], sp.get("skills", []))
+        fresh = True
+    waived = {o["item"] for o in run["overrides"]}
+    left = problems + [r["why"] for r in preflight_findings(skills)[0] if r["item"] not in waived]
+    # Prevents: a required tool disappearing because someone answered "retry" without installing it.
+    need(not left, f"still missing, so the run stays paused: {'; '.join(left)}. Install it and retry, or let the Owner waive it: "
+                   "`cf resume <run> --decision skip --override`")
+    return {SKILLS: dumps(skills)} if fresh else {}
 
 
 def cmd_resume(a) -> dict:
@@ -434,12 +513,12 @@ def cmd_resume(a) -> dict:
             else:
                 gaps.append({"item": p["item"], "why": p["reason"], "attempt": n})
                 notes.append(f"{p['item']} skipped, recorded as a gap")
-        files, max_a = {}, run["max_attempts"] + (1 if a.extra_attempt else 0)
+        files, max_a = recheck(d, run, root) if dec == "retry" else {}, run["max_attempts"] + (1 if a.extra_attempt else 0)
         if a.extra_attempt:
             notes.append(f"attempt limit raised to {max_a} by the Owner")
         if intr.get("role") == "worker":
             packet = load(d / art("packet", n))
-            risky = [s["id"] for s in packet.get("steps", []) if s.get("side_effect")]
+            risky = risky_steps(packet)
             if risky:
                 # Prevents: retrying a deploy, migration or email that may already have happened (invariant 9).
                 need(a.side_effects, f"attempt {n} was interrupted with side-effecting steps ({', '.join(risky)}); "
@@ -461,7 +540,7 @@ def cmd_resume(a) -> dict:
             notes.append(f"attempt {n} closed as interrupted; attempt {n + 1} opens with a fresh Worker"
                          + (f"; reset {len(done['restored'])} paths to start" if done else ""))
             run = dict(run, attempts=run["attempts"] + [{"n": n, "result": "interrupted"}], attempt=n + 1,
-                       state="PLANNING", partial_state=partial)
+                       state="PLANNING", partial_state=partial, carry_over=carry_over(d, run))
         else:
             need(not a.reset, "--reset applies only when a Worker was interrupted (or use `cf retry --reset`)")
             state = p["state_before"]
@@ -481,6 +560,15 @@ def cmd_resume(a) -> dict:
         if broke:
             out["lock_broken"] = broke
         return out
+
+
+def carry_over(d: Path, run: dict) -> list[str]:
+    """Files earlier attempts of this slice were allowed to change and that still differ from the start (or, in a sliced
+    run, from the end of the slice before)."""
+    writes = {w for k in range(run.get("slice_base", 1), run["attempt"] + 1) if (d / art("packet", k)).is_file()
+              for w in load(d / art("packet", k))["writes"]}
+    now_, frozen = gates.changed_hashes(d), run.get("slice_frozen") or {}
+    return sorted(w for w in writes if w in now_ and (w not in frozen or now_[w] != frozen[w]))
 
 
 def host_descriptor() -> dict:
@@ -509,6 +597,21 @@ def cmd_packet(a) -> dict:
             # Prevents: /cf:exec working outside the directory the Owner chose in /cf:think.
             out = [w for w in p["writes"] if not specmod.inside(wd, w)]
             need(not out, f"packet writes outside the spec workdir {wd or '.'}: {', '.join(out)}")
+        root = gates.root_of(d)
+        # Prevents: a finished, verified change whose files never reach a commit.
+        hidden = [] if any(w.split("/")[-1] == ".gitignore" for w in p["writes"]) else gates.ignored_writes(root, p)
+        need(not hidden, f"git ignores {', '.join(hidden)}, so no check could see the change and no commit would carry it. Ask the Owner: "
+                         "change .gitignore (or `git add -f` the file) before a new run, or leave the file out")
+        inner = [w for w in p["writes"] if nested_repo(root, w)]
+        need(not inner, f"{', '.join(inner)} is in its own git repository ({nested_repo(root, inner[0]) if inner else ''}), which this one "
+                        "never commits. Start a run inside that repository instead")
+        lost = [f for f in carry_over(d, run) if f not in p["writes"]]
+        # Prevents: the check calling an earlier attempt's good work out of scope after a Worker was paid.
+        need(not lost, f"an earlier attempt changed {', '.join(lost)} and the packet doesn't list it: add it to writes, or have it undone")
+        # Prevents: paying a Worker for a run that can no longer end verified.
+        moved = index_head_problems(root, load(d / SNAPSHOT))
+        need(not moved, "; ".join(moved) + (gates.history_way_out(d, "`cf packet` again") if run["attempts"] else
+             "; nothing was built yet, so start a new run: `cf end <run> --outcome abandoned`, then `cf start`"))
         snap = load(d / SKILLS)
         cats, chosen = sk.resolve_packet(snap, run["task"], p["writes"], [dict(c, source=c.get("source", "lead"))
                                                                            for c in p.get("categories", [])])
@@ -531,12 +634,12 @@ def cmd_packet(a) -> dict:
             p["slice"] = {"slice_id": sl["slice_id"], "goal": sl["goal"], "criteria": sl["criteria"]}
         first = n == run.get("slice_base", 1)  # a passed earlier slice's verdict is not a prior failure
         failed = {"n": n - 1, "result": "FAIL"} in run["attempts"]
-        p.update(prior_failure=art("verdict", n - 1) if not first and failed else None,
+        p.update(prior_failure=(run.get("refused_verdict") or art("verdict", n - 1)) if not first and failed else None,
                  partial_state=ps if ps and ps["attempt"] == n else None, categories=cats,
                  required_skills=sk.bound(chosen["worker"]), verifier_skills=sk.bound(chosen["verifier"]),
                  implementations={r: {k: v for k, v in i.items() if k in ("id", "trust", "template_sha256")}
                                   for r, i in snap.get("implementations", {}).items()})
-        run = commit(d, "packet", f"packet frozen for attempt {n}", dict(run, state="DISPATCH_WORKER"),
+        run = commit(d, "packet", f"packet frozen for attempt {n}", dict(run, state="DISPATCH_WORKER", carry_over=None),
                      {art("packet", n): dumps(p)})
         return {"packet": str(d / art("packet", n)), "outbox": outbox(d, "report", n), "state": run["state"],
                 **cache.pointer(gates.root_of(d)), "next_action": next_action(run)}
@@ -562,7 +665,9 @@ def cmd_save_json(a) -> dict:
                 state = "PASSED" if obj["outcome"] == "PASS" else "FAILED"
                 attempts = run["attempts"] + [{"n": n, "result": obj["outcome"]}]
                 run = commit(d, "save-json", f"verdict {obj['outcome']} for attempt {n}",
-                             dict(run, state=state, attempts=attempts), {art("verdict", n): dumps(obj)})
+                             dict(run, state=state, attempts=attempts, refused_verdict=None,
+                                  passes_anyway=gates.passes_anyway(obj) if state == "FAILED" else None),
+                             {art("verdict", n): dumps(obj)})
             else:
                 running(run, {"report": "DISPATCH_WORKER", "plan": "PLANNING", "slices": "PLANNING"}[a.kind])
                 state, extra = ("CHECK" if a.kind == "report" else run["state"]), {}
@@ -574,15 +679,22 @@ def cmd_save_json(a) -> dict:
                              "slice_base": 1, "slice_frozen": {}}
                 if a.kind in ("plan", "slices"):
                     extra["planned"] = True
+                if a.kind == "report":
+                    extra["worker_note"] = worker_note(obj)
                 run = commit(d, "save-json", f"{a.kind} accepted for attempt {n}", dict(run, state=state, **extra),
                              {art(a.kind, n): dumps(obj)})
         except Refused as exc:
             if raw and run["status"] == "RUNNING":  # invalid role output is kept as audit evidence, never as gate input
                 name = f"rejected/{a.kind.upper()}-{n}-{uuid.uuid4().hex[:8]}.json"
+                if isinstance(exc, gates.Judged):
+                    # Prevents: the refusal teaching the next Verifier which word to change. The judgement stands.
+                    run = dict(run, state="FAILED", attempts=run["attempts"] + [{"n": n, "result": "FAIL"}],
+                               passes_anyway=exc.passes_anyway or None, refused_verdict=name)
+                    exc = Refused(f"{exc}; that judgement stands, so attempt {n} counts as failed. Next: {next_action(run)}")
                 commit(d, "save-json", f"{a.kind} rejected for attempt {n}: {str(exc)[:120]}", run, {name: raw})
                 if not a.from_:
                     outbox_path(d, a.kind, n).unlink(missing_ok=True)
-            raise
+            raise exc
         if a.kind in artifacts.NOTED:  # after the commit: a cache write can never block or undo a gate
             cache.record(gates.root_of(d), {"plan": "planner", "report": "worker", "verdict": "verifier"}[a.kind],
                          run["run_id"], obj["findings"])
@@ -632,7 +744,8 @@ def cmd_check(a) -> dict:
                      + (f", scope problems: {len(sc['problems'])}" if sc["problems"] else ""),
                      dict(run, state="DISPATCH_VERIFIER", mutated=False, scope=kind, written=written,
                           scope_other=bool(set(sc["outside"]) - {f for k in ("exclude", "restart", "command")
-                                                                 for f in (written or {}).get(k, [])}), written_seen=sorted(seen), still_moving=bool(still)), {art("check", n): dumps(check), **kept})
+                                                                 for f in (written or {}).get(k, [])}), written_seen=sorted(seen), still_moving=bool(still),
+                          history=gates.history_way_out(d, "`cf check <run>`") if gates.history_problems(sc["problems"]) else None), {art("check", n): dumps(check), **kept})
         why = [{"id": r["id"], "exit_code": r["exit_code"], "timed_out": r["timed_out"], "output_tail": r["output_tail"][-300:]}
                for r in results if r["id"] in failed]
         return {"check": art("check", n), "failed": failed, **({"failures": why, "ran_with": RAN_WITH} if why else {}),
@@ -690,12 +803,13 @@ def cmd_dispatch(a) -> dict:
         need(not run["settings"]["mutation_probe"] or (d / art("mutation", n)).is_file(),
              "mutation_probe is on: run `cf mutate <run>` before dispatching the Verifier")
         nonce = uuid.uuid4().hex
-        disp = {"schema": "cf3-dispatch-1", "nonce_sha256": sha(nonce.encode("utf-8")), "attempt": n,
+        sl, judge = gates.active_slice(run), [c["id"] for c in gates.criteria_view(run, load(d / BASELINE))["criteria"]]
+        disp = {"schema": "cf3-dispatch-1", "judge": judge, "slice": sl["slice_id"] if sl else None, "nonce_sha256": sha(nonce.encode("utf-8")), "attempt": n,
                 "file_hashes": gates.tree_hashes(d, packet), "criteria_sha256": load(d / BASELINE)["sha256"],
                 "created_at": datetime.now().astimezone().isoformat(timespec="seconds")}
         run = commit(d, "dispatch", f"Verifier dispatched for attempt {n}", dict(run, state="VERIFYING"),
                      {art("dispatch", n): dumps(disp)})
-        return {"dispatch": art("dispatch", n), "nonce": nonce, "outbox": outbox(d, "verdict", n),
+        return {"dispatch": art("dispatch", n), "nonce": nonce, "judge": judge, "outbox": outbox(d, "verdict", n),
                 "state": run["state"], "verifier_skills": packet.get("verifier_skills", []),
                 "worker_required_skills": [s["id"] for s in packet.get("required_skills", []) if s.get("required")],
                 "skill_verification": run["settings"]["skill_verification"], "next_action": next_action(run)}
@@ -708,7 +822,7 @@ def cmd_advance(a) -> dict:
         sl = gates.active_slice(run)
         need(sl and sl["slice_id"] != "integration", "only a sliced run with a passed slice (not integration) advances")
         errs = gates.completion(d, run, gates.criteria_view(run, load(d / BASELINE)))
-        need(not errs, f"refusing to close slice {sl['slice_id']}: " + "; ".join(errs) + _way_out(run))
+        need(not errs, f"refusing to close slice {sl['slice_id']}: " + "; ".join(errs) + _way_out(d, run, errs))
         n = run["attempt"]
         run = dict(run, state="PLANNING", attempt=n + 1, slice_base=n + 1, active_slice=run["active_slice"] + 1,
                    slice_frozen=gates.changed_hashes(d), partial_state=None, mutated=False,
@@ -719,9 +833,13 @@ def cmd_advance(a) -> dict:
                 "next_action": next_action(run)}
 
 
-def _way_out(run: dict) -> str:
+def _way_out(d: Path, run: dict, errs: list[str]) -> str:
     if run["state"] != "PASSED":
         return ""
+    if gates.history_problems(errs):  # first: the other problems can only be judged once the history is back
+        sl = gates.active_slice(run)
+        return gates.history_way_out(d, "`cf advance <run>`" if sl and sl["slice_id"] != "integration" else
+                                     "`cf end <run> --outcome verified`")
     return ("; run `cf retry <run>` to fix this in a new attempt" if gates.slice_attempt(run) < run["max_attempts"] else
             "; the attempt limit is reached: `cf end <run> --outcome escalated`")
 
@@ -734,6 +852,7 @@ def cmd_retry(a) -> dict:
             # Prevents: a dead end when the Verifier passed a tree that `end --outcome verified` refuses.
             reasons = gates.completion(d, run, gates.criteria_view(run, load(d / BASELINE)))
             need(reasons, f"attempt {n} passed and nothing blocks it; next: {next_action(run)}")
+            need(not gates.history_problems(reasons), "; ".join(reasons) + _way_out(d, run, reasons))
         # Prevents: unbounded retries and spend (invariant 5).
         need(gates.slice_attempt(run) < run["max_attempts"],
              f"attempt limit {run['max_attempts']} reached; only `cf end --outcome escalated`")
@@ -742,8 +861,9 @@ def cmd_retry(a) -> dict:
         done = undo(d, gates.root_of(d)) if a.reset else None
         run = commit(d, "retry", f"attempt {n + 1} opened after " + (f"a PASS that cannot end: {reasons[0][:120]}" if reasons else "FAIL")
                      + (f"; reset {len(done['restored'])} paths to start" if done else ""),
-                     dict(run, state="PLANNING", attempt=n + 1, partial_state=None))
-        return {"attempt": run["attempt"], **({"reasons": reasons} if reasons else {"prior_failure": art("verdict", n)}), "state": run["state"],
+                     dict(run, state="PLANNING", attempt=n + 1, partial_state=None, passes_anyway=None,
+                          carry_over=carry_over(d, run)))
+        return {"attempt": run["attempt"], **({"reasons": reasons} if reasons else {"prior_failure": run.get("refused_verdict") or art("verdict", n)}), "state": run["state"],
                 "outbox": outbox(d, "report", n + 1), **({"reset": done} if done else {}),
                 "next_action": _after_reset(done, next_action(run))}
 
@@ -767,7 +887,7 @@ def cmd_end(a) -> dict:
         if a.outcome == "verified":
             errs = gates.completion(d, run, gates.criteria_view(run, load(d / BASELINE))) if run["state"] == "PASSED" else \
                 [f"the run is in {run['state']}; verified needs a PASS verdict for the current attempt"]
-            need(not errs, "refusing `end verified`: " + "; ".join(errs) + _way_out(run))
+            need(not errs, "refusing `end verified`: " + "; ".join(errs) + _way_out(d, run, errs))
             n = run["attempt"]
             packet, report, v = (load(d / art(k, n)) for k in ("packet", "report", "verdict"))
             gaps = gates.evidence_problems(d, run, packet, report, v)[1]
@@ -857,8 +977,8 @@ def cmd_stack(a) -> dict:
 def cmd_lessons(a) -> dict:
     d, run = _read_only(a.run)
     out = cache.write_lessons(gates.root_of(d), d, run)
-    out["next_action"] = ("show the Owner each lesson as a 'fix it?' proposal: write knowledge/formatting lessons to the "
-                          "findings cache yourself; ask before changing the profile, skills, criteria or technology")
+    out["next_action"] = ("show the Owner each lesson as a 'fix it?' proposal: write knowledge/formatting lessons to "
+                          "`.councilflow/cache/lead-notes.md` yourself, one line each; ask before changing the profile, skills, criteria or technology")
     return out
 
 
@@ -886,7 +1006,8 @@ def cmd_doctor(a) -> dict:
         root = repo_root(Path.cwd())
     except EnvProblem:
         root = None
-    out = installer.doctor(root, a.layout, Path(a.target) if a.target else None)
+    layout, target = installer.own_layout(a)
+    out = installer.doctor(root, layout, target)
     out["_exit"] = 0 if out["healthy"] else 2
     return out
 
@@ -1120,18 +1241,18 @@ def parser() -> argparse.ArgumentParser:
     it.add_argument("--host", action="append")
     it.add_argument("--scope", choices=("global", "repo"))
     it.add_argument("--work", choices=tuple(installer.WORK))
-    it.add_argument("--preset", choices=("recommended", "2x", "empty"))
+    it.add_argument("--preset", choices=("recommended", "2x", "empty"), help="rebuild the skill lists (default when a profile exists: keep it)")
     it.add_argument("--strictness", choices=("minimal", "standard", "strict"))
     it.add_argument("--non-interactive", action="store_true")
     it.add_argument("--yes", action="store_true")
     it.add_argument("--allow-conflicts", action="store_true")
-    it.add_argument("--layout", choices=("user", "plugin"), default="user")
+    it.add_argument("--layout", choices=("user", "plugin"))
     it.add_argument("--target", help="home folder (user layout) or plugin folder (plugin layout)")
     it.add_argument("--stack", action="store_true", help="require Headroom + Kompress and ponytail before every run")
     it.add_argument("--stack-launcher", help="launcher that starts the host through the stack (e.g. cfstack.cmd)")
     sub.add_parser("runs", help="read-only overview of every run in this repository")
     dc = sub.add_parser("doctor")
-    dc.add_argument("--layout", choices=("user", "plugin"), default="user")
+    dc.add_argument("--layout", choices=("user", "plugin"))
     dc.add_argument("--target")
     sk_ = sub.add_parser("skills")
     sk_.add_argument("action", choices=("list", "explain", "add", "library"))

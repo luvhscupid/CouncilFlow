@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 from . import artifacts, mutation
-from .snapshot import changes_since_start, git, index_head_problems
+from .snapshot import changes_since_start, git, head_state, index_head_problems, nested_repo
 from .state import Refused, file_sha, load, sha
 
 # Logical artifact names (05-spec) -> run-relative paths (12-owner-additions OD-2).
@@ -47,6 +47,15 @@ def planner_skip(baseline: dict, packet: dict, d: Path) -> None:
              "packet says planner: used but no plan was saved")
 
 
+def ignored_writes(root: Path, packet: dict) -> list[str]:
+    """Files the packet lists that git ignores and doesn't track: no check can see them and no commit carries them."""
+    out = []
+    for w in packet["writes"]:  # one call per path: git gives up on the whole list when one path is unusual
+        if git(root, "check-ignore", "-q", "--", w).returncode == 0:
+            out.append(w)
+    return out
+
+
 def scope(d: Path, packet: dict, frozen: dict | None = None) -> dict:
     """Changed paths since start vs the packet's writes, plus index/HEAD problems — from git and disk, not from a report.
 
@@ -62,6 +71,10 @@ def scope(d: Path, packet: dict, frozen: dict | None = None) -> dict:
     problems = [f"changed outside the declared writes: {', '.join(outside)}"] if outside else []
     problems += [f"declared write {w!r} resolves outside the repository" for w in sorted(writes)
                  if not (root / w).resolve().is_relative_to(root)]
+    # Prevents: a run ending verified on a file that a commit, and so a fresh clone, would not have.
+    problems += [f"the packet lists {w}, which is in its own git repository ({nested_repo(root, w)}), so this one never commits it"
+                 for w in sorted(writes) if nested_repo(root, w)]
+    problems += [f"the packet lists {w}, which git ignores, so nobody else would get it" for w in ignored_writes(root, packet)]
     problems += index_head_problems(root, snap)
     return {"changed": changed, "outside": outside, "problems": problems}
 
@@ -148,7 +161,10 @@ def _ref_exists(d: Path, root: Path, ref: str) -> bool:
     if (Path(d) / target).is_file() and ".." not in target.replace("\\", "/").split("/"):
         return True
     try:
-        return (root / artifacts.rel_path(target)).exists()
+        if (root / artifacts.rel_path(target)).exists():
+            return True
+        at_line = re.fullmatch(r"(.+?):\d+(?:[-:]\d+)?", target)  # calc.py:3, the way people and tools name a line
+        return bool(at_line) and (root / artifacts.rel_path(at_line.group(1))).is_file()
     except Refused:
         return False
 
@@ -183,6 +199,19 @@ def verdict(d: Path, run: dict, baseline: dict, v: dict) -> None:
     meaningfulness(d, run, baseline, v)
 
 
+class Judged(Refused):
+    """A PASS refused over the Verifier's own judgement of a command. `passes_anyway`: criteria it says need no change."""
+
+    def __init__(self, msg: str, passes_anyway: list[str]):
+        super().__init__(msg)
+        self.passes_anyway = passes_anyway
+
+
+def passes_anyway(v: dict) -> list[str]:
+    """Criteria whose command, by the Verifier's judgement, would also pass without the change."""
+    return [m["id"] for m in v["command_meaningfulness"] if m["would_fail_without_change"] == "no"]
+
+
 def meaningfulness(d: Path, run: dict, baseline: dict, v: dict) -> None:
     # Prevents: tautological criterion commands passing without proving anything (05-spec §3).
     command_ids = [c["id"] for c in baseline["criteria"] if c.get("command")]
@@ -194,10 +223,11 @@ def meaningfulness(d: Path, run: dict, baseline: dict, v: dict) -> None:
         missing = [r for r in m["evidence_refs"] if not _ref_exists(d, root, r)]
         need(not missing, f"{m['id']}: evidence_refs point at nothing: {', '.join(missing)}")
         if v["outcome"] == "PASS":
-            need(m["meaningful"] and m["would_fail_without_change"] != "no",
-                 f"{m['id']}: a PASS cannot rest on a command judged meaningless")
+            if not m["meaningful"] or m["would_fail_without_change"] == "no":
+                raise Judged(f"{m['id']}: a PASS cannot rest on a command the Verifier judged meaningless", passes_anyway(v))
             need(m["would_fail_without_change"] != "unclear" or run["settings"]["mutation_probe"],
-                 f"{m['id']}: 'unclear' is allowed only with mutation_probe on (the probe then decides)")
+                 f"{m['id']}: whether the command would fail without the change has to be found out, not guessed: a fresh Verifier "
+                 "puts the start content in a copy outside the repository, runs the command there and says in `basis` what it saw")
 
 
 def completion(d: Path, run: dict, baseline: dict) -> list[str]:
@@ -272,6 +302,38 @@ def evidence_problems(d: Path, run: dict, packet: dict, report: dict, v: dict) -
             errs.append(f"skill_verification is verifier: no skill_assessments entry for {', '.join(missing)}")
         errs += [f"Verifier judged {i} not followed" for i in want if got.get(i, {}).get("followed") == "no"]
     return errs, gaps
+
+
+def history_problems(errs: list[str]) -> list[str]:
+    return [e for e in errs if e.startswith(("head_moved", "index_changed"))]
+
+
+def history_way_out(d: Path, then: str) -> str:
+    """How to finish after a commit, a branch switch or staging during the run. cf never touches history itself, and names
+    `git reset` only where it loses nothing: same branch, the start commit below HEAD, nothing staged at the start, no
+    merge under way, and nothing staged that the files no longer hold."""
+    root, snap = root_of(d), load(Path(d) / SNAPSHOT)
+    hs, start = head_state(root), snap["head"]
+
+    def names(*args):
+        return set(git(root, "diff", "--name-only", "-z", *args).stdout.decode("utf-8", "replace").split("\0")) - {""}
+    tree = git(root, "ls-tree", "-r", "-z", start).stdout.decode("utf-8", "replace").split("\0") if start else []
+    at_start = sorted([x.split("\t", 1)[0].split()[0], x.split("\t", 1)[0].split()[2], x.split("\t", 1)[1]] for x in tree if x)
+    why = ("the repository had no commit at the start" if not start else
+           "the branch was switched" if hs["branch"] != snap["branch"] else
+           "something was already staged at the start" if at_start != sorted([m, b, p] for m, b, _, p in snap["index_entries"]) else
+           "the start commit is no longer part of this branch"
+           if git(root, "merge-base", "--is-ancestor", start, "HEAD").returncode else
+           "a merge, cherry-pick or revert is under way" if any(
+               git(root, "rev-parse", "-q", "--verify", x).returncode == 0 for x in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"))
+           else "a staged version differs from the file" if names() & names("--cached") else "")
+    if why:
+        return (f"; a retry can't fix this. The branch has to be back on {(snap['branch'] or 'the start').replace('refs/heads/', '')} at "
+                f"{(start or 'no commit')[:12]} with only the start's entries staged, and cf can't name a safe way ({why}). Ask the Owner; "
+                "otherwise `cf end <run> --outcome escalated` keeps the code in the files, unverified")
+    back = f". When the run has ended, `git reset {hs['head']}` brings the commit back" if hs["head"] != start else ""
+    return (f"; a retry can't fix this, but nothing is lost: with the Owner's yes run `git reset {start}` (it changes no file), then "
+            f"{then}{back}")
 
 
 def pin_problems(d: Path, run: dict) -> list[str]:

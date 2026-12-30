@@ -51,8 +51,15 @@ def shim_files(cmd_dir: Path, host: str, manifest: Path | None = None) -> dict[P
     return {cmd_dir / "cf": sh, cmd_dir / "cf.cmd": cmd}
 
 
+def source_sha() -> str:
+    """One hash over everything the installed prompts are generated from, so an update that was not installed shows."""
+    files = sorted([*TEMPLATES.glob("*.md"), *BUILTIN_SKILLS.glob("*/SKILL.md"), *Path(__file__).parent.glob("*.py")])
+    return sha("".join(f"{p.name} {sha(p.read_bytes())}\n" for p in files).encode("utf-8"))
+
+
 class Adapter:
     host_id = ""
+    layouts = ("user",)
 
     def detect(self) -> bool:
         raise NotImplementedError
@@ -106,7 +113,7 @@ class Adapter:
             Path(p).unlink()
         manifest.parent.mkdir(parents=True, exist_ok=True)
         impls = {r: i["template_sha256"] for r, i in self.implementations(root).items()}
-        manifest.write_text(json.dumps({"host": self.host_id, "version": __version__, "layout": layout,
+        manifest.write_text(json.dumps({"host": self.host_id, "version": __version__, "layout": layout, "source": source_sha(),
                                         "implementations": impls,
                                         "files": {str(p): sha(t.encode("utf-8")) for p, t in files.items()}},
                                        indent=2), encoding="utf-8")
@@ -136,6 +143,13 @@ class Adapter:
             return [f"not installed: no {manifest}"]
         out = [f"missing: {p}" for p in recorded if not Path(p).exists()]
         out += [f"modified since install: {p}" for p, h in recorded.items() if Path(p).exists() and file_sha(Path(p)) != h]
+        try:
+            current = json.loads(manifest.read_text(encoding="utf-8")).get("source") == source_sha()
+        except (OSError, ValueError):
+            current = True  # reported above
+        if not current:
+            out.append(f"the installed prompts are from another version: run `cf adapter install --host {self.host_id}`" +
+                       ("" if layout == "user" else f" with `--layout {layout} --target {target}`"))
         if not self.detect():
             out.append(f"host {self.host_id} not found on PATH")
         return out

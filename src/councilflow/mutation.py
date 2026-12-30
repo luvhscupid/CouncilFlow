@@ -45,9 +45,12 @@ def _copy(root: Path, work: Path, names: list[str]) -> None:
             continue  # deleted in the tree, a directory, or a link: not copied
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dst)
+        if os.name != "nt" and src.stat().st_mode & 0o111:
+            os.chmod(dst, 0o755)  # ./gradlew has to run in the copy too; other mode bits (read-only) stay behind
 
 
 def _revert(root: Path, work: Path, snap: dict, actions) -> None:
+    scripts = {p for m, _, _, p in snap["index_entries"] if m == "100755"}
     for path, action, src in actions:
         t = work / path
         if action == "delete":
@@ -58,6 +61,8 @@ def _revert(root: Path, work: Path, snap: dict, actions) -> None:
             git(root, "cat-file", "--filters", f"{snap['head']}:./{path}").stdout
         t.parent.mkdir(parents=True, exist_ok=True)
         t.write_bytes(data)
+        if os.name != "nt" and path in scripts:
+            os.chmod(t, 0o755)
 
 
 def _row(cid: str, control, reverted) -> dict:

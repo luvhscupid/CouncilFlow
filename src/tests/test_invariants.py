@@ -44,7 +44,7 @@ class PinAndVerdictTests(RepoCase):
         self.assertEqual(code, 1)
         self.assertIn("failing command checks: AC1", out["error"])
 
-    def test_meaningfulness_missing_duplicate_invented_meaningless(self):
+    def test_meaningfulness_missing_duplicate_invented(self):
         self.start()
         self.to_dispatch()
         v = self.verdict_obj()
@@ -52,10 +52,6 @@ class PinAndVerdictTests(RepoCase):
             "missing": dict(v, command_meaningfulness=v["command_meaningfulness"][:1]),
             "duplicate": dict(v, command_meaningfulness=v["command_meaningfulness"] + v["command_meaningfulness"][:1]),
             "invented": dict(v, command_meaningfulness=v["command_meaningfulness"] + [dict(v["command_meaningfulness"][0], id="AC9")]),
-            "meaningless": dict(v, command_meaningfulness=[dict(v["command_meaningfulness"][0], meaningful=False),
-                                                           v["command_meaningfulness"][1]]),
-            "would-not-fail": dict(v, command_meaningfulness=[dict(v["command_meaningfulness"][0], would_fail_without_change="no"),
-                                                              v["command_meaningfulness"][1]]),
             "unclear-without-probe": dict(v, command_meaningfulness=[dict(v["command_meaningfulness"][0], would_fail_without_change="unclear"),
                                                                      v["command_meaningfulness"][1]]),
             "dangling-ref": dict(v, command_meaningfulness=[dict(v["command_meaningfulness"][0], evidence_refs=["check-a7.json#AC1"]),
@@ -67,6 +63,18 @@ class PinAndVerdictTests(RepoCase):
             with self.subTest(name):
                 self.assertEqual(self.save_verdict(bad, f"{name}.json")[0], 1)
         self.assertEqual(self.save_verdict(v)[0], 0)  # the honest verdict still goes through
+
+    def test_a_pass_on_a_command_judged_meaningless_is_refused_and_counts_as_a_fail(self):
+        for name, judged in (("meaningless", {"meaningful": False}), ("would-not-fail", {"would_fail_without_change": "no"})):
+            with self.subTest(name):
+                self.start()
+                self.to_dispatch()
+                v = self.verdict_obj()
+                v["command_meaningfulness"][0].update(judged)
+                self.assertEqual(self.save_verdict(v, f"{name}.json")[0], 1)
+                self.assertEqual(self.run_json()["state"], "FAILED")
+                self.assertEqual(self.save_verdict(self.verdict_obj())[0], 1)  # no second Verifier can overrule it
+                self.ok("end", self.d, "--outcome", "abandoned", "--reset")
 
     def test_verdict_must_judge_every_criterion(self):
         self.start()

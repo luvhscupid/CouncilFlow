@@ -152,6 +152,6 @@ def add(path: str, take: str | None, new_id: str | None, replace: str | None, ke
 
 def library(root: Path | None) -> dict:
     prof = sk.load_profile(root)[0]
-    found = sk.discover(root)
+    found = sk.prefer_library(sk.discover(root), prof)
     return {"library": [{"id": x, "description": ((found.get(x) or [{}])[0]).get("description", ""),
                          "path": ((found.get(x) or [{}])[0]).get("path")} for x in _library(prof)]}

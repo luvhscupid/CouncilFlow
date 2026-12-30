@@ -15,6 +15,8 @@ from .state import file_sha, load, now
 
 CACHE = Path(".councilflow") / "cache"
 CAP = 400  # newest entries kept; shortcut: flat list, move to per-path index if repos outgrow it
+READ_CAP = 16_000  # characters of findings every role reads (about 4,000 tokens); the newest win
+NOTES_CAP = 4_000  # characters of the Lead's own notes
 
 
 def _write(p: Path, text: str) -> None:
@@ -25,10 +27,22 @@ def _write(p: Path, text: str) -> None:
 
 
 def _entries(root: Path) -> list[dict]:
+    """The usable entries. The file may have been edited by hand: whatever is not an entry is skipped, never an error."""
     try:
-        return json.loads((Path(root) / CACHE / "findings.json").read_text(encoding="utf-8"))["entries"]
-    except (OSError, ValueError, KeyError):
+        raw = json.loads((Path(root) / CACHE / "findings.json").read_text(encoding="utf-8-sig"))["entries"]
+    except (OSError, ValueError, KeyError, TypeError):
         return []
+    return [{"sha256": None, "role": "?", "run": "?", **e} for e in (raw if isinstance(raw, list) else [])
+            if isinstance(e, dict) and isinstance(e.get("path"), str) and e["path"] and isinstance(e.get("note"), str)
+            and isinstance(e.get("run", ""), str)]
+
+
+def _lead_notes(root: Path) -> str:
+    """`lead-notes.md` beside the cache is the Lead's to write; cf only reads it. findings.md is rewritten at every step."""
+    try:
+        return (Path(root) / CACHE / "lead-notes.md").read_text(encoding="utf-8-sig", errors="replace").strip()[:NOTES_CAP]
+    except OSError:
+        return ""
 
 
 def record(root: Path, role: str, run_id: str, findings: list[dict]) -> int:
@@ -46,14 +60,24 @@ def record(root: Path, role: str, run_id: str, findings: list[dict]) -> int:
 
 def render(root: Path) -> str | None:
     """findings.md for roles to read."""
-    entries = _entries(root)
-    if not entries:
+    entries, notes = _entries(root), _lead_notes(root)
+    if not entries and not notes:
         return None
     lines = ["# CouncilFlow findings cache", "",
              "Advice, not evidence. `(stale)` means the file changed since the note was written: re-check it.", ""]
-    for e in sorted(entries, key=lambda e: e["path"]):
+    shown, size = [], 0
+    for e in reversed(entries):  # newest first, until the cap
         stale = file_sha(Path(root) / e["path"]) != e["sha256"]
-        lines.append(f"- `{e['path']}`: {e['note']} ({e['role']}, {e['run'][:3]})" + (" (stale)" if stale else ""))
+        line = f"- `{e['path']}`: {e['note']} ({e['role']}, {e['run'][:3]})" + (" (stale)" if stale else "")
+        size += len(line) + 1
+        if size > READ_CAP and shown:
+            break
+        shown.append((e["path"], line))
+    lines += [line for _, line in sorted(shown, key=lambda x: x[0])]
+    if len(shown) < len(entries):
+        lines += ["", f"{len(entries) - len(shown)} older notes are in findings.json."]
+    if notes:
+        lines += ["", "## Notes from the Lead", "", notes]
     text = "\n".join(lines) + "\n"
     _write(Path(root) / CACHE / "findings.md", text)
     return (CACHE / "findings.md").as_posix()

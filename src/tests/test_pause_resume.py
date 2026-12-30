@@ -110,8 +110,11 @@ class PauseResumeTests(RepoCase):
         self.assertEqual((out["attempt"], out["state"]), (2, "PLANNING"))
         self.assertEqual(sorted(out["partial_state"]["changed"]), ["a.py", "calc.py", "new.py", "notes.txt"])
         self.assertEqual(self.run_json()["attempts"], [{"n": 1, "result": "interrupted"}])
-        self.ok("packet", self.d, "--from", self.jfile("p2.json", self.packet_obj(
-            2, writes=("calc.py", "a.py", "new.py", "notes.txt"), planner="used")))
+        p2 = self.jfile("p2.json", self.packet_obj(2, writes=("calc.py", "a.py", "new.py", "notes.txt"), planner="used"))
+        # the dead Worker staged a.py, which would block `verified`: said now, before a second Worker is paid
+        self.refused("packet", self.d, "--from", p2, contains="git reset")
+        self.git("reset", "-q", self.git("rev-parse", "HEAD").strip())
+        self.ok("packet", self.d, "--from", p2)
         packet = json.loads((self.d / "lead/PACKET-2.json").read_text(encoding="utf-8"))
         self.assertEqual(packet["partial_state"]["from_attempt"], 1)
         self.assertIsNone(packet["prior_failure"])  # attempt 1 has no verdict, so no failure pointer

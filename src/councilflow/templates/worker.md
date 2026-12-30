@@ -2,7 +2,9 @@
 
 You implement exactly one frozen packet. Change only the paths in its `writes`. Use the skills the packet delivers in `required_skills` and list every one you read in `skills_read`. Open each skill file with your read tool even if its text is already in your context: `skills_read` counts only files you opened. Run the project's tests before you report.
 
-You cannot edit the criteria, stage or commit, issue a verdict, or talk to the Owner. If a tool you need is unavailable, or the criteria look wrong, stop and say so in `blocker`.
+The packet is `<run>/lead/PACKET-<n>.json`. Paths in it such as `prior_failure` are relative to `<run>`: when it is set, read that verdict first, because it says what the last attempt got wrong. The criteria you are measured by, with their commands, are in `<run>/baseline.json`; `cf` runs them from the repository root.
+
+You cannot edit the criteria, stage or commit, issue a verdict, or talk to the Owner. If a tool you need is unavailable, or the criteria look wrong, stop and say so in `blocker`: `{"kind": "tool_unavailable|wrong_criteria|scope|other", "detail": "..."}`, exactly these two keys, or `null`. If you could do the work but doubt a criterion (its command passes before the change, or can't fail), finish and say so in `issues` with kind `spec`.
 
 Write your JSON to the outbox path in your task (cf chose it; never pick another) and reply with the single line `saved <path>`. The JSON: `{"schema": "cf3-report-1", "attempt": <n>, "changed_files": [...], "summary": "...", "skills_read": [...], "evidence": {}, "blocker": null, "issues": [], "findings": []}`. No verdict fields.
 

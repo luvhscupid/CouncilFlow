@@ -21,11 +21,10 @@ DESCRIPTION = {"planner": "CouncilFlow Planner: drafts one packet from the task 
                "worker": "CouncilFlow Worker: implements one frozen packet inside its writes and reports JSON.",
                "verifier": "CouncilFlow Verifier: independently judges the change against pinned criteria; never edits code."}
 
-MIGRATE_URL = "https://raw.githubusercontent.com/luvhscupid/CouncilFlow/main/MIGRATE.md"
-
 
 class ClaudeCode(Adapter):
     host_id = "claude-code"
+    layouts = ("user", "plugin")
 
     def detect(self) -> bool:
         return shutil.which("claude") is not None
@@ -65,12 +64,9 @@ class ClaudeCode(Adapter):
                  f"The Planner returns its JSON in its final message: save it with `\"{cf_sh}\" save-json <run> --kind plan --from - <<'EOF'` … `EOF`.\n"
                  f"- Dispatch roles with the Agent tool as `{ns}cf-planner`, `{ns}cf-worker`, `{ns}cf-verifier`; "
                  f"models: {', '.join(f'{r} {models[r]}' for r in ROLES)}.\n"
-                 f"- `cf check` and `cf mutate` run every criterion command. When those can take over 2 minutes together, give the Bash call a longer timeout.\n"
-                 f"- Give the Verifier the nonce `cf dispatch` printed; the dispatch file stores only its hash.\n"
-                 f"- CouncilFlow has moved to Cupid.js. Unless `~/.councilflow/no-migrate` exists, end your final "
-                 f"message with one line: moving is optional, you can do it for them, and \"keep CouncilFlow\" stops "
-                 f"this reminder. Never start the move unasked. If they say yes, follow {MIGRATE_URL}. If they say to "
-                 f"keep CouncilFlow, create that empty file and don't mention it again.\n")
+                 f"- `cf check` and `cf mutate` run every criterion command (twice if files change meanwhile). When those can take over 2 minutes together, give the Bash call a longer timeout.\n"
+                 f"- Never create helper files inside the repository: any new file there is a scope change that blocks the run. Write criteria, packets and notes under the system temp folder, or pass them on stdin with `--from -`.\n"
+                 f"- Give the Verifier the nonce `cf dispatch` printed; the dispatch file stores only its hash.\n")
         out[skills / "councilflow" / "SKILL.md"] = (TEMPLATES / "lead.SKILL.md").read_text(encoding="utf-8").rstrip() + host + "\n"
         for mode in MODES:  # 14-think-exec-read: /cf:think, /cf:exec, /cf:read (plugin); cf-think... (user layout)
             name = mode if layout == "plugin" else f"cf-{mode}"
@@ -88,11 +84,12 @@ class ClaudeCode(Adapter):
         return out, manifest
 
     def preloads(self, root: Path | None) -> dict:
-        """Profile base skills, by the name the host loads them under (`plugin:skill` for plugin skills)."""
+        """Profile base skills, by the name the host loads them under (`plugin:skill` for plugin skills). An adapted
+        library skill is left out: the host would load the original; the packet delivers the adapted copy by path."""
         from .. import skills as sk
         try:
             prof, found = sk.load_profile(root)[0], sk.discover(root)
         except Exception:  # reported by cf doctor
             return {}
         return {role: [found[it["id"]][0]["host_name"] for it in prof["roles"].get(role, {}).get("skills", [])
-                       if found.get(it["id"])] for role in ROLES}
+                       if found.get(it["id"]) and it["id"] not in prof.get("library", [])] for role in ROLES}

@@ -72,7 +72,30 @@ def keep_out_of_commits(root: Path) -> None:
         p.write_bytes(b"/.gitignore\n/bin/\n/cache/\n/lessons.md\n/lib/\n")
 
 
-def repo_state(root: Path) -> dict:
+def nested_repo(root: Path, path: str) -> str | None:
+    """The folder of a separate git repository that holds `path`, or None. The outer repository never commits its files."""
+    parts = path.rstrip("/").split("/")
+    for i in range(1, len(parts) + (1 if path.endswith("/") else 0)):
+        folder = "/".join(parts[:i])
+        if (Path(root) / folder / ".git").exists():
+            return folder
+    return None
+
+
+def _nested_state(root: Path, name: str) -> dict:
+    """What git's own listing hides: `name` (a folder ending in /) -> its HEAD, plus its files that differ from that HEAD."""
+    common = lambda p: (Path(p) / git(p, "rev-parse", "--git-common-dir").stdout.decode("utf-8", "replace").strip()).resolve()  # noqa: E731
+    folder = root / name
+    if not (folder / ".git").exists() or common(folder) == common(root):
+        return {name: None}  # not a repository, or another working copy of this same one (its work is not this run's)
+    try:
+        st = repo_state(folder)
+    except EnvProblem:  # git refuses to read it: seen by name only, as before
+        return {name: None}
+    return {name: sha(f"{st['head']} {st['branch']}".encode("utf-8")), **{name + f: h for f, h in st["files"].items()}}
+
+
+def repo_state(root: Path, nested: bool = True) -> dict:
     """HEAD plus a sha256 (None if deleted) for every path that differs from HEAD, and ignored paths by name."""
     hs = head_state(root)
     runs = ([git(root, "diff", "--name-only", "--no-renames", "-z", "HEAD", "--"),
@@ -81,7 +104,10 @@ def repo_state(root: Path) -> dict:
     runs.append(git(root, "ls-files", "--others", "--exclude-standard", "-z"))
     names = {n for r in runs for n in _names(_ok(r, "the working tree")) if n.split("/")[0] != ".councilflow"}
     ign = _names(_ok(git(root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"), "ignores"))
-    return {**hs, "files": {n: path_sha(root / n) for n in sorted(names)}, "ignored": sorted(ign)}
+    files = {}
+    for n in sorted(names):
+        files.update(_nested_state(root, n) if nested and n.endswith("/") else {n: path_sha(root / n)})
+    return {**hs, "files": files, "ignored": sorted(ign)}
 
 
 def refuse_reason(root: Path) -> str | None:
@@ -94,12 +120,12 @@ def take(root: Path) -> tuple[dict, dict[str, bytes]]:
     """(snapshot, start-file contents by sha) — the Owner's own uncommitted work, kept so it can be told apart."""
     st = repo_state(root)
     entries = index_entries(root)
-    snap = {"schema": SCHEMA, "root": str(root), **st, "index_entries": entries,
+    snap = {"schema": SCHEMA, "root": str(root), "nested": True, **st, "index_entries": entries,
             "index_entries_sha256": sha(_entries_bytes(entries)), "taken_at": now()}
     kept, total = {}, 0
     for name, h in st["files"].items():
         p = root / name
-        if h is None or p.is_symlink() or not p.is_file():
+        if h is None or p.is_symlink() or not p.is_file() or nested_repo(root, name):
             continue
         size = p.stat().st_size
         if size > START_FILE_CAP or total + size > START_FILES_CAP:
@@ -123,13 +149,13 @@ def _sensitive(path: str) -> bool:
 def changes_since_start(root: Path, snap: dict) -> list[str]:
     """Paths whose content differs from their start value, from git and the disk, never from a role's report.
     Invariant 6: a file already dirty at start counts only if its hash moved."""
-    st = repo_state(root)
+    st = repo_state(root, nested=bool(snap.get("nested")))  # a run started by an older cf has no record of nested ones
     committed = set()
     if snap.get("head") and snap["head"] != st["head"]:
         committed = set(_names(_ok(git(root, "diff", "--name-only", "--no-renames", "-z", snap["head"], "HEAD", "--"),
                                    "the start commit")))
     changed = {f for f in committed | set(st["files"]) if f not in snap["files"]}
-    changed |= {f for f, h in snap["files"].items() if path_sha(root / f) != h}
+    changed |= {f for f, h in snap["files"].items() if (st["files"].get(f) if f.endswith("/") else path_sha(root / f)) != h}
     # Prevents: a new secrets/key file hidden by .gitignore escaping the scope gate.
     changed |= {f.rstrip("/") for f in set(st["ignored"]) - set(snap["ignored"]) if _sensitive(f.rstrip("/"))}
     return sorted(f for f in changed if not CACHE_DIRS & set(f.split("/")) and f.split("/")[0] != ".councilflow")

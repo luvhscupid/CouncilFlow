@@ -3,6 +3,7 @@ LLM matching. Writes only the profile and the adapter files it lists in a manife
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -92,63 +93,126 @@ def check_profile(prof: dict, found: dict) -> tuple[list[str], list[str], list[s
     return sorted(set(dups)), ovl, conf
 
 
+def own_layout(a) -> tuple[str, Path | None]:
+    """--layout and --target, or, when neither is given, the install this `cf` belongs to (its shim names the manifest)."""
+    target = Path(a.target) if a.target else None
+    if a.layout or target:
+        return a.layout or "user", target
+    m = os.environ.get("CF_MANIFEST", "")
+    return ("plugin", Path(m).parent) if Path(m).name == ".councilflow-install.json" else ("user", None)
+
+
+def carry(prof: dict, old: dict, rebuild: bool, asked: set[str]) -> tuple[dict, list[str]]:
+    """The new profile with what the person had set. Without `rebuild` the old one stays as it is, apart from `asked`
+    (settings given now). With it, the skill lists are new, required skills and every other setting stay, and each entry
+    that goes is named."""
+    notes = []
+    if not old:
+        return prof, notes
+    if not rebuild:
+        kept = dict(old, **{k: prof[k] for k in asked if k in prof})
+        kept["roles"] = {role: old["roles"].get(role) or {"skills": [], "mcps": []} for role in sk.ROLES}
+        return kept, ["kept your existing profile (use --preset or --work to rebuild its skill lists)"]
+    out = dict({k: v for k, v in old.items() if k not in ("roles", "skipped_recommendations")},
+               **{k: v for k, v in prof.items() if k not in old or k in asked or k in ("roles", "skipped_recommendations")})
+    for role in sk.ROLES:
+        was, now_ = old["roles"].get(role, {}), prof["roles"].setdefault(role, {})
+        for k, v in was.items():
+            if k not in ("skills", "mcps", "conditional", "context", "tools"):
+                now_.setdefault(k, v)
+        for k in ("skills", "mcps", "context", "tools"):
+            have = {x["id"]: x for x in now_.setdefault(k, [])}
+            for it in was.get(k, []):
+                if it["id"] in have:
+                    have[it["id"]].update(it)
+                elif it["required"] or k in ("context", "tools"):
+                    now_[k].append(it)
+                else:
+                    notes.append(f"dropped {it['id']} from the {role} (it is not in the new selection)")
+        if was.get("conditional") and not now_.get("conditional"):
+            now_["conditional"] = was["conditional"]
+    return out, notes
+
+
+def _backup(target: Path) -> None:
+    """A new .bak for every replacement, so a second run cannot overwrite the only copy of the first."""
+    n, dst = 1, target.with_name(target.name + ".bak")
+    while dst.exists():
+        n += 1
+        dst = target.with_name(f"{target.name}.bak{n}")
+    shutil.copy2(target, dst)
+
+
 def cmd_init(a, root: Path | None) -> dict:
     interactive = not a.non_interactive
+    layout, install_target = own_layout(a)
     found, mcps = sk.discover(root), sk.configured_mcps(root)
-    hosts = a.host or [h for h, cls in ADAPTERS.items() if cls().detect()]
-    scope = a.scope or _ask("1. Profile for all repositories (global) or this repo only?", "global",
-                            ("global", "repo"), interactive)
+    hosts = a.host or [h for h, cls in ADAPTERS.items() if cls().detect() and layout in cls.layouts]
+    if not hosts:
+        # Prevents: a profile written, nothing installed, and "healthy" reported.
+        raise Refused("nothing was installed: no supported host was found on PATH. If you use Claude Code, run this again with "
+                      f"`--host claude-code`; known hosts: {', '.join(ADAPTERS)}")
+    unknown = [h for h in hosts if h not in ADAPTERS]  # refuse before writing anything: no partial install
+    if unknown:
+        raise Refused(f"unknown host {unknown[0]!r}; known: {', '.join(ADAPTERS)}")
+    unfit = [h for h in hosts if layout not in ADAPTERS[h].layouts]
+    if unfit:
+        raise Refused(f"unknown layout {layout!r}: {unfit[0]} supports {', '.join(ADAPTERS[unfit[0]].layouts)}")
+    scope = a.scope or _ask("1. Skills profile for all repositories (global) or this repo only? (role prompts and models are "
+                            "installed once and shared by every repository either way)", "global", ("global", "repo"), interactive)
     if scope == "repo" and root is None:
         raise Refused("--scope repo needs to run inside a git repository")
-    work = a.work or _ask("2. What kind of work?", "mixed", tuple(WORK), interactive)
-    preset = a.preset or _ask("3. Start from which profile?", "recommended", ("recommended", "2x", "empty"), interactive)
-    strict = a.strictness or _ask("4. Strictness?", "standard", ("minimal", "standard", "strict"), interactive)
+    target = sk.global_profile_path() if scope == "global" else sk.repo_profile_path(root)
+    try:
+        old = sk.read_profile(target) or {}
+    except Refused:  # a broken profile is being replaced; the .bak keeps it
+        old = {}
+    # Prevents: re-running the installer to update dropping what the person had set.
+    keep = bool(old) and not a.preset and not a.work and \
+        _ask("You already have a profile. Keep its skills?", "yes", ("yes", "no"), interactive) == "yes"
+    work = a.work or _ask("2. What kind of work?", "mixed", tuple(WORK), interactive and not keep)
+    preset = a.preset or _ask("3. Start from which profile?", "recommended", ("recommended", "2x", "empty"), interactive and not keep)
+    strict = a.strictness or _ask("4. Strictness?", old.get("profile", "standard"), ("minimal", "standard", "strict"), interactive)
     prof, notes = build_profile(root, work, strict, preset, found, mcps)
-    if interactive:
+    prof, more = carry(prof, old, not keep, {"profile"})
+    notes = more if keep else notes + more
+    if scope == "repo":
+        notes.append("the profile is for this repo only; the role prompts and models in the host's agent folder are shared by every "
+                     "repository, so installing from here changes them everywhere")
+    if interactive and not keep:
         for role in sk.ROLES:
             for it in list(prof["roles"][role]["skills"]):
-                ans = _ask(f"5. Keep {it['id']} on the {role}? (yes / no / required)", "yes", ("yes", "no", "required"))
+                ans = _ask(f"5. Keep {it['id']} on the {role}? (yes / no / required)", "required" if it.get("required") else "yes",
+                           ("yes", "no", "required"))
                 if ans == "no":
                     prof["roles"][role]["skills"].remove(it)
                     notes.append(f"removed {it['id']} from the {role} (your choice)")
                 elif ans == "required":
                     it["required"] = True
+                else:
+                    it["required"] = False
     if getattr(a, "stack", None):  # 14 §5: opt-in; checked before every run by `cf stack` and preflight
         from .stack import NAMES
         prof["stack"] = {"require": list(NAMES), "launcher": a.stack_launcher or ""}
         notes.append("owner stack required: " + ", ".join(NAMES))
     dups, ovl, conf = check_profile(prof, found)
-    if conf and not a.allow_conflicts:
+    if conf and not a.allow_conflicts and not prof.get("allow_conflicts"):
         raise Refused("conflicting skills chosen: " + "; ".join(conf) + ". Remove one, or pass --allow-conflicts")
     if conf:
         prof["allow_conflicts"] = True
-    unknown = [h for h in hosts if h not in ADAPTERS]  # refuse before writing anything: no partial install
-    if unknown:
-        raise Refused(f"unknown host {unknown[0]!r}; known: {', '.join(ADAPTERS)}")
-    target = sk.global_profile_path() if scope == "global" else sk.repo_profile_path(root)
     if target.exists() and not a.yes:
         if not interactive or _ask(f"{target} exists. Replace it (a .bak copy is kept)?", "no", ("yes", "no")) != "yes":
             raise Refused(f"{target} exists; re-run with --yes to replace it (a .bak copy is kept)")
     if target.exists():
-        # Prevents: re-running the installer to update dropping what the interview never asks about.
-        try:
-            old = sk.read_profile(target) or {}
-        except Refused:  # a broken profile is being replaced; the .bak keeps it
-            old = {}
-        if old.get("library"):
-            prof["library"] = old["library"]
-        for role, r in old.get("roles", {}).items():
-            if r.get("model"):
-                prof["roles"].setdefault(role, {}).setdefault("model", r["model"])
-        shutil.copy2(target, target.with_name(target.name + ".bak"))
+        _backup(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(dumps(prof))
     installed = {}
     for h in hosts:
         models = {r: prof["roles"][r]["model"] for r in ("planner", "worker", "verifier") if prof["roles"][r].get("model")}
-        paths = ADAPTERS[h]().install(Path(a.target) if a.target else sk.home(), a.layout, models, root=root)
+        paths = ADAPTERS[h]().install(install_target or sk.home(), layout, models, root=root)
         installed[h] = len(paths)
-    doc = doctor(root, a.layout, Path(a.target) if a.target else None)
+    doc = doctor(root, layout, install_target)
     missing = [f"{s['id']} ({s['role']}): {s['why']}" for s in prof.get("skipped_recommendations", [])]
     return {"profile": str(target), "hosts": installed, "added": notes, "missing_on_this_host": missing,
             "duplicates": dups, "overlaps": ovl, "conflicts_allowed": conf, "doctor": doc,
@@ -179,12 +243,16 @@ def doctor(root: Path | None, layout: str = "user", target: Path | None = None) 
             _, why = sk.implementation(role, r["implementation"], r.get("implementation_path"))
             if why:
                 problems.append(why)
+    installed = 0
     for h, cls in ADAPTERS.items():
         ad = cls()
         tgt = target or sk.home()
-        if not ad.installed(tgt, layout):
+        if layout not in ad.layouts or not ad.installed(tgt, layout):
             continue
+        installed += 1
         problems += [f"{h}: {f}" for f in ad.doctor(tgt, layout)]
+    if not installed:
+        problems.append(f"cf is not installed for any host in {target or sk.home()} ({layout} layout): run `cf init --host claude-code`")
     return {"healthy": not problems, "problems": problems, "warnings": warnings,
             "seconds": round(time.monotonic() - t0, 2)}
 

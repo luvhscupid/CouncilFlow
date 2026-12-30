@@ -63,6 +63,17 @@ def criteria(obj) -> list[dict]:
     return obj
 
 
+def hides_failure(command: str) -> bool:
+    """True when the command ends in a pipe, whose exit code is the last command's: `npm test | tail` passes when tests fail."""
+    bare = re.sub(r"\\.|\^.|'[^']*'|\"(?:\\.|[^\"\\])*\"", " ", command)
+    return "pipefail" not in command and re.search(r"(?<![|>])\|(?!\|)", bare.replace("||", "&&")) is not None
+
+
+def pipe_warnings(crit: list[dict]) -> list[str]:
+    return [f"{c['id']}: `{c['command'][:80]}` ends in a pipe, so only the last command's exit code counts and a failing test can look "
+            "green. Drop the pipe" for c in crit if c.get("command") and hides_failure(c["command"])]
+
+
 def packet(obj) -> dict:
     schema(obj, "packet")
     _need(type(obj.get("attempt")) is int, "packet: attempt must be an integer")
@@ -123,6 +134,11 @@ def plan(obj) -> dict:
     _need(type(obj.get("attempt")) is int, "plan: attempt must be an integer")
     _need(_text(obj.get("summary")), "plan: summary is required")
     _need(_strs(obj.setdefault("risks", [])), "plan: risks must be a list of strings")
+    draft = obj.get("packet_draft")
+    # Prevents: a sliced plan running as one big task because nobody reads slices from there.
+    _need(not obj.get("slices") and not (isinstance(draft, dict) and draft.get("slices")),
+          "plan: slices inside a plan are not read. Save them as their own file with `cf save-json <run> --kind slices --from <file>` "
+          "(schema cf3-slices-1), then save the plan without them")
     return obj
 
 

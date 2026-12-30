@@ -14,6 +14,8 @@ Run `cf stack --fix` before anything else.
 - Exit 2: tell the Owner what is missing and the offered fix, then stop.
 - `stack: null` means this profile requires nothing.
 
+If the plan will run in this project, run `cf preflight` too: exit 2 with an error means CouncilFlow can't be used here (no git, or submodules). Say so now, not after the planning.
+
 ## 1. Turn the Owner's idea into an enhanced prompt
 
 The Owner speaks in rough ideas. Your job is the prompt engineer's job: make the idea better than the Owner could say it, then hand the Planner a prompt it can plan from. You may surprise the Owner; you may not decide for them.
@@ -99,7 +101,7 @@ The Owner speaks in rough ideas. Your job is the prompt engineer's job: make the
       "writes": ["<every file, inside workdir>"], "slices": [...optional...], "skills": ["<library ids it chose>"]}
      ```
      `writes` may contain `dir/**` to cover a folder's current files (files created later stay outside scope). A criterion may use `"script": "AC1.py"` instead of `command`, with a fenced block opened by ```` ```python cf-check AC1 ```` holding the script.
-     Criteria follow the `cf-criteria-discipline` skill. Commands are repo-relative and finish in under 120 s. The spec must answer every question the Worker could have: `/cf:exec` never asks.
+     Criteria follow the `cf-criteria-discipline` skill. Commands run from the repository root, in `/bin/sh` (Linux, macOS) or `cmd.exe` (Windows), and finish in under 120 s. "Existing tests still pass" is never a criterion of its own; join it to the new test: `<new test> && <old tests>`. The spec must answer every question the Worker could have: `/cf:exec` never asks.
   3. Ask where to save the spec (suggest `docs/specs/<slug>.md`).
   4. Run `cf think save --from - --to <path> --kind spec`. If it refuses, give the error to a fresh Planner once.
   5. Continue with `/cf:exec` on that path.
@@ -108,4 +110,4 @@ If `cf think save` says the file exists, ask the Owner before you pass `--force`
 
 ## 3. Lessons
 
-The Planner returns `issues` (what went wrong, why, what it did instead). Before you stop, show the Owner each one as "fix it?". Apply knowledge and formatting fixes yourself by noting them for the findings cache. Ask before changing the profile, skills, criteria, or the technologies to avoid.
+The Planner returns `issues` (what went wrong, why, what it did instead). Before you stop, show the Owner each one as "fix it?". Apply knowledge and formatting fixes yourself by adding one line each to `.councilflow/cache/lead-notes.md`. Ask before changing the profile, skills, criteria, or the technologies to avoid.

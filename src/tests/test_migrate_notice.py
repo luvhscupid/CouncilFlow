@@ -1,25 +1,38 @@
+"""The move to Cupid.js is paused: nobody is sent to something they can't install (council review, Dec 30 2026, 5)."""
+import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from councilflow.adapters.claude_code import MIGRATE_URL, ClaudeCode  # noqa: E402
+from councilflow.adapters.claude_code import ClaudeCode  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+CUPID = "https://github.com/luvhscupid/cupid.js"
 
 
 class MigrateNotice(unittest.TestCase):
-    def test_reminder_is_in_every_mode_and_can_be_turned_off(self):
+    def test_no_mode_reminds_anyone_to_move(self):
         with tempfile.TemporaryDirectory() as t:
             files, _ = ClaudeCode().files(Path(t), "user", {})
-        for name in ("councilflow", "cf-think", "cf-exec", "cf-read"):
-            text = files[Path(t) / ".claude/skills" / name / "SKILL.md"]
-            self.assertIn(MIGRATE_URL, text)
-            self.assertIn("~/.councilflow/no-migrate", text)
+        for p, text in files.items():
+            self.assertNotIn("Cupid.js", text, p)
+            self.assertNotIn("MIGRATE.md", text, p)
 
-    def test_guide_exists_and_names_the_same_switch(self):
-        guide = Path(__file__).resolve().parents[2] / "MIGRATE.md"
-        self.assertIn("~/.councilflow/no-migrate", guide.read_text(encoding="utf-8"))
-        self.assertIn(MIGRATE_URL, guide.read_text(encoding="utf-8"))
+    def test_the_guide_says_paused_and_turns_old_reminders_off(self):
+        """Installed copies read this page live, so it has to help an agent that was told to follow it."""
+        guide = (ROOT / "MIGRATE.md").read_text(encoding="utf-8")
+        self.assertIn("paused", guide.splitlines()[0])
+        self.assertIn(CUPID, guide)
+        self.assertIn("~/.councilflow/no-migrate", guide)
+        self.assertIn("Install nothing", guide)
+
+    def test_neither_page_has_a_command_that_installs_cupid(self):
+        for name in ("MIGRATE.md", "README.md"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            self.assertIsNone(re.search(r"claude plugin|marketplace add|move me to", text), name)
+        self.assertIn("paused", (ROOT / "README.md").read_text(encoding="utf-8")[:600])
 
 
 if __name__ == "__main__":

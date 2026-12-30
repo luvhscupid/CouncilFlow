@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from .snapshot import _ok, changes_since_start, git, head_state, index_entries, was_ignored
+from .snapshot import _ok, changes_since_start, git, head_state, index_entries, nested_repo, was_ignored
 from .state import Refused, dumps, now, sha
 
 
@@ -34,7 +34,9 @@ def _start_actions(root: Path, snap: dict, start_files: Path, paths) -> tuple[li
     actions, bad = [], []
     for path in paths:
         p = root / path
-        if p.is_dir() and not p.is_symlink():
+        if nested_repo(root, path):
+            bad.append(f"{path} (inside another git repository; restore it there)")
+        elif p.is_dir() and not p.is_symlink():
             bad.append(f"{path} (a directory; restore it by hand)")
         elif not p.parent.resolve().is_relative_to(root):
             bad.append(f"{path} (its folder leads outside the repository)")

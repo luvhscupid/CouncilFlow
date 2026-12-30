@@ -158,13 +158,16 @@ def save(root: Path, src: str, to: str, kind: str, force: bool) -> dict:
             for rel_, data in script_files(spec).items():
                 (Path(tmp) / Path(rel_).name).write_bytes(data)
             crit = script_criteria(spec, Path(tmp))
+            piped = artifacts.pipe_warnings(crit)
+            if piped:
+                out["warnings"] = piped
             passing = [c["id"] for c in crit if c.get("command")
                        and run_shell(c["command"], cwd=root, timeout=c.get("timeout", 120), env=env)[0] == 0]
         if passing:
             out.update(already_passing=passing, warning=(
                 f"{', '.join(passing)} already pass before any change, so they cannot support `verified`. "
-                "Make each one fail on the current code (or turn a guard into a text-only criterion the Verifier "
-                "inspects), then re-save with --force"))
+                "Join a guard to the new test in one criterion, `<new test> && <old tests>`, or make each one fail on the current "
+                "code (or turn it into a text-only criterion the Verifier inspects), then re-save with --force"))
     return out
 
 

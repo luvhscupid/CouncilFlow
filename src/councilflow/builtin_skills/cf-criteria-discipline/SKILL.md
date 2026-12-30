@@ -7,7 +7,13 @@ description: How to write CouncilFlow acceptance criteria that a command can che
 
 **Write criteria a command can fail.** Each criterion is one observable outcome (`"add returns the sum"`), with a command that exits non-zero when the outcome is missing: a focused test (`pytest -q tests/test_calc.py::test_add`, `npm test -- calc`), not `true`, `echo ok` or a bare import.
 
-**Check the command fails first.** Before the Worker starts, the command should fail on the current code (or the criterion is already met). A command that passes before and after the change proves nothing; the Verifier will mark it meaningless and the run cannot verify. A guard ("X stays unchanged") always passes before the change: make it a prose criterion the Verifier inspects, not a command. `cf think save` warns about commands that already pass.
+**Check the command fails first.** Before the Worker starts, the command should fail on the current code (or the criterion is already met). A command that passes before and after the change proves nothing; the Verifier will mark it meaningless and the run cannot verify. A guard ("X stays unchanged") always passes before the change: join it to the new test in one criterion, `<new test> && <old tests>`, or make it a prose criterion the Verifier inspects. `cf think save` warns about commands that already pass.
+
+**Mind where it runs.** `cf` runs every command from the repository root, in `/bin/sh` on Linux and macOS and in `cmd.exe` on Windows, not in your own shell: `[[ ... ]]` works in bash and fails there. For a project in a subfolder, start with `cd <folder> &&`.
+
+**No pipe at the end.** `npm test | tail` returns `tail`'s exit code, so failing tests look green. `cf` keeps only the end of the output anyway.
+
+**A command shouldn't write into the repository.** A test database or report that changes on every run keeps the check from settling; let it write to the temp folder, or have git ignore the file before the run starts.
 
 **Check content, not just presence.** On new files, a "contains this word" check fails before the change only because the file is missing. Pin the exact strings that matter (a quoted install line, a config value), so the Verifier does not have to back the PASS by inspection alone.
 

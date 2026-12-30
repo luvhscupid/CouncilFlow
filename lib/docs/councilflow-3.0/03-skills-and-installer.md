@@ -105,7 +105,7 @@ Runs from the shell (`cf init`) or inside a host (`/councilflow:init`). Determin
 - *Conflict*: a sidecar `conflicts` entry matches another chosen skill → refuse the combination unless the Owner overrides explicitly.
 
 **Step 4 — Interview (4–5 questions, defaults offered).**
-1. Global or this repo only?
+1. Skills profile: global or this repo only? (role prompts and models are installed once and shared by every repository)
 2. What kind of work? (backend / frontend / mixed / infra / docs / other) — drives suggested role mapping.
 3. Role mapping: discovered skills grouped by suggested role; include / skip / reassign / mark required (asked last).
 4. Optional tools: codebase search/memory (suggested for repos > ~50 files), context compression (explained as optional — `cf resume` already handles long runs).

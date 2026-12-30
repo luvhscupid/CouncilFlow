@@ -118,11 +118,12 @@ An attempt is in exactly one of three conditions when a pause happens:
 
 **Interrupted Worker.** `cf pause` records `interrupted: {role, attempt, tree_state_id}` where `tree_state_id` hashes the tree relative to `start-snapshot.json`. The half-finished edits stay on disk; nothing is reset automatically (resetting could destroy useful work or the Owner's own edits). On resume the Owner chooses:
 - `retry` (default) — the interrupted attempt is closed as `interrupted` and a **fresh Worker** starts the next attempt number, with a `partial_state` pointer listing the files changed since start. The same Worker is never "continued": host sessions can't be relied on to survive.
-- `retry --reset` — `cf` restores, then a fresh Worker starts:
-  1. **working tree:** every path changed since start goes back to its start content (start-HEAD content, or the stored `start-files/` copy for files that were already dirty);
-  2. **index entries:** `git read-tree --reset <start head>` then `git update-index --index-info` fed the saved `index_entries` (blob ids already in the object store), then re-hash `git ls-files -s -z` and require it to equal `index_entries_sha256`;
-  3. **HEAD/branch:** if `head_moved`, refuse — `cf` does not rewrite history; it prints the exact commands (`git switch <branch>` / `git reset --soft <start head>`) for the Owner to run, then `--reset` again.
-  Refused, with the paths/entries listed and the manual steps printed, if any start content or any saved blob is unavailable. Never partially applied: steps 1–2 run against a backup of the current index and are reverted if step 2's check fails.
+- `retry --reset` — `cf` puts back only the files listed in the run's packets, then a fresh Worker starts. The Owner may work in the same folder, so everything else stays as it is, in the tree and in the index:
+  1. **copy:** every file about to change, and the index, goes to `<run>/reset/<n>/` first;
+  2. **working tree:** each of those files goes back to its start content (start-HEAD content, or the stored `start-files/` copy for files that were already dirty). A listed file that git ignored at the start is left alone: `cf` holds no start content for it;
+  3. **index entries:** the start entries of those files are fed to `git update-index --index-info` and compared again; other staged files stay staged;
+  4. **HEAD/branch:** if `head_moved`, refuse — `cf` does not rewrite history; it prints the exact commands (`git switch <branch>` / `git reset --soft <start head>`) for the Owner to run, then `--reset` again.
+  The result lists `restored`, `copy` and `left_alone`. Refused, with the paths/entries listed, if any start content or saved blob is unavailable. Never partially applied: a failure halfway puts the tree and the index back. `cf end --outcome escalated|abandoned --reset` does the same when the run is given up.
 
 An interrupted attempt **counts** toward `max_attempts` (it consumed a Worker), but the Owner may raise the limit by one at resume with `--extra-attempt`, recorded in the ledger. **Interrupted Verifier:** the dispatch nonce is voided and a new dispatch is created; the Worker's report stands.
 

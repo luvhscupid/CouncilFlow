@@ -25,7 +25,7 @@ behind each gate: [`councilflow-3.0/02-architecture.md`](councilflow-3.0/02-arch
 `cf retry` (at most `max_attempts`, default 3) and then `escalated`. A `PASSED` run that `cf end` refuses, for example
 because of a file outside the packet's `writes`, can also be retried. After `verified`, an optional report-only
 `cf finalize` stage closes the run. Any verb may pause the run (exit code 3) when a required tool, skill or MCP server
-is missing. `cf resume --decision retry|skip|abort` continues it.
+is missing. `cf resume --decision retry|skip|abort` continues it; `retry` is refused while the item is still missing.
 
 A run lives in `.councilflow/lib/runs/NNN_YYYY-MM-DD_HHMM_<slug>/`, with one folder per role. `checkpoint.md`
 (2 KB or less) lets a fresh Lead session continue from `cf next` alone. `cf` adds `.councilflow/.gitignore`, so run
@@ -48,7 +48,8 @@ adds it to the global library, and the Planner puts library skills into a spec.
 
 - The pinned criteria are unchanged (`baseline.json` SHA-256).
 - Files changed since the start snapshot are only those the packet declared in `writes`. Changes come from git and the disk, never from a report.
-- Every criterion command passed in `cf check`.
+- Every criterion command passed in `cf check`, on files that did not change while it ran.
+- Every file the packet lists can be committed: git doesn't ignore it, and it isn't inside another git repository.
 - A PASS verdict for this attempt, bound to its dispatch nonce, with no file changed since dispatch. Every command criterion is judged meaningful, and none would pass without the change.
 - No earlier FAIL verdict for this attempt (`locked_outcome`).
 - Every required skill is acknowledged in `skills_read`, and every evidence key declared by a required skill is present.

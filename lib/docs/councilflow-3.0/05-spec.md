@@ -41,7 +41,7 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 | `cf retry <run>` | M1 | After FAIL, new attempt with `prior_failure` pointer; refuses at limit |
 | `cf end <run> --outcome verified\|escalated\|abandoned` | M1 | `verified` only if all completion conditions hold (§4) |
 | `cf pause <run> --reason <t> [--item <id>] [--offer <fix>] [--interrupted worker\|verifier]` | M3 | → `PAUSED`, record options; with `--interrupted`, record the in-flight role and `tree_state_id` |
-| `cf resume <run> [--decision retry\|skip\|abort] [--reset] [--override] [--extra-attempt] [--side-effects done\|not-done\|unknown] [--break-lock]` | M3 | Restore and print next action. `--override` required to skip a `required` item; `--reset` restores changed paths to start-snapshot content; `--side-effects` required when an interrupted packet step had `side_effect: true` |
+| `cf resume <run> [--decision retry\|skip\|abort] [--reset] [--override] [--extra-attempt] [--side-effects done\|not-done\|unknown] [--break-lock]` | M3 | Restore and print next action. `--override` required to skip a `required` item; `--reset` puts the files in the run's packets back to start-snapshot content (copied first, everything else left alone); `retry` is refused while a required item is still missing; `--side-effects` required when an interrupted packet step had `side_effect: true` |
 | `cf preflight [<run>]` | M3 | Run checks; inside a run, may pause it |
 | `cf status [<run>]` | M1 | Human-readable summary (Lead may relay to Owner) |
 | `cf finalize <run> [--skip]` | M4 | After `verified`: Lead re-index + report-only architecture review → `lead/ARCH-REVIEW-N.md`, proposals to `lib/backlog.md`; rejected if any code changed vs the verified dispatch hashes; gaps recorded, never un-verifies (OD-1) |
@@ -108,14 +108,14 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 
 **`check-aN.json`** — per criterion `{id, command, exit_code, duration_s, stdout_tail, stderr_tail}`, plus `"independent": false`.
 
-**`dispatch-aN.json`** — `{nonce_sha256, attempt, file_hashes:{path:sha256}, criteria_sha256, created_at}`. The raw nonce is printed once by `cf dispatch`; the file stores only its hash.
+**`dispatch-aN.json`** — `{judge:[criterion ids], slice, nonce_sha256, attempt, file_hashes:{path:sha256}, criteria_sha256, created_at}`. `judge` is what this Verifier judges: every criterion, or the active slice's. The raw nonce is printed once by `cf dispatch`; the file stores only its hash.
 
 **`verdict-aN.json`** — `{nonce, attempt, outcome:"PASS|FAIL", criteria:[{id, result:"pass|fail", basis}], command_meaningfulness:[{id, meaningful:true|false, would_fail_without_change:"yes|no|unclear", basis, evidence_refs:[…]}], skill_assessments:[{id, followed:"yes|no|not_observable", basis, evidence_refs:[…]}], skill_notes:[…], evidence:{…}}`. `skill_assessments` is required only when `skill_verification: verifier` (see `03 §4`).
 
 `command_meaningfulness` rules (enforced by `cf save-json` and again at `end`):
 - exactly one entry per criterion that has a `command` — no missing ids, no duplicates, no ids that aren't in the baseline;
 - `basis` non-empty and `evidence_refs` non-empty, each ref pointing at an existing artifact or repo path (e.g. `check-a2.json#AC1`, `tests/test_x.py`);
-- `outcome: PASS` is refused if any entry has `meaningful: false` or `would_fail_without_change: "no"`; `"unclear"` is allowed only when `mutation_probe` is on and `mutation-aN.json` shows the command discriminates.
+- `outcome: PASS` is refused if any entry has `meaningful: false` or `would_fail_without_change: "no"`; The judgement stands: the attempt counts as failed, so no second Verifier can overrule it. `"unclear"` is allowed only when `mutation_probe` is on and `mutation-aN.json` shows the command discriminates.
 `cf` checks presence, consistency and references; whether the reasoning is *good* stays the Verifier's judgement — `cf` cannot grade it.
 
 **`checkpoint.md`** — fixed sections: Task · Status/attempt · Last 3 events · Open issue · Next action · Key paths. Hard cap 2048 bytes; older events are dropped, never summarized by a model.
@@ -140,12 +140,12 @@ All verbs print one compact JSON object to stdout and use exit codes: `0` ok · 
 6. A file already dirty at start and not touched by the Worker is never counted as the Worker's change; a Worker edit to that file is.
 7. `PAUSED` preserves attempt, packet and evidence byte-for-byte; `resume --decision skip` on a `required` item is refused without `--override`.
 7b. After `skip --override`, the waived item is marked `skipped_with_owner_override` in `run.json.overrides`; invariant 4 checks for that item (acknowledgement, evidence keys, tool presence) are waived **for that item only**; every other requirement, including core integrity and independent verification, still applies; the final summary lists each override and the guarantee it removed. `skills-snapshot.json` is not edited.
-8. A completed attempt is never re-run; an interrupted attempt is closed as `interrupted` and the next attempt uses a fresh Worker; `--reset` restores exactly the start-snapshot content or refuses and lists unrecoverable paths.
+8. A completed attempt is never re-run; an interrupted attempt is closed as `interrupted` and the next attempt uses a fresh Worker; `--reset` restores exactly the start-snapshot content of the files in the run's packets, after copying them, or refuses and lists unrecoverable paths; it never touches another file.
 9. Resume after an interrupted step with `side_effect: true` is refused without `--side-effects`; `unknown` forces escalation.
 10. `cf next` output never exceeds 1 KB and never includes file contents.
 11. `checkpoint.md` ≤ 2048 bytes for any run size.
 11b. Any change to index entries, HEAD or the current branch relative to `start-snapshot.json` blocks `end verified` (`index_changed` / `head_moved`); changes to other refs, and edits inside ignored paths (except new sensitive-pattern paths), do not.
-11d. A stage-only change (`git add` with no working-tree change) is detected as `index_changed`; `retry --reset` then restores index entries to exactly `index_entries` (hash re-checked), or refuses with the manual recovery steps.
+11d. A stage-only change (`git add` with no working-tree change) is detected as `index_changed`; `retry --reset` then restores the index entries of the packets' files to exactly their `index_entries` (compared again), or refuses with the manual recovery steps.
 11c. Any hashed artifact (§5 inventory) whose bytes change after it was recorded marks the run `tampered`; editing `checkpoint.md` has no effect on any decision.
 12. A state-changing verb on a locked run fails with exit 2 and names the lock holder.
 12b. **Crash consistency:** for a crash injected at each boundary of the commit protocol (§5a) — before prepare, during prepare append, after prepare, after each temp write, after each rename, during commit append, after commit — the next verb's recovery ends in exactly one of: the old state (rolled back, `abort` entry) or the new state (rolled forward, `commit` entry), never a mix, and never `tampered` unless bytes match neither.
@@ -207,7 +207,7 @@ Recorded in the M1 commit, as the header of this spec requires for any adjustmen
 
 1. **`ledger_head`** is the hash of the ledger entry that precedes the transition's `prepare` entry. `run.json` is written inside the transaction, so it cannot contain its own `prepare` or `commit` hash. Verification checks it against the `prev` of the last committed `prepare`.
 2. **States.** `run.json.state` is one of `PLANNING → DISPATCH_WORKER → CHECK → DISPATCH_VERIFIER → VERIFYING → PASSED | FAILED`. `cf end` sets the terminal state to `VERIFIED`, `ESCALATED` or `ABANDONED`, the same as `status`. `PREFLIGHT` and `PAUSED` arrive with M3. `cf retry` moves `FAILED` → `PLANNING` with `attempt + 1`. It also accepts `PASSED` when the completion gates refuse the run, so a PASS that cannot end verified is not a dead end; it refuses when nothing blocks the run.
-3. **`check-aN.json`** records `output_tail` (stdout and stderr merged, redacted, last 2000 characters) and `timed_out` per criterion. It also stores the `scope` result and `file_hashes`; `cf dispatch` refuses if the tree changed since the check.
+3. **`check-aN.json`** records `output_tail` (stdout and stderr merged, redacted, last 2000 characters) and `timed_out` per criterion. It also stores the `scope` result and `file_hashes`; `cf dispatch` refuses if the tree changed since the check. The files are fingerprinted before and after the commands: if something `moved`, the commands run once more and that result counts, and if it moves again (`still_moving`) no Verifier is sent. Files the test runs write are named with the line for `.git/info/exclude`. At most `max_attempts` Verifiers are sent for one attempt; one more needs the Owner (`--extra-attempt`).
 4. **`schema` fields.** Verdicts carry `"schema": "cf3-verdict-1"`, and dispatch and check files carry their own `schema`. Every role artifact is version-checked (invariant 13).
 5. **JSON Schema files** are not shipped in M1: `src/councilflow/artifacts.py` is the executable definition. Publishing JSON Schema documents moves to the M5 docs task.
 6. **`tampered`** is reported by every verb (`"tampered": true`, exit 1) rather than persisted in `run.json`. `cf end --outcome abandoned` is still accepted on a tampered run.

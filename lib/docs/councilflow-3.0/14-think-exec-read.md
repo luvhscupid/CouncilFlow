@@ -93,14 +93,15 @@ schemas, so the version number does not change.
 
 It writes them to `<run>/lessons.md`, and adds them once per run to `.councilflow/lessons.md`. The Lead shows each one as
 "fix it?", following the hybrid rule:
-- Knowledge and formatting fixes go into the findings cache without asking.
+- Knowledge and formatting fixes go into `.councilflow/cache/lead-notes.md` without asking, one line each. `cf` only reads that file.
 - Changes to the profile, skills, criteria or the technologies to avoid are proposed to the Owner.
 
 ## 4. Findings cache
 
 - `save-json` merges each role's `findings` into `.councilflow/cache/findings.json` with the file's sha256 at that moment.
   The newest 400 entries are kept, and the same `(path, note)` is refreshed rather than duplicated.
-- `cf start`, `cf end` and `cf review verdict` render `findings.md`.
+- `cf start`, `cf end` and `cf review verdict` render `findings.md`: the newest findings up to about 16,000 characters, then the
+  Lead's notes. An entry in `findings.json` that cf can't read is skipped.
 - An entry whose file has changed is shown as `(stale)`. The cache is **advice, never evidence**: no gate reads it, and roles
   re-check a file before relying on a note.
 - Headroom's part is capture and recovery. The proxy that `headroom wrap` runs compresses context, and the Lead and Planner
@@ -166,8 +167,8 @@ The profile key `"stack": {"require": ["headroom", "kompress", "ponytail"], "lau
 
 `cf review start` (`/cf:read`) runs the spec's command criteria. It snapshots the repository before the first command and again after each command, so a change is attributed to the criterion that made it (`mutations` in `REVIEW.json`, `mutated` in the result).
 
-- Detected: working-tree content of tracked and untracked non-ignored files; deletions; symlink retargets (the link text is compared, never the target); git index entries; HEAD and branch; new ignored files with sensitive names (`.env*`, `*.pem`, `*.key`, `secrets*`).
-- Blind spots: `.councilflow/`, `__pycache__`, `.pytest_cache`, `.mypy_cache` and `.ruff_cache` are excluded; other ignored paths are not compared; empty directories, git config, hooks, refs and stash, and anything outside the repository are not observed. Commands are not sandboxed and can write anywhere. File timestamps are not compared; `git diff` may refresh index stat data, which is not an entry change.
+- Detected: working-tree content of tracked and untracked non-ignored files, also inside a separate git repository nested in the project; deletions; symlink retargets (the link text is compared, never the target); git index entries; HEAD and branch; new ignored files with sensitive names (`.env*`, `*.pem`, `*.key`, `secrets*`).
+- Blind spots: `.councilflow/`, `__pycache__`, `.pytest_cache`, `.mypy_cache` and `.ruff_cache` are excluded; other ignored paths are not compared; empty directories, other working copies of the same repository (`git worktree`), git config, hooks, refs and stash, and anything outside the repository are not observed. Commands are not sandboxed and can write anywhere. File timestamps are not compared; `git diff` may refresh index stat data, which is not an entry change.
 - Nothing is reverted. A detected mutation blocks a PASS verdict only; a FAIL verdict is still recorded.
 - `cf think save` also runs the spec's commands unsandboxed, with no mutation check.
 
@@ -193,7 +194,7 @@ The nonce binds a verdict to one dispatch; it does not authenticate which agent 
 
 ### Commands that write global configuration
 
-- `cf init`: writes `~/.councilflow/skills-profile.json` (`<repo>/.councilflow/skills-profile.json` with `--scope repo`), overwriting it after keeping a `.bak` copy (not atomic), and installs the host adapter files (for Claude Code under `~/.claude/`).
+- `cf init`: writes `~/.councilflow/skills-profile.json` (`<repo>/.councilflow/skills-profile.json` with `--scope repo`), overwriting it after keeping a `.bak` copy, a new one each time (not atomic; an existing profile is kept unless `--preset` or `--work` asks to rebuild its skill lists), and installs the host adapter files (for Claude Code under `~/.claude/`).
 - `cf skills add <skill> --take ...`: creates `~/.councilflow/skills/<id>/` and read-merge-writes the `library` list of the global profile (adds the id, removes `--replace`); no backup, not atomic.
 - `cf adapter install|uninstall`: host files under `--target` (default the real home folder; unlike `cf init` it ignores `CF_HOME`).
 
