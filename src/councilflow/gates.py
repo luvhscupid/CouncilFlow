@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 from . import artifacts, mutation
-from .snapshot import changes_since_start, index_head_problems
+from .snapshot import changes_since_start, git, index_head_problems
 from .state import Refused, file_sha, load, sha
 
 # Logical artifact names (05-spec) -> run-relative paths (12-owner-additions OD-2).
@@ -72,11 +72,65 @@ def tree_hashes(d: Path, packet: dict) -> dict:
     return {n: file_sha(root / n) for n in names}
 
 
+def moved(a: dict, b: dict) -> list[str]:
+    """Paths whose hash differs between two tree_hashes results."""
+    return sorted(n for n in set(a) | set(b) if a.get(n) != b.get(n))
+
+
 def unchanged_since(d: Path, packet: dict, recorded: dict, what: str) -> None:
     # Prevents: edits after the check ran or after the Verifier was dispatched riding on an earlier result.
-    now_hashes = tree_hashes(d, packet)
-    moved = sorted(n for n in set(now_hashes) | set(recorded) if now_hashes.get(n) != recorded.get(n))
-    need(not moved, f"files changed since {what}: {', '.join(moved)}")
+    diff = moved(tree_hashes(d, packet), recorded)
+    need(not diff, f"files changed since {what}: {', '.join(diff)}")
+
+
+def written_files(d: Path, packet: dict, names) -> dict | None:
+    """Files the test runs wrote, sorted by the way out: a line for git's local exclude list (new files no packet lists),
+    a fresh start (untracked files that were there before the run), or a command that writes elsewhere (the rest)."""
+    root, snap = root_of(d), load(Path(d) / SNAPSHOT)
+    out = {"exclude": [], "restart": [], "command": []}
+    for n in sorted(names):
+        if n in packet["writes"] or git(root, "--literal-pathspecs", "ls-files", "--error-unmatch", "--", n).returncode == 0:
+            out["command"].append(n)
+        else:
+            out["restart" if n in snap["files"] else "exclude"].append(n)
+    if not any(out.values()):
+        return None
+    where = git(root, "rev-parse", "--git-path", "info/exclude").stdout.decode("utf-8", "replace").strip()
+    return dict(out, exclude_file=(root / where).as_posix())
+
+
+def exclude_line(name: str) -> str:
+    """The gitignore pattern that matches exactly this path."""
+    line = "/" + re.sub(r"([\\*?\[\]])", r"\\\1", name)
+    return line[:-1] + "\\ " if line.endswith(" ") else line
+
+
+def _some(items, limit: int) -> str:
+    """As many whole items as fit; a cut-off path or pattern would be wrong advice."""
+    out = ""
+    for i, x in enumerate(items):
+        if len(out) + len(x) > limit and out:
+            return out + f" (+{len(items) - i} more)"
+        out += (", " if out else "") + x
+    return out
+
+
+def written_advice(w: dict | None) -> str:
+    """What to do about files the test runs write; without it the check, or the Verifier's own rerun, never settles."""
+    if not w:
+        return ""
+    out = []
+    if w["exclude"]:
+        out.append(f"{_some(w['exclude'], 150)} appeared or changed while the tests ran. If the tests write it, tell the Owner and add "
+                   f"{_some(['`' + exclude_line(n) + '`' for n in w['exclude']], 200)} to {w['exclude_file']} (a local list, never "
+                   "committed; one path per line). If it is the Owner's own file, ask them")
+    if w["restart"]:
+        out.append(f"{_some(w['restart'], 150)} was there before the run and changes when the tests run: end the run as abandoned, add "
+                   f"the file to {w['exclude_file']} and start again")
+    if w["command"]:
+        out.append(f"{_some(w['command'], 150)} changes while the commands run. If nobody is editing it, a command rewrites it every "
+                   "time and has to write somewhere else, which needs a new run")
+    return ". ".join(out)
 
 
 def check_failures(check: dict) -> list[str]:

@@ -132,6 +132,10 @@ def run_shell(command: str, cwd=None, timeout=None, env=None) -> tuple[int | Non
     return None, _decode(buf, state["truncated"]), True
 
 
+# Where a criterion command runs, for the Lead, who may have tried it in another shell.
+RAN_WITH = ("cmd.exe" if os.name == "nt" else "/bin/sh") + ", from the repository root"
+
+
 def run_criteria(criteria: list[dict], cwd, tail: int = 2000) -> list[dict]:
     """Run every criterion that has a command; the redacted output tail is kept, never the full output."""
     results = []

@@ -19,7 +19,7 @@ import uuid
 
 from . import __version__, adapt, artifacts, backlog as backlog_mod, cache, gates, installer, mutation, skills as sk, spec as specmod, stack
 from .adapters import ADAPTERS
-from .execcmd import run_criteria
+from .execcmd import RAN_WITH, run_criteria
 from .gates import BASELINE, HOST, SKILLS, SNAPSHOT, START_FILES, art, need
 from .recovery import reset_to_start, tree_state_id
 from .snapshot import changes_since_start, keep_out_of_commits, refuse_reason, repo_root, take
@@ -125,6 +125,11 @@ def next_action(run: dict) -> str:
     if run["state"] == "PLANNING" and run.get("planner_required"):
         return NEXT["PLANNING"].replace("optionally dispatch the Planner", "a criterion has no command, so dispatch the "
                                         "Planner first")
+    if run["state"] == "DISPATCH_VERIFIER" and run.get("written") and (run.get("scope") or run.get("still_moving")):
+        return gates.written_advice(run["written"]) + ". Then run `cf check <run>` again" + (
+            f" (other files are outside the packet too, see cf/CHECK-{run['attempt']}.json)" if run.get("scope_other") else "")
+    if run["state"] == "DISPATCH_VERIFIER" and too_many_verifiers(run):
+        return too_many_verifiers(run)
     if run["state"] == "DISPATCH_VERIFIER" and run.get("scope"):
         text = (f"the check found scope problems, listed in cf/CHECK-{run['attempt']}.json; they block `verified`. Have what "
                 "does not belong undone, then run `cf check <run>` again")
@@ -463,7 +468,7 @@ def cmd_resume(a) -> dict:
             if intr.get("role") == "verifier":
                 old = d / art("dispatch", n)
                 files[f"rejected/DISPATCH-{n}-voided-{uuid.uuid4().hex[:8]}.json"] = old.read_bytes()
-                state = "DISPATCH_VERIFIER"
+                state, run = "DISPATCH_VERIFIER", voided_one(run)
                 notes.append(f"dispatch nonce for attempt {n} voided; dispatch a new Verifier")
             run = dict(run, state=state)
         run = commit(d, "resume", "; ".join(notes)[:300],
@@ -598,21 +603,56 @@ def cmd_check(a) -> dict:
         running(run, "CHECK", "DISPATCH_VERIFIER", "VERIFYING")
         n, baseline, root = run["attempt"], load(d / BASELINE), gates.root_of(d)
         packet = load(d / art("packet", n))
-        results = run_criteria(gates.criteria_view(run, baseline)["criteria"], root, TAIL)
+        crit = gates.criteria_view(run, baseline)["criteria"]
+        before = gates.tree_hashes(d, packet)
+        # A file that is new since the dispatch came from the Verifier's own test run (or the person), not the Worker.
+        late = [f for f in before if f not in load(d / art("dispatch", n))["file_hashes"]] if run["state"] == "VERIFYING" else []
+        results = run_criteria(crit, root, TAIL)
+        after = gates.tree_hashes(d, packet)
+        moved, still = gates.moved(before, after), []
+        if moved:
+            # Prevents: a result for one version of a file standing for another (saved mid-test, or a later command
+            # rewrote what an earlier one tested). The second run counts; what moves again can't be measured.
+            results = run_criteria(crit, root, TAIL)
+            again = gates.tree_hashes(d, packet)
+            still, after = gates.moved(after, again), again
         sc = gates.scope(d, packet, run.get("slice_frozen"))
+        seen = set(run.get("written_seen", [])) | set(moved) | set(late)
+        written = gates.written_files(d, packet, (seen & set(sc["outside"])) | set(still))
         check = {"schema": "cf3-check-1", "attempt": n, "independent": False, "results": results, "scope": sc,
-                 "file_hashes": gates.tree_hashes(d, packet)}
+                 "moved": moved, "still_moving": still, "file_hashes": after}
         failed = gates.check_failures(check)
         kind = None if not sc["problems"] else "outside" if len(sc["problems"]) == 1 and sc["outside"] else "other"
         old = d / art("check", n)
         kept = {f"rejected/CHECK-{n}-superseded-{uuid.uuid4().hex[:8]}.json": old.read_bytes()} if old.is_file() else {}
         if run["state"] == "VERIFYING":  # the dispatch no longer matches the tree: void it so a new nonce follows
             kept[f"rejected/DISPATCH-{n}-voided-{uuid.uuid4().hex[:8]}.json"] = (d / art("dispatch", n)).read_bytes()
+            run = voided_one(run)
         run = commit(d, "check", f"check attempt {n}: {len(results) - len(failed)}/{len(results)} commands green"
                      + (f", scope problems: {len(sc['problems'])}" if sc["problems"] else ""),
-                     dict(run, state="DISPATCH_VERIFIER", mutated=False, scope=kind), {art("check", n): dumps(check), **kept})
-        return {"check": art("check", n), "failed": failed, "scope_problems": sc["problems"], "state": run["state"],
+                     dict(run, state="DISPATCH_VERIFIER", mutated=False, scope=kind, written=written,
+                          scope_other=bool(set(sc["outside"]) - {f for k in ("exclude", "restart", "command")
+                                                                 for f in (written or {}).get(k, [])}), written_seen=sorted(seen), still_moving=bool(still)), {art("check", n): dumps(check), **kept})
+        why = [{"id": r["id"], "exit_code": r["exit_code"], "timed_out": r["timed_out"], "output_tail": r["output_tail"][-300:]}
+               for r in results if r["id"] in failed]
+        return {"check": art("check", n), "failed": failed, **({"failures": why, "ran_with": RAN_WITH} if why else {}),
+                "scope_problems": sc["problems"], "state": run["state"],
                 "next_action": next_action(run)}
+
+
+def voided_one(run: dict) -> dict:
+    v = run.get("voided") or {}
+    return dict(run, voided={"attempt": run["attempt"], "count": 1 + (v.get("count", 0) if v.get("attempt") == run["attempt"] else 0)})
+
+
+def too_many_verifiers(run: dict) -> str:
+    """Why no more Verifiers may be sent for this attempt without the Owner, or an empty string."""
+    v = run.get("voided") or {}
+    if v.get("attempt") != run["attempt"] or v["count"] < run["max_attempts"]:
+        return ""
+    return (f"{v['count']} Verifiers were already sent for attempt {run['attempt']} and none gave a verdict that counts (files changed "
+            "under them, or they stopped). Tell the Owner what keeps changing. For one more: `cf pause <run> --reason ...`, then "
+            "`cf resume <run> --decision retry --extra-attempt`; otherwise `cf end <run> --outcome escalated`")
 
 
 def cmd_mutate(a) -> dict:
@@ -641,6 +681,11 @@ def cmd_dispatch(a) -> dict:
             gates.unchanged_since(d, packet, check["file_hashes"], "the check ran")
         except Refused as exc:
             raise Refused(f"{exc}; run `cf check <run>` again to re-measure") from None
+        # Prevents: paying a Verifier whose verdict the next test run cancels, again and again.
+        need(not check.get("still_moving"), "the results can't be tied to one version of the files, because these changed while the "
+             f"commands ran, twice: {', '.join(check.get('still_moving', []))}; {gates.written_advice(run.get('written'))}. Then run "
+             "`cf check <run>` again")
+        need(not too_many_verifiers(run), too_many_verifiers(run))
         # Prevents: a Verifier dispatched before the opt-in mutation evidence it may rely on exists.
         need(not run["settings"]["mutation_probe"] or (d / art("mutation", n)).is_file(),
              "mutation_probe is on: run `cf mutate <run>` before dispatching the Verifier")
