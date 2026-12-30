@@ -43,6 +43,9 @@ NEXT = {
     "FAILED": "run `cf retry <run>`, or `cf end <run> --outcome escalated`",
 }
 
+RESET = ("ask the Owner before adding --reset: it puts the files in this run's packets back to the start, after copying them "
+         "into the run folder; every other file stays as it is")
+
 
 # ---- run location and derived files -----------------------------------------------------------------------------
 
@@ -68,6 +71,19 @@ def read_input(arg: str) -> tuple[object, bytes]:
         raise Refused(f"{'stdin' if arg == '-' else arg} is not valid JSON: {exc}")
 
 
+def undo(d: Path, root: Path) -> dict:
+    """`--reset`: only what this run's packets list goes back to the start (recovery.reset_to_start)."""
+    writes = {w for p in (d / "lead").glob("PACKET-*.json") for w in load(p)["writes"]}
+    return reset_to_start(root, load(d / SNAPSHOT), d / START_FILES, writes, d / "reset")
+
+
+def _after_reset(done: dict | None, text: str) -> str:
+    if not done or not done["left_alone"]:
+        return text
+    return ("these changed files are in no packet, so the reset left them alone: " + ", ".join(done["left_alone"])[:300] +
+            ". Ask the Owner whose they are; if a role left them, have them removed before the next check. Then " + text)
+
+
 def _write_derived(p: Path, text: str) -> None:
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
@@ -86,13 +102,14 @@ def next_action(run: dict) -> str:
     if run["status"] == "PAUSED":
         p = run["pause"]
         extra = (" (skipping this required item needs --override)" if p.get("required") else "") + \
-                (" (the Worker was interrupted: add --reset to restore the start content)"
-                 if (p.get("interrupted") or {}).get("role") == "worker" else "")
+                (f" (the Worker was interrupted: {RESET})"
+                 if (p.get("interrupted") or {}).get("role") == "worker" and not run.get("active_slice") else "")
         return (f"tell the Owner once what failed ({p['reason'][:200]})" +
                 (f" and the proposed fix ({p['offer'][:150]})" if p.get("offer") else "") +
                 "; wait for their choice; then `cf resume <run> --decision retry|skip|abort`" + extra)
     if run["state"] == "FAILED" and gates.slice_attempt(run) >= run["max_attempts"]:
-        return "attempt limit reached: run `cf end <run> --outcome escalated`"
+        return ("attempt limit reached: run `cf end <run> --outcome escalated`. The Worker's edits stay in the files" +
+                ("" if run.get("active_slice") else f"; to undo them, {RESET}"))
     sl = gates.active_slice(run)
     if sl and run["state"] == "PASSED" and sl["slice_id"] != "integration":
         return f"run `cf advance <run>` to close slice {sl['slice_id']} and open the next one"
@@ -389,7 +406,7 @@ def cmd_resume(a) -> dict:
             run = commit(d, "resume", f"stale lock broken by the Owner (holder {broke[:80]})", run)
             return {"lock_broken": broke, "status": run["status"], "next_action": next_action(run)}
         need(run["status"] == "PAUSED", f"only a PAUSED run can resume; it is {run['status']}")
-        p, n, dec = run["pause"], run["attempt"], a.decision
+        p, n, dec, done = run["pause"], run["attempt"], a.decision, None
         intr = p.get("interrupted") or {}
         root, snap = gates.root_of(d), load(d / SNAPSHOT)
         notes = [f"decision {dec}"] + ([f"lock broken (holder {broke[:80]})"] if broke else [])
@@ -397,7 +414,7 @@ def cmd_resume(a) -> dict:
             run = commit(d, "resume", "; ".join(notes + ["run abandoned"]),
                          dict(run, status="ABANDONED", state="ABANDONED", pause=None))
             write_index(root)
-            return {"status": run["status"], "next_action": next_action(run)}
+            return {"status": run["status"], **_still_changed(d, run), "next_action": next_action(run)}
         overrides, gaps = list(run["overrides"]), list(run["gaps"])
         need(not a.override or dec == "skip", "--override applies only with --decision skip")
         if dec == "skip":
@@ -428,16 +445,16 @@ def cmd_resume(a) -> dict:
                                  dict(run, status="ESCALATED", state="ESCALATED", pause=None,
                                       attempts=run["attempts"] + [{"n": n, "result": "interrupted"}]))
                     write_index(root)
-                    return {"status": run["status"], "next_action": next_action(run)}
+                    return {"status": run["status"], **_still_changed(d, run), "next_action": next_action(run)}
             # Prevents: re-running a finished attempt or continuing a dead Worker session (invariant 8).
             need(gates.slice_attempt(run) < max_a, f"interrupted attempt {n} was the last allowed; resume with --extra-attempt, "
                             "or --decision abort")
             need(not (a.reset and run.get("active_slice")), "--reset would undo slices that already passed")
-            restored = reset_to_start(root, snap, d / START_FILES) if a.reset else []
+            done = undo(d, root) if a.reset else None
             partial = None if a.reset else {"from_attempt": n, "attempt": n + 1,
                                             "changed": changes_since_start(root, snap)}
             notes.append(f"attempt {n} closed as interrupted; attempt {n + 1} opens with a fresh Worker"
-                         + (f"; reset {len(restored)} paths to start" if a.reset else ""))
+                         + (f"; reset {len(done['restored'])} paths to start" if done else ""))
             run = dict(run, attempts=run["attempts"] + [{"n": n, "result": "interrupted"}], attempt=n + 1,
                        state="PLANNING", partial_state=partial)
         else:
@@ -453,7 +470,7 @@ def cmd_resume(a) -> dict:
                      dict(run, status="RUNNING", pause=None, open_issue=None, max_attempts=max_a,
                           overrides=overrides, gaps=gaps), files)
         out = {"status": run["status"], "state": run["state"], "attempt": run["attempt"],
-               "next_action": next_action(run)}
+               **({"reset": done} if done else {}), "next_action": _after_reset(done, next_action(run))}
         if intr.get("role") == "worker" and not a.reset:
             out["partial_state"] = run["partial_state"]
         if broke:
@@ -677,23 +694,24 @@ def cmd_retry(a) -> dict:
              f"attempt limit {run['max_attempts']} reached; only `cf end --outcome escalated`")
         # Prevents: --reset (back to the run's start) wiping slices that already passed.
         need(not (a.reset and run.get("active_slice")), "--reset would undo slices that already passed")
-        restored = reset_to_start(gates.root_of(d), load(d / SNAPSHOT), d / START_FILES) if a.reset else []
+        done = undo(d, gates.root_of(d)) if a.reset else None
         run = commit(d, "retry", f"attempt {n + 1} opened after " + (f"a PASS that cannot end: {reasons[0][:120]}" if reasons else "FAIL")
-                     + (f"; reset {len(restored)} paths to start" if a.reset else ""),
+                     + (f"; reset {len(done['restored'])} paths to start" if done else ""),
                      dict(run, state="PLANNING", attempt=n + 1, partial_state=None))
         return {"attempt": run["attempt"], **({"reasons": reasons} if reasons else {"prior_failure": art("verdict", n)}), "state": run["state"],
-                "outbox": outbox(d, "report", n + 1),
-                "next_action": next_action(run)}
+                "outbox": outbox(d, "report", n + 1), **({"reset": done} if done else {}),
+                "next_action": _after_reset(done, next_action(run))}
 
 
 def cmd_end(a) -> dict:
     d = locate(a.run)
+    need(not a.reset or a.outcome != "verified", "--reset undoes the run's edits; it goes with escalated or abandoned only")
     with run_lock(d):
         recover(d)
         try:
             run = verify(d)
         except Tampered:
-            if a.outcome != "abandoned":
+            if a.outcome != "abandoned" or a.reset:  # a reset trusts the recorded packets; it can't on a tampered run
                 raise
             run = load(d / "run.json")  # the Owner may always abandon a tampered run
         need(run["status"] in ("RUNNING", "PAUSED"), f"the run is already {run['status']}")
@@ -710,11 +728,26 @@ def cmd_end(a) -> dict:
             gaps = gates.evidence_problems(d, run, packet, report, v)[1]
             run = dict(run, gaps=run["gaps"] + [{"item": g.split(":", 1)[0], "why": g, "attempt": n} for g in gaps],
                        evidence_files=gates.evidence_hashes(d, {**report.get("evidence", {}), **v.get("evidence", {})}))
+        need(not (a.reset and run.get("active_slice")), "--reset would undo slices that already passed")
+        done = undo(d, gates.root_of(d)) if a.reset else None
         status = a.outcome.upper()
-        run = commit(d, "end", f"run ended {a.outcome}", dict(run, status=status, state=status, pause=None))
+        run = commit(d, "end", f"run ended {a.outcome}" + (f"; reset {len(done['restored'])} paths to start" if done else ""),
+                     dict(run, status=status, state=status, pause=None))
     write_index(gates.root_of(d))
     cache.render(gates.root_of(d))
-    return {"status": run["status"], "run": str(d), "degraded_guarantees": degraded(run), "gaps": run["gaps"]}
+    return {"status": run["status"], "run": str(d), "degraded_guarantees": degraded(run), "gaps": run["gaps"],
+            **({"reset": done} if done else {}), **_still_changed(d, run)}
+
+
+def _still_changed(d: Path, run: dict) -> dict:
+    # Prevents: a run given up with half-finished edits left in the files and nobody told.
+    if run["status"] == "VERIFIED":
+        return {}
+    try:
+        left = changes_since_start(gates.root_of(d), load(d / SNAPSHOT))
+    except (Refused, EnvProblem, OSError, KeyError, TypeError):  # a tampered run can still be abandoned
+        return {}
+    return {"still_changed": left, "tell_owner": "these files still differ from the start of the run"} if left else {}
 
 
 def cmd_finalize(a) -> dict:
@@ -1010,7 +1043,7 @@ def parser() -> argparse.ArgumentParser:
         sub.add_parser(verb).add_argument("run")
     r = sub.add_parser("retry")
     r.add_argument("run")
-    r.add_argument("--reset", action="store_true", help="restore changed paths and index entries to the start first")
+    r.add_argument("--reset", action="store_true", help="first put the files in the run's packets back to the start (a copy is kept in the run folder)")
     pa = sub.add_parser("pause")
     pa.add_argument("run")
     pa.add_argument("--reason", required=True)
@@ -1083,6 +1116,8 @@ def parser() -> argparse.ArgumentParser:
     e = sub.add_parser("end")
     e.add_argument("run")
     e.add_argument("--outcome", required=True, choices=("verified", "escalated", "abandoned"))
+    e.add_argument("--reset", action="store_true", help="with escalated or abandoned: put the files in the run's packets back to "
+                                                       "the start (a copy is kept in the run folder)")
     return ap
 
 

@@ -1,14 +1,18 @@
-"""`resume --reset`: put the working tree and the git index back to the start snapshot (02-architecture §4).
+"""`--reset`: put the files the run's packets list back to their start content (02-architecture §4).
 
-All-or-nothing: every needed start content and index blob is checked first; the tree and index are backed up and
-restored if the final index re-hash does not match. HEAD is never rewritten; a moved HEAD is refused with the commands.
+The person may work in the same folder during a run, so a reset touches only what a packet names, in the tree and in
+the index. Everything it changes is copied into the run folder first, and the result says what was put back, where the
+copy is and what was left alone. All-or-nothing: every needed start content and index blob is checked before the first
+write, and a failure halfway puts the tree and the index back. HEAD is never rewritten; a moved HEAD is refused with
+the commands.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
-from .snapshot import _entries_bytes, _ok, changes_since_start, git, head_state, index_entries
-from .state import Refused, sha
+from .snapshot import _ok, changes_since_start, git, head_state, index_entries, was_ignored
+from .state import Refused, dumps, now, sha
 
 
 def tree_state_id(root: Path, snap: dict) -> str:
@@ -25,17 +29,15 @@ def _in_head(root: Path, head: str | None, path: str) -> bool:
     return bool(head) and git(root, "cat-file", "-e", f"{head}:{path}").returncode == 0
 
 
-def plan_reset(root: Path, snap: dict, start_files: Path) -> tuple[list[tuple[str, str, object]], list[str]]:
+def _start_actions(root: Path, snap: dict, start_files: Path, paths) -> tuple[list[tuple[str, str, object]], list[str]]:
     """([(path, action, source)], unrecoverable) where action is write|checkout|delete."""
-    hs = head_state(root)
-    if (hs["head"], hs["branch"]) != (snap["head"], snap["branch"]):
-        raise Refused("head_moved: cf does not rewrite history. Run `git switch " + (snap["branch"] or "<branch>").replace(
-            "refs/heads/", "") + f"` and `git reset --soft {snap['head']}` yourself, then `cf resume --reset` again")
     actions, bad = [], []
-    for path in changes_since_start(root, snap):
+    for path in paths:
         p = root / path
         if p.is_dir() and not p.is_symlink():
             bad.append(f"{path} (a directory; restore it by hand)")
+        elif not p.parent.resolve().is_relative_to(root):
+            bad.append(f"{path} (its folder leads outside the repository)")
         elif path in snap["files"]:
             h = snap["files"][path]
             if h is None:
@@ -48,7 +50,18 @@ def plan_reset(root: Path, snap: dict, start_files: Path) -> tuple[list[tuple[st
             actions.append((path, "checkout", None))
         else:
             actions.append((path, "delete", None))
-    entries = snap["index_entries"]
+    return actions, bad
+
+
+def plan_reset(root: Path, snap: dict, start_files: Path, only=None) -> tuple[list[tuple[str, str, object]], list[str]]:
+    """What it takes to put every changed path (or only those in `only`) back to the start; refuses a moved HEAD."""
+    hs = head_state(root)
+    if (hs["head"], hs["branch"]) != (snap["head"], snap["branch"]):
+        raise Refused("head_moved: cf does not rewrite history. Run `git switch " + (snap["branch"] or "<branch>").replace(
+            "refs/heads/", "") + f"` and `git reset --soft {snap['head']}` yourself, then `cf resume --reset` again")
+    changed = [p for p in changes_since_start(root, snap) if only is None or p in only]
+    actions, bad = _start_actions(root, snap, start_files, changed)
+    entries = [e for e in snap["index_entries"] if only is None or e[3] in only]
     if entries:
         r = git(root, "cat-file", "--batch-check", input_=("\n".join(e[1] for e in entries) + "\n").encode())
         missing = [e[3] for e, line in zip(entries, r.stdout.decode().splitlines()) if line.endswith("missing")]
@@ -56,45 +69,100 @@ def plan_reset(root: Path, snap: dict, start_files: Path) -> tuple[list[tuple[st
     return actions, bad
 
 
-def reset_to_start(root: Path, snap: dict, start_files: Path) -> list[str]:
-    """Restore changed paths and index entries; returns the restored paths. Refuses (changing nothing) if anything
-    needed is unavailable."""
-    actions, bad = plan_reset(root, snap, start_files)
+def _read(p: Path):
+    """What a path holds, so it can be put back exactly: ("link", text), ("file", bytes, mode) or None."""
+    if p.is_symlink():
+        return ("link", os.readlink(p))
+    return ("file", p.read_bytes(), p.stat().st_mode) if p.is_file() else None
+
+
+def _put(p: Path, was) -> None:
+    if p.is_symlink() or p.is_file():
+        p.unlink()  # never write through a link
+    if was is None:
+        return
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if was[0] == "link":
+        os.symlink(was[1], p)
+    else:
+        p.write_bytes(was[1])
+        os.chmod(p, was[2])
+
+
+def restore_index(root: Path, snap: dict, only: set) -> None:
+    """Put the index entries of `only` back to the start; every other entry stays as the person staged it."""
+    start = [e for e in snap["index_entries"] if e[3] in only]
+    current = [e for e in index_entries(root) if e[3] in only]
+    if current == start:
+        return
+    lines = [f"0 {'0' * len(e[1])}\t{e[3]}" for e in current] + [f"{m} {b} {s}\t{p}" for m, b, s, p in start]
+    _ok(git(root, "update-index", "-z", "--index-info", input_=b"".join(x.encode("utf-8") + b"\0" for x in lines)),
+        "the saved index entries")
+    if [e for e in index_entries(root) if e[3] in only] != start:
+        raise Refused("the restored index entries do not match the start snapshot")
+
+
+def _keep_copy(folder: Path, held: dict, index: bytes | None) -> Path:
+    """Copy everything a reset is about to change to a new folder inside the run."""
+    n = 1
+    while (folder / str(n)).exists():
+        n += 1
+    dst = folder / str(n)
+    dst.mkdir(parents=True)
+    for path, was in held.items():
+        if was is not None:
+            p = dst / "files" / path
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(was[1] if was[0] == "file" else b"symlink to " + os.fsencode(was[1]))
+    if index is not None:
+        (dst / "index").write_bytes(index)  # what was staged; its blobs stay in the object store
+    return dst
+
+
+def reset_to_start(root: Path, snap: dict, start_files: Path, writes, copies: Path) -> dict:
+    """Restore the files in `writes` (every packet's); returns {restored, copy, left_alone}. Refuses, changing nothing,
+    if any start content it needs is unavailable."""
+    # Prevents: a reset deleting or undoing the person's own work in the same folder.
+    unknown = {w for w in writes if w not in snap["files"] and was_ignored(snap, w) and not _in_head(root, snap["head"], w)}
+    only = set(writes) - unknown
+    actions, bad = plan_reset(root, snap, start_files, only)
     if bad:
         raise Refused("cannot --reset, nothing was changed; unrecoverable: " + "; ".join(bad) +
                       ". Restore these by hand, or resume without --reset")
     index_file = root / git(root, "rev-parse", "--git-path", "index").stdout.decode().strip()
-    index_backup = index_file.read_bytes() if index_file.is_file() else None
-    tree_backup = {path: ((root / path).read_bytes() if (root / path).is_file() else None) for path, _, _ in actions}
+    index_was = index_file.read_bytes() if index_file.is_file() else None
+    held = {path: _read(root / path) for path, _, _ in actions}
+    staged = [e for e in index_entries(root) if e[3] in only] != [e for e in snap["index_entries"] if e[3] in only]
+    copy = _keep_copy(copies, held, index_was) if actions or staged else None
     try:
         for path, action, src in actions:
             p = root / path
-            if action == "write":
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_bytes(Path(src).read_bytes())
-            elif action == "checkout":
-                _ok(git(root, "checkout", snap["head"], "--", path), f"start content of {path}")
-            elif p.is_file() or p.is_symlink():
-                p.unlink()
-        _ok(git(root, "read-tree", "--reset", snap["head"]) if snap["head"] else git(root, "read-tree", "--empty"),
-            "the start commit")
-        info = b"".join(f"{m} {b} {s}\t{p}".encode("utf-8") + b"\0" for m, b, s, p in snap["index_entries"])
-        _ok(git(root, "update-index", "-z", "--index-info", input_=info), "the saved index entries")
-        if sha(_entries_bytes(index_entries(root))) != snap["index_entries_sha256"]:
-            raise Refused("the restored index entries do not hash to the start snapshot")
-        left = changes_since_start(root, snap)
+            if action == "checkout":
+                if p.is_symlink():
+                    p.unlink()
+                _ok(git(root, "--literal-pathspecs", "checkout", snap["head"], "--", path), f"start content of {path}")
+            else:
+                mode = held[path][2] if held[path] and held[path][0] == "file" else 0o644
+                _put(p, ("file", Path(src).read_bytes(), mode) if action == "write" else None)
+        restore_index(root, snap, only)
+        left = [p for p in changes_since_start(root, snap) if p in only]
         if left:
             raise Refused(f"paths still differ from the start after the reset: {', '.join(left)}")
-    except BaseException:
-        for path, data in tree_backup.items():
-            p = root / path
-            if data is None:
-                if p.is_file():
-                    p.unlink()
-            else:
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_bytes(data)
-        if index_backup is not None:
-            index_file.write_bytes(index_backup)
+    except BaseException as exc:
+        stuck = []
+        for path, was in held.items():
+            try:
+                _put(root / path, was)
+            except OSError:  # e.g. a file held open on Windows: go on, so one file cannot strand the others
+                stuck.append(path)
+        if index_was is not None:
+            index_file.write_bytes(index_was)
+        if stuck:
+            raise Refused(f"the reset failed ({exc}) and these files could not be put back: {', '.join(stuck)}; "
+                          f"their content is in {copy}") from exc
         raise
-    return [a[0] for a in actions]
+    out = {"restored": [a[0] for a in actions], "copy": str(copy) if copy else None,
+           "left_alone": sorted(set(changes_since_start(root, snap)) | {w for w in unknown if (root / w).is_file()})}
+    if copy:
+        (copy / "RESET.json").write_bytes(dumps(dict(out, at=now())))
+    return out

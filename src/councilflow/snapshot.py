@@ -135,6 +135,12 @@ def changes_since_start(root: Path, snap: dict) -> list[str]:
     return sorted(f for f in changed if not CACHE_DIRS & set(f.split("/")) and f.split("/")[0] != ".councilflow")
 
 
+def was_ignored(snap: dict, path: str) -> bool:
+    """True when git ignored the path (or a folder above it) at the start, so cf holds no start content for it."""
+    parts = path.split("/")
+    return path in snap["ignored"] or any("/".join(parts[:i]) + "/" in snap["ignored"] for i in range(1, len(parts)))
+
+
 def index_head_problems(root: Path, snap: dict) -> list[str]:
     """index_changed / head_moved relative to the snapshot (invariant 11b); other refs are deliberately not compared."""
     out = []

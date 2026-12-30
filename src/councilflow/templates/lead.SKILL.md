@@ -41,7 +41,7 @@ When the Planner returns slices (tasks over about 5 files or 150 lines), save th
 
 - A role returns `blocker.kind: "tool_unavailable"`, or you see an MCP/CLI error: run `cf pause <run> --reason "<what failed>" --item <tool or skill id> --offer "<proposed fix>"`. If a Worker or Verifier died mid-step without a valid artifact, add `--interrupted worker|verifier`.
 - Tell the Owner **once**: what failed, the proposed fix, and the choice: retry, continue without it (skip), or abort. Then wait. Do not retry on your own.
-- Resume with the Owner's choice: `cf resume <run> --decision retry|skip|abort`. Add only the flags the Owner chose: `--override` (skip a required item), `--reset` (restore the start content after an interrupted Worker), `--extra-attempt`, `--side-effects done|not-done|unknown` (when the packet had side-effecting steps).
+- Resume with the Owner's choice: `cf resume <run> --decision retry|skip|abort`. Add only the flags the Owner chose: `--override` (skip a required item), `--reset` (after an interrupted Worker: puts the files in this run's packets back to the start, copies them into the run folder first, and leaves every other file alone; read the Owner its `left_alone` list), `--extra-attempt`, `--side-effects done|not-done|unknown` (when the packet had side-effecting steps).
 - After an interrupted Worker, dispatch a **fresh** Worker for the new attempt; the packet's `partial_state` lists the files left half-edited.
 - Exit code 3 means the run is PAUSED: stop and follow `cf next <run>`.
 - After a context reset, read `<run>/checkpoint.md` and run `cf next <run>`; do not re-read old attempts. `checkpoint.md` is a summary, never evidence.
