@@ -11,12 +11,19 @@ import json
 import os
 from pathlib import Path
 
-from .state import file_sha, load, now
+from .state import file_sha as _sha, load, now
 
 CACHE = Path(".councilflow") / "cache"
 CAP = 400  # newest entries kept; shortcut: flat list, move to per-path index if repos outgrow it
 READ_CAP = 16_000  # characters of findings every role reads (about 4,000 tokens); the newest win
 NOTES_CAP = 4_000  # characters of the Lead's own notes
+
+
+def file_sha(p: Path) -> str | None:
+    try:
+        return _sha(p)
+    except OSError:  # a name the system can't hold: advice about it is never a reason to stop
+        return None
 
 
 def _write(p: Path, text: str) -> None:

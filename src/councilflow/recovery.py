@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from .snapshot import _ok, changes_since_start, git, head_state, index_entries, nested_repo, was_ignored
+from .snapshot import _ok, blocking, changes_since_start, git, head_state, index_entries, nested_repo, was_ignored
 from .state import Refused, dumps, now, sha
 
 
@@ -33,13 +33,14 @@ def _start_actions(root: Path, snap: dict, start_files: Path, paths) -> tuple[li
     """([(path, action, source)], unrecoverable) where action is write|checkout|delete."""
     actions, bad = [], []
     for path in paths:
-        p = root / path
-        if nested_repo(root, path):
+        p, block = root / path, blocking(root, path)
+        if block:
+            # Prevents: git clearing the person's file or link out of the way, unnamed and uncopied.
+            bad.append(f"{path} ({block[0]} is now a {block[1]}, not a folder; move it away first)")
+        elif nested_repo(root, path):
             bad.append(f"{path} (inside another git repository; restore it there)")
         elif p.is_dir() and not p.is_symlink():
             bad.append(f"{path} (a directory; restore it by hand)")
-        elif not p.parent.resolve().is_relative_to(root):
-            bad.append(f"{path} (its folder leads outside the repository)")
         elif path in snap["files"]:
             h = snap["files"][path]
             if h is None:
@@ -59,8 +60,11 @@ def plan_reset(root: Path, snap: dict, start_files: Path, only=None) -> tuple[li
     """What it takes to put every changed path (or only those in `only`) back to the start; refuses a moved HEAD."""
     hs = head_state(root)
     if (hs["head"], hs["branch"]) != (snap["head"], snap["branch"]):
+        if not snap["head"]:
+            raise Refused("head_moved: the repository had no commit when the run started, so there is nothing to go back to. "
+                          "Go on without --reset and undo the edits by hand")
         raise Refused("head_moved: cf does not rewrite history. Run `git switch " + (snap["branch"] or "<branch>").replace(
-            "refs/heads/", "") + f"` and `git reset --soft {snap['head']}` yourself, then `cf resume --reset` again")
+            "refs/heads/", "") + f"` and `git reset --soft {snap['head']}` yourself, then the same command again")
     changed = [p for p in changes_since_start(root, snap) if only is None or p in only]
     actions, bad = _start_actions(root, snap, start_files, changed)
     entries = [e for e in snap["index_entries"] if only is None or e[3] in only]
@@ -104,6 +108,11 @@ def restore_index(root: Path, snap: dict, only: set) -> None:
         raise Refused("the restored index entries do not match the start snapshot")
 
 
+def _unfinished(folder: Path) -> list[str]:
+    """Copies of earlier resets that never got to the end: they hold the only record of what those replaced."""
+    return [str(p) for p in sorted(folder.glob("*")) if p.is_dir() and not (p / "RESET.json").is_file()]
+
+
 def _keep_copy(folder: Path, held: dict, index: bytes | None) -> Path:
     """Copy everything a reset is about to change to a new folder inside the run."""
     n = 1
@@ -130,11 +139,12 @@ def reset_to_start(root: Path, snap: dict, start_files: Path, writes, copies: Pa
     actions, bad = plan_reset(root, snap, start_files, only)
     if bad:
         raise Refused("cannot --reset, nothing was changed; unrecoverable: " + "; ".join(bad) +
-                      ". Restore these by hand, or resume without --reset")
+                      ". Sort these out by hand and run it again, or go on without --reset")
     index_file = root / git(root, "rev-parse", "--git-path", "index").stdout.decode().strip()
     index_was = index_file.read_bytes() if index_file.is_file() else None
     held = {path: _read(root / path) for path, _, _ in actions}
     staged = [e for e in index_entries(root) if e[3] in only] != [e for e in snap["index_entries"] if e[3] in only]
+    earlier = _unfinished(copies)
     copy = _keep_copy(copies, held, index_was) if actions or staged else None
     try:
         for path, action, src in actions:
@@ -145,6 +155,8 @@ def reset_to_start(root: Path, snap: dict, start_files: Path, writes, copies: Pa
                 _ok(git(root, "--literal-pathspecs", "checkout", snap["head"], "--", path), f"start content of {path}")
             else:
                 mode = held[path][2] if held[path] and held[path][0] == "file" else 0o644
+                if "exec" in snap:
+                    mode = mode | 0o111 if path in snap["exec"] else mode & ~0o111
                 _put(p, ("file", Path(src).read_bytes(), mode) if action == "write" else None)
         restore_index(root, snap, only)
         left = [p for p in changes_since_start(root, snap) if p in only]
@@ -165,6 +177,8 @@ def reset_to_start(root: Path, snap: dict, start_files: Path, writes, copies: Pa
         raise
     out = {"restored": [a[0] for a in actions], "copy": str(copy) if copy else None,
            "left_alone": sorted(set(changes_since_start(root, snap)) | {w for w in unknown if (root / w).is_file()})}
+    if earlier:
+        out["unfinished"] = earlier
     if copy:
         (copy / "RESET.json").write_bytes(dumps(dict(out, at=now())))
     return out

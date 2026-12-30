@@ -143,6 +143,14 @@ def _backup(target: Path) -> None:
     shutil.copy2(target, dst)
 
 
+def _shared(scope: str) -> dict:
+    """The profile for all repositories, when this install is for one repository and must not change what the others use."""
+    try:
+        return (sk.read_profile(sk.global_profile_path()) or {}) if scope == "repo" else {}
+    except Refused:  # cf doctor reports a broken one
+        return {}
+
+
 def cmd_init(a, root: Path | None) -> dict:
     interactive = not a.non_interactive
     layout, install_target = own_layout(a)
@@ -172,7 +180,7 @@ def cmd_init(a, root: Path | None) -> dict:
         _ask("You already have a profile. Keep its skills?", "yes", ("yes", "no"), interactive) == "yes"
     work = a.work or _ask("2. What kind of work?", "mixed", tuple(WORK), interactive and not keep)
     preset = a.preset or _ask("3. Start from which profile?", "recommended", ("recommended", "2x", "empty"), interactive and not keep)
-    strict = a.strictness or _ask("4. Strictness?", old.get("profile", "standard"), ("minimal", "standard", "strict"), interactive)
+    strict = a.strictness or _ask("4. Strictness?", old.get("profile") or _shared(scope).get("profile", "standard"), ("minimal", "standard", "strict"), interactive)
     prof, notes = build_profile(root, work, strict, preset, found, mcps)
     prof, more = carry(prof, old, not keep, {"profile"})
     notes = more if keep else notes + more
@@ -210,6 +218,8 @@ def cmd_init(a, root: Path | None) -> dict:
     installed = {}
     for h in hosts:
         models = {r: prof["roles"][r]["model"] for r in ("planner", "worker", "verifier") if prof["roles"][r].get("model")}
+        if scope == "repo":
+            models = {**ADAPTERS[h]().profile_models(root), **models}
         paths = ADAPTERS[h]().install(install_target or sk.home(), layout, models, root=root)
         installed[h] = len(paths)
     doc = doctor(root, layout, install_target)

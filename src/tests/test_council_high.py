@@ -262,11 +262,11 @@ class AdaptedSkills(RepoCase):
     def test_the_library_copy_is_the_one_delivered(self):
         snap, problems = sk.snapshot(self.repo, "t", spec_skills=["shipper"])
         got = Path(next(s for s in snap["roles"]["worker"] if s["id"] == "shipper")["path"])
-        self.assertEqual(got, Path(self.added["path"]))
+        self.assertEqual(got.resolve(), Path(self.added["path"]).resolve())
         self.assertNotIn("git push", got.read_text(encoding="utf-8"))
 
     def test_the_library_list_shows_the_copy(self):
-        self.assertEqual(self.ok("skills", "library")["library"][0]["path"], self.added["path"])
+        self.assertTrue(Path(self.ok("skills", "library")["library"][0]["path"]).samefile(self.added["path"]))
 
     def test_the_original_is_not_preloaded_beside_it(self):
         gp = sk.global_profile_path()

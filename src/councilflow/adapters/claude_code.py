@@ -92,4 +92,4 @@ class ClaudeCode(Adapter):
         except Exception:  # reported by cf doctor
             return {}
         return {role: [found[it["id"]][0]["host_name"] for it in prof["roles"].get(role, {}).get("skills", [])
-                       if found.get(it["id"]) and it["id"] not in prof.get("library", [])] for role in ROLES}
+                       if found.get(it["id"]) and not {it["id"], found[it["id"]][0]["id"]} & set(prof.get("library", []))] for role in ROLES}

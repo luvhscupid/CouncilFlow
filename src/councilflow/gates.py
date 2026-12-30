@@ -5,7 +5,8 @@ from pathlib import Path
 import re
 
 from . import artifacts, mutation
-from .snapshot import changes_since_start, git, head_state, index_head_problems, nested_repo
+from .snapshot import (CACHE_DIRS, blocking, changes_since_start, content_id, git, head_state, index_head_problems, nested_repo,
+                       overlooked, sensitive)
 from .state import Refused, file_sha, load, sha
 
 # Logical artifact names (05-spec) -> run-relative paths (12-owner-additions OD-2).
@@ -56,6 +57,25 @@ def ignored_writes(root: Path, packet: dict) -> list[str]:
     return out
 
 
+def unseen_write(root: Path, w: str, replacing=()) -> str | None:
+    """Why no check could see a change to `w`, for the paths git itself never reports. `replacing`: paths the packet lists
+    too, so a link among them may be on its way to becoming a folder."""
+    block = blocking(root, w)
+    if block and block[1] == "link" and block[0] not in replacing:
+        return f"{w} (its folder {block[0]} is a link; list the real path)"
+    if w.split("/")[0].lower() == ".git":
+        return f"{w} (git's own folder)"
+    return f"{w} (git was told to overlook its changes: `git update-index --no-skip-worktree --no-assume-unchanged`)" \
+        if overlooked(root, w) else None
+
+
+def left_out(root: Path, packet: dict, report: dict) -> list[str]:
+    """Files the Worker says it changed that git ignores and the packet doesn't list."""
+    names = [f for f in report["changed_files"] if f not in packet["writes"] and not CACHE_DIRS & set(f.split("/"))
+             and f.split("/")[0] != ".councilflow" and (root / f).exists()]
+    return ignored_writes(root, {"writes": names})
+
+
 def scope(d: Path, packet: dict, frozen: dict | None = None) -> dict:
     """Changed paths since start vs the packet's writes, plus index/HEAD problems — from git and disk, not from a report.
 
@@ -65,7 +85,7 @@ def scope(d: Path, packet: dict, frozen: dict | None = None) -> dict:
     changed = changes_since_start(root, snap)
     writes, frozen = set(packet["writes"]), frozen or {}
     # Prevents: unrequested edits outside the declared writes, caught from the tree rather than self-report.
-    outside = [f for f in changed if f not in writes and (f not in frozen or file_sha(root / f) != frozen[f])]
+    outside = [f for f in changed if f not in writes and (f not in frozen or content_id(root, f) != frozen[f])]
     # Prevents: a slice silently undoing an earlier slice's file back to its start content (M7 scope isolation).
     outside += [f for f in sorted(frozen) if f not in changed and f not in writes]
     problems = [f"changed outside the declared writes: {', '.join(outside)}"] if outside else []
@@ -74,6 +94,7 @@ def scope(d: Path, packet: dict, frozen: dict | None = None) -> dict:
     # Prevents: a run ending verified on a file that a commit, and so a fresh clone, would not have.
     problems += [f"the packet lists {w}, which is in its own git repository ({nested_repo(root, w)}), so this one never commits it"
                  for w in sorted(writes) if nested_repo(root, w)]
+    problems += [f"no check can see changes to {why}" for why in (unseen_write(root, w) for w in sorted(writes)) if why]
     problems += [f"the packet lists {w}, which git ignores, so nobody else would get it" for w in ignored_writes(root, packet)]
     problems += index_head_problems(root, snap)
     return {"changed": changed, "outside": outside, "problems": problems}
@@ -82,7 +103,7 @@ def scope(d: Path, packet: dict, frozen: dict | None = None) -> dict:
 def tree_hashes(d: Path, packet: dict) -> dict:
     root, snap = root_of(d), load(Path(d) / SNAPSHOT)
     names = sorted(set(changes_since_start(root, snap)) | set(packet["writes"]))
-    return {n: file_sha(root / n) for n in names}
+    return {n: content_id(root, n) for n in names}
 
 
 def moved(a: dict, b: dict) -> list[str]:
@@ -102,7 +123,10 @@ def written_files(d: Path, packet: dict, names) -> dict | None:
     root, snap = root_of(d), load(Path(d) / SNAPSHOT)
     out = {"exclude": [], "restart": [], "command": []}
     for n in sorted(names):
-        if n in packet["writes"] or git(root, "--literal-pathspecs", "ls-files", "--error-unmatch", "--", n).returncode == 0:
+        # an exclude line does nothing for a key file (reported even when ignored), in another repository, or against a `!` rule
+        rule = git(root, "check-ignore", "-v", "--no-index", "--", n).stdout.decode("utf-8", "replace")
+        forced = re.match(r"[^\t]*\.gitignore:\d+:!", rule)
+        if n in packet["writes"] or sensitive(n) or nested_repo(root, n) or forced or git(root, "--literal-pathspecs", "ls-files", "--error-unmatch", "--", n).returncode == 0:
             out["command"].append(n)
         else:
             out["restart" if n in snap["files"] else "exclude"].append(n)
@@ -136,7 +160,7 @@ def written_advice(w: dict | None) -> str:
     if w["exclude"]:
         out.append(f"{_some(w['exclude'], 150)} appeared or changed while the tests ran. If the tests write it, tell the Owner and add "
                    f"{_some(['`' + exclude_line(n) + '`' for n in w['exclude']], 200)} to {w['exclude_file']} (a local list, never "
-                   "committed; one path per line). If it is the Owner's own file, ask them")
+                   "committed; one path per line; if it has a different name every time, a pattern such as `/reports/*.xml`). If it is the Owner's own file, ask them")
     if w["restart"]:
         out.append(f"{_some(w['restart'], 150)} was there before the run and changes when the tests run: end the run as abandoned, add "
                    f"the file to {w['exclude_file']} and start again")
@@ -219,12 +243,13 @@ def meaningfulness(d: Path, run: dict, baseline: dict, v: dict) -> None:
     need(sorted(got) == sorted(command_ids), "command_meaningfulness must have exactly one entry per command criterion "
          f"({', '.join(command_ids) or 'none'}); got {', '.join(got) or 'none'}")
     root = root_of(d)
+    for m in v["command_meaningfulness"] if v["outcome"] == "PASS" else []:  # first: no other mistake may hide this answer
+        if not m["meaningful"] or m["would_fail_without_change"] == "no":
+            raise Judged(f"{m['id']}: a PASS cannot rest on a command the Verifier judged meaningless", passes_anyway(v))
     for m in v["command_meaningfulness"]:
         missing = [r for r in m["evidence_refs"] if not _ref_exists(d, root, r)]
         need(not missing, f"{m['id']}: evidence_refs point at nothing: {', '.join(missing)}")
         if v["outcome"] == "PASS":
-            if not m["meaningful"] or m["would_fail_without_change"] == "no":
-                raise Judged(f"{m['id']}: a PASS cannot rest on a command the Verifier judged meaningless", passes_anyway(v))
             need(m["would_fail_without_change"] != "unclear" or run["settings"]["mutation_probe"],
                  f"{m['id']}: whether the command would fail without the change has to be found out, not guessed: a fresh Verifier "
                  "puts the start content in a copy outside the repository, runs the command there and says in `basis` what it saw")
@@ -319,6 +344,8 @@ def history_way_out(d: Path, then: str) -> str:
         return set(git(root, "diff", "--name-only", "-z", *args).stdout.decode("utf-8", "replace").split("\0")) - {""}
     tree = git(root, "ls-tree", "-r", "-z", start).stdout.decode("utf-8", "replace").split("\0") if start else []
     at_start = sorted([x.split("\t", 1)[0].split()[0], x.split("\t", 1)[0].split()[2], x.split("\t", 1)[1]] for x in tree if x)
+    listed = {w for p in (Path(d) / "lead").glob("PACKET-*.json") for w in load(p)["writes"]}
+    others = [f for f in changes_since_start(root, snap) if f not in listed]
     why = ("the repository had no commit at the start" if not start else
            "the branch was switched" if hs["branch"] != snap["branch"] else
            "something was already staged at the start" if at_start != sorted([m, b, p] for m, b, _, p in snap["index_entries"]) else
@@ -326,7 +353,8 @@ def history_way_out(d: Path, then: str) -> str:
            if git(root, "merge-base", "--is-ancestor", start, "HEAD").returncode else
            "a merge, cherry-pick or revert is under way" if any(
                git(root, "rev-parse", "-q", "--verify", x).returncode == 0 for x in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"))
-           else "a staged version differs from the file" if names() & names("--cached") else "")
+           else "a staged version differs from the file" if names() & names("--cached") else
+           f"files that no packet lists changed too, and they would still block it: {_some(others, 200)}" if others else "")
     if why:
         return (f"; a retry can't fix this. The branch has to be back on {(snap['branch'] or 'the start').replace('refs/heads/', '')} at "
                 f"{(start or 'no commit')[:12]} with only the start's entries staged, and cf can't name a safe way ({why}). Ask the Owner; "
@@ -413,7 +441,7 @@ def slice_writes(run: dict, packet: dict) -> None:
 
 def changed_hashes(d: Path) -> dict:
     root = root_of(d)
-    return {f: file_sha(root / f) for f in changes_since_start(root, load(Path(d) / SNAPSHOT))}
+    return {f: content_id(root, f) for f in changes_since_start(root, load(Path(d) / SNAPSHOT))}
 
 
 def slice_attempt(run: dict) -> int:

@@ -147,7 +147,8 @@ def add(path: str, take: str | None, new_id: str | None, replace: str | None, ke
     gp.parent.mkdir(parents=True, exist_ok=True)
     gp.write_bytes(dumps(prof))
     return {"added": sid, "path": str(dst / "SKILL.md"), "sections": side["sections"], "dropped": side["dropped"],
-            "replaced": replace, "library": prof["library"]}
+            "replaced": replace, "library": prof["library"],
+            "next_action": "run `cf adapter install --host claude-code`, so that no role loads the original skill at its start"}
 
 
 def library(root: Path | None) -> dict:

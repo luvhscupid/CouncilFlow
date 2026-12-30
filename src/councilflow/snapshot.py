@@ -64,6 +64,38 @@ def path_sha(p: Path) -> str | None:
     return sha(b"symlink\0" + os.fsencode(os.readlink(p))) if p.is_symlink() else file_sha(p)
 
 
+def content_id(root: Path, path: str) -> str | None:
+    """Everything about a path that a test can notice: its content, where a link points and what is behind it (only
+    inside the repository), and the exec bit. A plain file has its sha256, None means there is no file."""
+    p = Path(root) / path
+    out = path_sha(p)
+    if p.is_symlink():
+        real = p.resolve()
+        return sha(f"{out} {file_sha(real) if real.is_relative_to(Path(root).resolve()) else None}".encode("utf-8"))
+    return f"{out}+x" if out and _executable(p) else out
+
+
+def _executable(p: Path) -> bool:
+    return os.name != "nt" and bool(p.stat().st_mode & 0o100)  # Windows has no exec bit
+
+
+def blocking(root: Path, path: str) -> tuple[str, str] | None:
+    """(folder, "file" or "link") for the first folder above `path` that is no longer a real folder. Git never tracks a
+    file behind one, and putting `path` back would destroy it or write through it."""
+    parts = path.split("/")
+    for i in range(1, len(parts)):
+        q = Path(root) / "/".join(parts[:i])
+        if q.is_symlink() or (q.exists() and not q.is_dir()):
+            return "/".join(parts[:i]), "link" if q.is_symlink() else "file"
+    return None
+
+
+def overlooked(root: Path, path: str) -> bool:
+    """True when git was told not to look at changes in this tracked file (skip-worktree, assume-unchanged)."""
+    flag = git(root, "--literal-pathspecs", "ls-files", "-v", "--", path).stdout[:1].decode("ascii", "replace")
+    return flag == "S" or flag.islower()
+
+
 def keep_out_of_commits(root: Path) -> None:
     """Run records, caches and lessons are local. A repo skills profile stays visible: it is the user's to commit."""
     p = Path(root) / ".councilflow" / ".gitignore"
@@ -123,6 +155,8 @@ def take(root: Path) -> tuple[dict, dict[str, bytes]]:
     snap = {"schema": SCHEMA, "root": str(root), "nested": True, **st, "index_entries": entries,
             "index_entries_sha256": sha(_entries_bytes(entries)), "taken_at": now()}
     kept, total = {}, 0
+    snap["exec"] = sorted(n for n, h in st["files"].items() if h and not (root / n).is_symlink() and (root / n).is_file()
+                          and _executable(root / n))
     for name, h in st["files"].items():
         p = root / name
         if h is None or p.is_symlink() or not p.is_file() or nested_repo(root, name):
@@ -142,7 +176,7 @@ def _entries_bytes(entries) -> bytes:
     return "\0".join(f"{m} {b} {s}\t{p}" for m, b, s, p in entries).encode("utf-8")
 
 
-def _sensitive(path: str) -> bool:
+def sensitive(path: str) -> bool:
     return any(fnmatch.fnmatch(part, pat) for part in path.split("/") for pat in SENSITIVE)
 
 
@@ -157,7 +191,7 @@ def changes_since_start(root: Path, snap: dict) -> list[str]:
     changed = {f for f in committed | set(st["files"]) if f not in snap["files"]}
     changed |= {f for f, h in snap["files"].items() if (st["files"].get(f) if f.endswith("/") else path_sha(root / f)) != h}
     # Prevents: a new secrets/key file hidden by .gitignore escaping the scope gate.
-    changed |= {f.rstrip("/") for f in set(st["ignored"]) - set(snap["ignored"]) if _sensitive(f.rstrip("/"))}
+    changed |= {f.rstrip("/") for f in set(st["ignored"]) - set(snap["ignored"]) if sensitive(f.rstrip("/"))}
     return sorted(f for f in changed if not CACHE_DIRS & set(f.split("/")) and f.split("/")[0] != ".councilflow")
 
 

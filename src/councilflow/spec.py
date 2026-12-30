@@ -17,7 +17,7 @@ import uuid
 
 from . import artifacts, cache, snapshot
 from .execcmd import run_criteria, run_shell
-from .state import Refused, dumps, file_sha, load, sha
+from .state import Refused, dumps, load, sha
 
 SCHEMA = "cf3-spec-1"
 BLOCK = re.compile(r"^```json cf-spec[ \t]*\n(.*?)^```", re.M | re.S)
@@ -201,7 +201,7 @@ def review_start(root: Path, spec_path: str) -> dict:
         if paths or ih:
             mutations.append({"id": c["id"], "paths": paths, "index_head": ih})
         snap = after
-    hashes = {w: file_sha(Path(root) / w) for w in spec["writes"]}
+    hashes = {w: snapshot.content_id(root, w) for w in spec["writes"]}
     disp = {"schema": "cf3-review-1", "nonce": uuid.uuid4().hex, "root": str(Path(root).resolve()), "spec": str(spec_path), "spec_sha256": sha(raw),
             "criteria": crit, "results": results, "file_hashes": hashes, "mutations": mutations,
             "created_at": datetime.now().astimezone().isoformat(timespec="seconds")}
@@ -232,7 +232,7 @@ def review_verdict(review_dir: str, src: str) -> dict:
     _need(sorted(got) == sorted(ids), f"verdict must judge every criterion exactly once ({', '.join(ids)})")
     root = Path(disp["root"])
     # Prevents: a review describing a tree that changed after the commands ran.
-    moved = [w for w, h in disp["file_hashes"].items() if file_sha(root / w) != h]
+    moved = [w for w, h in disp["file_hashes"].items() if snapshot.content_id(root, w) != h]
     _need(not moved, f"files changed since the review ran: {', '.join(moved)}; start a new review")
     red = [r["id"] for r in disp["results"] if r["exit_code"] != 0 or r["timed_out"]]
     _need(v["outcome"] == "FAIL" or (not red and all(c["result"] == "pass" for c in v["criteria"])),

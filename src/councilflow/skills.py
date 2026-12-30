@@ -239,8 +239,8 @@ def discover(root: Path | None) -> dict[str, list[dict]]:
 def prefer_library(found: dict[str, list[dict]], profile: dict) -> dict[str, list[dict]]:
     """The same map with the adapted copy first for every skill in the profile's library."""
     # Prevents: a role being sent to the original skill, with the sections the adaptation dropped still in it.
-    lib = set(profile.get("library", []))
-    return {sid: sorted(locs, key=lambda x: x["source"] != "library") if sid in lib else locs for sid, locs in found.items()}
+    best = {sid: sorted(found[sid], key=lambda x: x["source"] != "library") for sid in profile.get("library", []) if sid in found}
+    return {name: best.get(name) or best.get(locs[0]["id"]) or locs for name, locs in found.items()}  # by id or folder name
 
 
 def configured_mcps(root: Path | None) -> set[str]:

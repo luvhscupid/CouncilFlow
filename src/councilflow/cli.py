@@ -44,7 +44,8 @@ NEXT = {
 }
 
 RESET = ("ask the Owner before adding --reset: it puts the files in this run's packets back to the start, after copying them "
-         "into the run folder; every other file stays as it is")
+         "into the run folder; every other file stays as it is. It goes with retry; to give up and undo: `cf end <run> --outcome "
+         "abandoned --reset`")
 
 
 # ---- run location and derived files -----------------------------------------------------------------------------
@@ -78,6 +79,9 @@ def undo(d: Path, root: Path) -> dict:
 
 
 def _after_reset(done: dict | None, text: str) -> str:
+    if done and done.get("unfinished"):
+        text = (f"tell the Owner: an earlier reset stopped halfway, and what it had replaced is only in {', '.join(done['unfinished'])}. "
+                "Then " + text)
     if not done or not done["left_alone"]:
         return text
     return ("these changed files are in no packet, so the reset left them alone: " + ", ".join(done["left_alone"])[:300] +
@@ -123,8 +127,9 @@ def _next_action(run: dict) -> str:
     if run["state"] == "FAILED" and run.get("passes_anyway"):
         ids = ", ".join(run["passes_anyway"])[:80]
         return (f"Don't retry: the Verifier found that the command for {ids} also passes without the change, so no attempt can end "
-                "verified. The criterion is the problem, and the code may be right. Tell the Owner. For a verified result: `cf end <run> "
-                "--outcome abandoned --reset` (puts the packets' files back, keeps a copy), then a new run that joins the commands in one "
+                "verified. The criterion is the problem, and the code may be right. Tell the Owner. For a verified result: " +
+                ("`cf end <run> --outcome abandoned` and have this run's edits undone" if run.get("active_slice") else
+                 "`cf end <run> --outcome abandoned --reset` (puts the packets' files back, keeps a copy)") + ", then a new run that joins the commands in one "
                 "criterion: `<new test> && <old tests>`. To keep the code unverified: `cf end <run> --outcome escalated`")
     if run["state"] == "CHECK" and run.get("worker_note"):
         return run["worker_note"]
@@ -181,7 +186,7 @@ def worker_note(report: dict) -> str | None:
     b = report.get("blocker")
     if b:
         return (f"the Worker stopped ({b['kind']}): {b['detail'][:300]}. Tell the Owner and settle it before the check: `cf pause <run> "
-                "--reason ...` for a missing tool, `cf end <run> --outcome escalated` for wrong criteria; `cf check <run>` only if the "
+                "--interrupted worker --reason ...` for a missing tool (a fresh Worker follows), `cf end <run> --outcome escalated` for wrong criteria; `cf check <run>` only if the "
                 "work is done anyway")
     warn = next((i for i in report.get("issues", []) if i.get("kind") == "spec"), None)
     return (f"the Worker warns about the criteria: {warn['what'][:200]} ({warn['why'][:200]}). If that means a command can't prove the "
@@ -447,7 +452,9 @@ def cmd_pause(a) -> dict:
         intr = None
         if a.interrupted:
             st = {"worker": "DISPATCH_WORKER", "verifier": "VERIFYING"}[a.interrupted]
-            need(run["state"] == st, f"--interrupted {a.interrupted} needs the run in {st}; it is in {run['state']}")
+            # Prevents: a Worker that stopped on a missing tool being replaceable only after a paid Verifier says FAIL.
+            blocked = a.interrupted == "worker" and run["state"] == "CHECK" and load(d / art("report", run["attempt"])).get("blocker")
+            need(run["state"] == st or blocked, f"--interrupted {a.interrupted} needs the run in {st}; it is in {run['state']}")
             intr = {"role": a.interrupted, "attempt": run["attempt"],
                     "tree_state_id": tree_state_id(gates.root_of(d), load(d / SNAPSHOT))}
         held = paused(run, a.reason, a.item, a.offer, item_required(load(d / SKILLS), a.item), intr)
@@ -461,20 +468,25 @@ def risky_steps(packet: dict) -> list[str]:
     return [s["id"] for s in packet.get("steps", []) if s.get("side_effect")]
 
 
-def recheck(d: Path, run: dict, root: Path) -> dict:
-    """Before a retry: refuse while a required item is still missing. Returns the skills snapshot to store when a run that
-    was stopped by preflight, before any packet, now finds what was missing (its frozen one has no path for it)."""
+def recheck(d: Path, run: dict, root: Path) -> tuple[list[dict], dict]:
+    """(required items still missing and not waived, files to store). A run that preflight stopped before any packet gets a
+    fresh skills snapshot, because its frozen one has no path for what was installed since."""
     skills, problems, fresh = load(d / SKILLS), [], False
     if run["pause"]["reason"].startswith("preflight") and not list((d / "lead").glob("PACKET-*.json")):
         sp = specmod.parse((d / run["spec"]).read_text(encoding="utf-8-sig")) if run.get("spec") else {}
         skills, problems = sk.snapshot(root, run["task"], run["settings"]["strict_pins"], sp.get("skills", []))
         fresh = True
     waived = {o["item"] for o in run["overrides"]}
-    left = problems + [r["why"] for r in preflight_findings(skills)[0] if r["item"] not in waived]
-    # Prevents: a required tool disappearing because someone answered "retry" without installing it.
-    need(not left, f"still missing, so the run stays paused: {'; '.join(left)}. Install it and retry, or let the Owner waive it: "
-                   "`cf resume <run> --decision skip --override`")
-    return {SKILLS: dumps(skills)} if fresh else {}
+    left = [{"item": "profile", "why": w} for w in problems] + preflight_findings(skills)[0]
+    return [r for r in left if r["item"] not in waived], {SKILLS: dumps(skills)} if fresh else {}
+
+
+def still_missing(run: dict, left: list[dict]) -> dict:
+    """The same pause, now about the first item in `left`, so that `skip --override` can waive it. Who was interrupted stays."""
+    more = f" (+{len(left) - 1} more)" if len(left) > 1 else ""
+    why = f"{'preflight: ' if run['pause']['reason'].startswith('preflight') else ''}{left[0]['why']}{more}"
+    return dict(run, open_issue=why, pause=dict(run["pause"], reason=why, item=left[0]["item"], required=True,
+                                                offer=f"install or configure {left[0]['item']}, then resume with --decision retry"))
 
 
 def cmd_resume(a) -> dict:
@@ -494,6 +506,10 @@ def cmd_resume(a) -> dict:
         intr = p.get("interrupted") or {}
         root, snap = gates.root_of(d), load(d / SNAPSHOT)
         notes = [f"decision {dec}"] + ([f"lock broken (holder {broke[:80]})"] if broke else [])
+        closing = "abandoned" if dec == "abort" else "escalated" if a.side_effects == "unknown" else None
+        # Prevents: a run closed with its edits still in the files when the person asked to undo them.
+        need(not (a.reset and closing), f"this closes the run without undoing anything; to undo it too: `cf end <run> --outcome {closing} "
+             "--reset`")
         if dec == "abort":
             run = commit(d, "resume", "; ".join(notes + ["run abandoned"]),
                          dict(run, status="ABANDONED", state="ABANDONED", pause=None))
@@ -513,7 +529,18 @@ def cmd_resume(a) -> dict:
             else:
                 gaps.append({"item": p["item"], "why": p["reason"], "attempt": n})
                 notes.append(f"{p['item']} skipped, recorded as a gap")
-        files, max_a = recheck(d, run, root) if dec == "retry" else {}, run["max_attempts"] + (1 if a.extra_attempt else 0)
+        left, files = recheck(d, dict(run, overrides=overrides), root)
+        if left and dec == "retry":
+            # Prevents: a required tool disappearing because someone answered "retry" without installing it.
+            commit(d, "resume", f"not resumed, still missing: {', '.join(r['item'] for r in left)}"[:300], still_missing(run, left))
+            raise Refused(f"still missing, so the run stays paused: {'; '.join(r['why'] for r in left)}. Install it and retry, or let "
+                          f"the Owner waive {left[0]['item']}: `cf resume <run> --decision skip --override`")
+        if left:
+            # Prevents: a waiver for one tool quietly covering the others.
+            run = commit(d, "resume", "; ".join(notes + [f"still missing: {left[0]['item']}"])[:300],
+                         still_missing(dict(run, overrides=overrides, gaps=gaps), left))
+            return {"status": run["status"], "required_missing": left, "next_action": next_action(run), "_exit": 3}
+        max_a = run["max_attempts"] + (1 if a.extra_attempt else 0)
         if a.extra_attempt:
             notes.append(f"attempt limit raised to {max_a} by the Owner")
         if intr.get("role") == "worker":
@@ -598,6 +625,8 @@ def cmd_packet(a) -> dict:
             out = [w for w in p["writes"] if not specmod.inside(wd, w)]
             need(not out, f"packet writes outside the spec workdir {wd or '.'}: {', '.join(out)}")
         root = gates.root_of(d)
+        unseen = [x for x in (gates.unseen_write(root, w, p["writes"]) for w in p["writes"]) if x]
+        need(not unseen, f"no check could see a change to {'; '.join(unseen)}")
         # Prevents: a finished, verified change whose files never reach a commit.
         hidden = [] if any(w.split("/")[-1] == ".gitignore" for w in p["writes"]) else gates.ignored_writes(root, p)
         need(not hidden, f"git ignores {', '.join(hidden)}, so no check could see the change and no commit would carry it. Ask the Owner: "
@@ -658,7 +687,13 @@ def cmd_save_json(a) -> dict:
                 obj = artifacts.role_notes(obj, a.kind, notes_required(run))
             need(obj["attempt"] == n, f"{a.kind} is for attempt {obj['attempt']}, the run is on attempt {n}")
             if a.kind == "report" and (d / art("packet", n)).is_file():
-                gates.acknowledged(run, load(d / art("packet", n)), obj)
+                packet = load(d / art("packet", n))
+                gates.acknowledged(run, packet, obj)
+                hidden = [] if obj.get("blocker") else gates.left_out(gates.root_of(d), packet, obj)
+                # Prevents: a verified change that imports a file no commit has.
+                need(not hidden, f"changed_files names {', '.join(hidden)[:300]}, which git ignores and the packet doesn't list, so nobody "
+                     "else would get it. If the change needs it, the Worker reports a `scope` blocker; if it is only build output, the "
+                     "Worker leaves it out of changed_files")
             if a.kind == "verdict":
                 running(run, "VERIFYING")
                 gates.verdict(d, run, gates.criteria_view(run, load(d / BASELINE)), obj)
