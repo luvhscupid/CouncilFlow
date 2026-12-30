@@ -1141,7 +1141,10 @@ def degraded(run: dict) -> list[str]:
 
 def cmd_adapter(a) -> dict:
     adapter = ADAPTERS[a.host]()
-    target = Path(a.target) if a.target else Path.home()
+    layout, target = installer.own_layout(a)
+    if layout not in adapter.layouts and not a.layout:  # e.g. codex from a plugin's cf
+        layout, target = "user", None
+    target = target or sk.home()
     if a.action == "install":
         need(all("=" in m for m in a.model or []), "--model takes role=model, e.g. worker=sonnet")
         models = dict(m.split("=", 1) for m in a.model or [])
@@ -1151,10 +1154,10 @@ def cmd_adapter(a) -> dict:
         except EnvProblem:
             root = None
         models = {**adapter.profile_models(root), **models}
-        return {"installed": [str(p) for p in adapter.install(target, a.layout, models, root=root)]}
+        return {"installed": [str(p) for p in adapter.install(target, layout, models, root=root)]}
     if a.action == "uninstall":
-        return adapter.uninstall(target, a.layout)
-    findings = adapter.doctor(target, a.layout)
+        return adapter.uninstall(target, layout)
+    findings = adapter.doctor(target, layout)
     if findings:
         raise EnvProblem("; ".join(findings))
     return {"healthy": True}
@@ -1299,8 +1302,8 @@ def parser() -> argparse.ArgumentParser:
     ad = sub.add_parser("adapter", help="install, uninstall or check host-native files")
     ad.add_argument("action", choices=("install", "uninstall", "doctor"))
     ad.add_argument("--host", required=True, choices=sorted(ADAPTERS))
-    ad.add_argument("--target", help="home folder (user layout, default ~) or plugin folder (plugin layout)")
-    ad.add_argument("--layout", choices=("user", "plugin"), default="user")
+    ad.add_argument("--target", help="home folder (user layout) or plugin folder (plugin layout); default: the install this cf belongs to")
+    ad.add_argument("--layout", choices=("user", "plugin"))
     ad.add_argument("--model", action="append", help="role=model, e.g. worker=sonnet (repeatable)")
     sub.add_parser("stack", help="check the Owner stack (Headroom, Kompress, ponytail) from the profile").add_argument(
         "--fix", action="store_true", help="relaunch through the stack launcher when the session is not wrapped")

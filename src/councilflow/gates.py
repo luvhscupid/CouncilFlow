@@ -353,15 +353,15 @@ def history_way_out(d: Path, then: str) -> str:
            if git(root, "merge-base", "--is-ancestor", start, "HEAD").returncode else
            "a merge, cherry-pick or revert is under way" if any(
                git(root, "rev-parse", "-q", "--verify", x).returncode == 0 for x in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"))
-           else "a staged version differs from the file" if names() & names("--cached") else
-           f"files that no packet lists changed too, and they would still block it: {_some(others, 200)}" if others else "")
+           else "a staged version differs from the file" if names() & names("--cached") else "")
     if why:
         return (f"; a retry can't fix this. The branch has to be back on {(snap['branch'] or 'the start').replace('refs/heads/', '')} at "
                 f"{(start or 'no commit')[:12]} with only the start's entries staged, and cf can't name a safe way ({why}). Ask the Owner; "
                 "otherwise `cf end <run> --outcome escalated` keeps the code in the files, unverified")
     back = f". When the run has ended, `git reset {hs['head']}` brings the commit back" if hs["head"] != start else ""
     return (f"; a retry can't fix this, but nothing is lost: with the Owner's yes run `git reset {start}` (it changes no file), then "
-            f"{then}{back}")
+            + (f"have {_some(others, 200)} moved out of the repository (no packet lists it, so it would still block the run; it can come "
+               "back when the run has ended), then " if others else "") + f"{then}{back}")
 
 
 def pin_problems(d: Path, run: dict) -> list[str]:

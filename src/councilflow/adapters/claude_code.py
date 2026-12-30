@@ -83,6 +83,20 @@ class ClaudeCode(Adapter):
             out = {p: t.replace("/cf:", "/cf-") for p, t in out.items()}
         return out, manifest
 
+    def doctor(self, target: Path, layout: str = "user") -> list[str]:
+        # Prevents: a role that loads the original skill at its start although an adapted copy replaced it.
+        from .. import skills as sk
+        out = super().doctor(target, layout)
+        try:
+            lib, found = sk.load_profile(None)[0].get("library", []), sk.discover(None)
+            originals = {x["host_name"] for i in lib for x in found.get(i, []) if x["source"] != "library"}
+            loaded = {line[4:] for p in self._manifest(self.files(Path(target), layout, {})[1]) if p.endswith(".md")
+                      for line in Path(p).read_text(encoding="utf-8").split("\n---", 1)[0].splitlines() if line.startswith("  - ")}
+        except (Refused, OSError):  # reported by the other checks
+            return out
+        return out + [f"a role still loads the original of the adapted skill {n}: run `cf adapter install --host {self.host_id}`"
+                      for n in sorted(originals & loaded)]
+
     def preloads(self, root: Path | None) -> dict:
         """Profile base skills, by the name the host loads them under (`plugin:skill` for plugin skills). An adapted
         library skill is left out: the host would load the original; the packet delivers the adapted copy by path."""

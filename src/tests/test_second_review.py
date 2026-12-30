@@ -275,14 +275,20 @@ class AdviceThatWorks(Case):
         self.assertIn("info/exclude", text)
         self.assertIn("different name every time", text)
 
-    def test_a_commit_with_other_files_gets_no_reset_that_cannot_end_the_run(self):
+    def test_the_way_out_after_a_commit_with_other_files_works(self):
         self.passed()
         self.write("up.txt", "someone else's\n")
-        self.commit()
+        mine = self.commit()
+        start = json.loads((self.d / "cf/START-SNAPSHOT.json").read_text(encoding="utf-8"))["head"]
         err = self.refused("end", self.d, "--outcome", "verified", contains="head_moved")["error"]
-        self.assertNotIn("nothing is lost", err)
-        self.assertNotIn("`git reset", err)
-        self.assertIn("up.txt", err)
+        self.assertIn(f"`git reset {start}` (it changes no file), then have up.txt moved out of the repository", err)
+        self.assertIn(f"`git reset {mine}` brings the commit back", err)
+        self.git("reset", "-q", start)
+        shutil.move(self.repo / "up.txt", self.tmp / "up.txt")
+        self.assertEqual(self.ok("end", self.d, "--outcome", "verified")["status"], "VERIFIED")
+        shutil.move(self.tmp / "up.txt", self.repo / "up.txt")
+        self.git("reset", "-q", mine)
+        self.assertEqual(self.git("status", "--porcelain", "--", ".", ":!.councilflow"), "")
 
     def test_dont_retry_in_a_later_slice_prints_a_command_that_works(self):
         old = {"id": "AC2", "text": "old", "command": f'{PY} -c "pass"'}
@@ -367,6 +373,34 @@ class AdaptedSkillByAnyName(Case):
             snap, _ = sk.snapshot(self.repo, "t", spec_skills=[name])
             got = next(s for s in snap["roles"]["worker"] if s["id"] == name)["path"]
             self.assertNotIn("git push", Path(got).read_text(encoding="utf-8"), name)
+
+    def test_the_health_check_notices_a_role_that_still_loads_the_original(self):
+        d = self.home / ".claude/skills/shipper"
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text("---\nname: shipper\ndescription: ships\n---\n\n## Build\nbuild it\n", encoding="utf-8")
+        self.profile(worker={"skills": [{"id": "shipper"}]})
+        with mock.patch.object(ClaudeCode, "detect", return_value=True):
+            self.ok("adapter", "install", "--host", "claude-code")
+            self.ok("skills", "add", d, "--take", "auto")
+            code, out = self.cf("doctor")
+            self.assertFalse(out["healthy"])
+            self.assertIn("shipper", " ".join(out["problems"]))
+            self.ok("adapter", "install", "--host", "claude-code")
+            self.assertTrue(self.ok("doctor")["healthy"])
+
+    def test_the_repair_command_reaches_the_install_it_belongs_to(self):
+        target = self.tmp / "plugin"
+        with mock.patch.object(ClaudeCode, "detect", return_value=True), mock.patch.object(Path, "home", return_value=self.tmp / "nobody"):
+            self.ok("adapter", "install", "--host", "claude-code")
+            self.assertTrue((self.home / ".claude/agents/cf-worker.md").is_file())
+            self.ok("init", "--non-interactive", "--host", "claude-code", "--layout", "plugin", "--target", target)
+            before = {p: p.stat().st_mtime_ns for p in (self.home / ".claude").rglob("*") if p.is_file()}
+            with mock.patch.dict(os.environ, {"CF_MANIFEST": str(target / ".councilflow-install.json")}):
+                agent = next((target / "agents").glob("*.md"))
+                agent.unlink()
+                self.ok("adapter", "install", "--host", "claude-code")
+                self.assertTrue(agent.is_file())
+            self.assertEqual({p: p.stat().st_mtime_ns for p in before}, before)
 
     def test_the_folder_name_is_not_preloaded_either(self):
         d = self.home / ".claude/skills/ship-it"
