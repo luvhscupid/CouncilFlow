@@ -1,0 +1,27 @@
+# Manual checks on 744e8b7 — 2026-12-14T02:55:55Z, Python 3.13.18, git version 2.43.0
+
+## CF-C15: cf start spins when 1000_<minute>_<slug> exists (15 s timeout; 124 = killed)
+exit=124
+
+## CF-C08: cf init --layout plugin --host codex
+RAISED ValueError unknown layout 'plugin': codex supports user
+files left behind:
+/tmp/initt/r/.councilflow/skills-profile.json
+
+## CF-C11: lead_answer in code vs docs
+src/: 0 matches
+lib/docs/councilflow-3.0/11-review-response.md:22:| Lead answering on the Owner's behalf needs a boundary | Fixed | Lead answers only from recorded sources, log
+lib/docs/councilflow-3.0/02-architecture.md:39:**Boundary for the Lead answering on the Owner's behalf.** The Lead may answer a role's question only from what i
+
+## CF-C16: doc drift spot checks
+ls: cannot access 'tests': No such file or directory
+ls: cannot access 'experiments': No such file or directory
+ls: cannot access 'src/councilflow/preflight.py': No such file or directory
+ls: cannot access 'src/councilflow/adapters/agentskills.py': No such file or directory
+4:coding environments. The only active product is the 2.x Claude Code plugin
+
+## TASK-07 pathspec check (git 2.43.0)
+with --directory:
+.env build/ node_modules/ 
+pathspec:
+.env build/.env build/k.pem node_modules/x/secrets.json 
